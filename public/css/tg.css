@@ -151,6 +151,27 @@ a.tg-tile:hover { text-decoration: none; background: var(--surface-2); }
 .tg-map { position: absolute; inset: 0; }
 .tg-vlist { margin: 0 12px 12px; overflow-y: auto; }
 .tg-main.page-xarita .tg-vlist { flex: 1; min-height: 0; }
+/* the truck list as a drawer over the map (a map group member): a bar under the map that opens over its lower half */
+.tg-mapwrap.has-drawer .tg-map { bottom: 52px; }
+.tg-drawer { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1000; display: flex; flex-direction: column; height: 52px; overflow: hidden;
+  background: var(--surface); border-top: 1px solid var(--border); border-radius: 14px 14px 0 0; box-shadow: 0 -4px 18px rgba(16, 24, 20, .12); transition: height .22s ease; }
+.tg-drawer.open { height: 60%; }
+.tg-drawer.behind { visibility: hidden; }
+.tg-drawer-head { flex: none; position: relative; height: 52px; width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 12px 0;
+  border: 0; background: none; color: var(--text); font: inherit; font-weight: 700; cursor: pointer; }
+.tg-drawer-head .i { width: 20px; height: 20px; color: var(--text-2); }
+.tg-grip { position: absolute; top: 6px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--border); }
+.tg-chev { width: 8px; height: 8px; border-left: 2px solid var(--text-3); border-top: 2px solid var(--text-3); transform: rotate(45deg); margin-top: 4px; transition: transform .22s; }
+.tg-drawer.open .tg-chev { transform: rotate(225deg); margin-top: -4px; }
+.tg-drawer-list { flex: 1; min-height: 0; overflow-y: auto; border: 0; border-radius: 0; border-top: 1px solid var(--border); }
+@media (min-width: 720px) { /* Telegram Desktop: the list beside the map, always open */
+  .tg-mapwrap.has-drawer .tg-map { bottom: 0; left: 340px; }
+  .tg-drawer, .tg-drawer.open { top: 0; right: auto; width: 340px; height: auto; border-radius: 0; border-top: 0; border-right: 1px solid var(--border); box-shadow: none; }
+  .tg-drawer.behind { visibility: visible; }
+  .tg-drawer-head { display: none; }
+  .tg-drawer-list { border-top: 0; }
+  .has-drawer .tg-sheet { left: 348px; max-width: 420px; }
+}
 .tg-sheet { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 1000; background: var(--surface); border-radius: 14px; box-shadow: var(--shadow-lg); padding: 12px; display: grid; gap: 6px; }
 .tg-sheet-head { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
 .tg-sheet-head b { font-size: 16px; }

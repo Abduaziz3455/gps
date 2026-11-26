@@ -1,4 +1,6 @@
 // Xarita: every truck live, a search and status filter, a card for the one tapped, or the same trucks as a list.
+// A map group member (viewer) gets the list as a drawer over the map instead: a bar at the bottom on a phone that opens
+// the list over the lower half, and a panel beside the map on a wide screen. The whole map stays in view.
 import { state } from '../../api.js';
 import { $, html, icon, setHtml, typeIcon, num, ago, STATUS, debounce } from '../../ui.js';
 import { createMap, VehicleLayer } from '../../map.js';
@@ -11,17 +13,23 @@ export default {
   async render(host, { query, viewer = false }) {
     let status = STATUSES.includes(query.status) ? query.status : '';
     let text = '';
-    let view = query.view === 'list' ? 'list' : 'map';
+    const drawer = viewer;
+    let view = !drawer && query.view === 'list' ? 'list' : 'map';
     let selected = null;
+    let open = false; // the drawer, on a phone
 
     setHtml(host, html`
       <div class="tg-mapbar">
         <label class="tg-search">${icon('search')}<input type="search" placeholder="Raqam yoki nom" aria-label="Qidirish" enterkeyhint="search"></label>
-        <div class="seg tg-seg" data-view role="group"><button type="button" data-v="map" aria-pressed="${view === 'map'}">${icon('map')}</button><button type="button" data-v="list" aria-pressed="${view === 'list'}" aria-label="Ro'yxat">${icon('report')}</button></div>
+        ${drawer ? '' : html`<div class="seg tg-seg" data-view role="group"><button type="button" data-v="map" aria-pressed="${view === 'map'}">${icon('map')}</button><button type="button" data-v="list" aria-pressed="${view === 'list'}" aria-label="Ro'yxat">${icon('report')}</button></div>`}
       </div>
       <div class="tg-chips" data-chips></div>
-      <div class="tg-mapwrap"><div class="tg-map" data-map></div><div class="tg-sheet" data-sheet hidden></div></div>
-      <div class="tg-list tg-vlist" data-list hidden></div>`);
+      <div class="tg-mapwrap${drawer ? ' has-drawer' : ''}"><div class="tg-map" data-map></div>
+        ${drawer ? html`<div class="tg-drawer" data-drawer>
+          <button class="tg-drawer-head" type="button" data-drawer-toggle aria-expanded="false"><span class="tg-grip"></span>${icon('truck')}<b data-count></b><span class="tg-chev"></span></button>
+          <div class="tg-list tg-drawer-list" data-list></div></div>` : ''}
+        <div class="tg-sheet" data-sheet hidden></div></div>
+      ${drawer ? '' : html`<div class="tg-list tg-vlist" data-list hidden></div>`}`);
 
     const match = (v) => (!status || v.status === status)
       && (!text || plateKeyOf(v.label).includes(text) || plateKeyOf(v.gpsName || '').includes(text) || plateKeyOf(v.plate || '').includes(text));
@@ -39,6 +47,7 @@ export default {
       const box = host.querySelector('[data-sheet]');
       const v = selected != null ? state.vehicles.get(selected) : null;
       box.hidden = !v || view !== 'map';
+      host.querySelector('[data-drawer]')?.classList.toggle('behind', !!v); // the card has the bottom of the map
       if (!v) return;
       setHtml(box, html`
         <div class="tg-sheet-head"><span class="tg-veh-icon ${v.status}">${typeIcon(v.type)}</span><div><b class="plate">${v.label}</b><div class="small"><span class="status ${v.status}">${STATUS[v.status]}</span>${v.status === 'moving' ? ` · ${num(v.speed)} km/soat` : ''}</div></div>
@@ -54,12 +63,23 @@ export default {
       const rows = [...state.vehicles.values()].filter((v) => v.inGps || v.cameraOnly).filter(match)
         .sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || a.label.localeCompare(b.label));
       setHtml(box, rows.length ? html`${rows.map((v) => vehicleRow(v, { pick: viewer }))}` : html`<div class="tg-empty">Topilmadi</div>`);
+      const count = host.querySelector('[data-count]');
+      if (count) count.textContent = `${rows.length} ta mashina`;
+    };
+
+    const setOpen = (on) => {
+      const d = host.querySelector('[data-drawer]');
+      if (!d) return;
+      open = on;
+      d.classList.toggle('open', on);
+      d.querySelector('[data-drawer-toggle]').setAttribute('aria-expanded', String(on));
     };
 
     const show = () => {
       host.querySelector('.tg-mapwrap').hidden = view !== 'map';
-      host.querySelector('[data-list]').hidden = view !== 'list';
-      if (view === 'list') list(); else { map.invalidateSize(); sheet(); }
+      if (!drawer) host.querySelector('[data-list]').hidden = view !== 'list';
+      if (view === 'list' || drawer) list();
+      if (view === 'map') { map.invalidateSize(); sheet(); }
     };
 
     function select(id) {
@@ -74,7 +94,7 @@ export default {
     const refilter = () => {
       chips();
       layer.sync();
-      if (view === 'list') list();
+      if (view === 'list' || drawer) list();
       if (selected != null && !match(state.vehicles.get(selected) || {})) { selected = null; layer.select(null); sheet(); }
     };
 
@@ -82,12 +102,14 @@ export default {
       const pick = e.target.closest('[data-pick]');
       if (pick) {
         e.preventDefault();
+        setOpen(false);
         view = 'map';
         for (const b of host.querySelectorAll('[data-view] button')) b.setAttribute('aria-pressed', String(b.dataset.v === 'map'));
         show();
         select(Number(pick.dataset.pick));
         return;
       }
+      if (e.target.closest('[data-drawer-toggle]')) { setOpen(!open); tg.haptic('select'); return; }
       const chip = e.target.closest('.tg-chip');
       if (chip) { status = chip.dataset.s; tg.haptic('select'); refilter(); if (status && view === 'map') layer.fit(48); return; }
       const vb = e.target.closest('[data-view] button');
@@ -100,7 +122,7 @@ export default {
     });
     const input = host.querySelector('input');
     input.addEventListener('input', debounce(() => { text = plateKeyOf(input.value); refilter(); }, 200));
-    map.on('click', () => { if (selected != null) { selected = null; layer.select(null); sheet(); } });
+    map.on('click', () => { setOpen(false); if (selected != null) { selected = null; layer.select(null); sheet(); } });
 
     chips();
     show();
@@ -109,7 +131,7 @@ export default {
 
     const offs = [
       state.on('vehicles:changed', (ids) => { layer.sync(ids || undefined); if (selected != null && (!ids || ids.includes(selected))) sheet(); }),
-      state.on('vehicles:changed', debounce(() => { chips(); if (view === 'list') list(); }, 500)),
+      state.on('vehicles:changed', debounce(() => { chips(); if (view === 'list' || drawer) list(); }, 500)),
     ];
     return () => { offs.forEach((off) => off()); destroy(); };
   },
