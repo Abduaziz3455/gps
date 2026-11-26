@@ -45,15 +45,17 @@ function statusText({ h, gate, recipients, outbox, poller, health }, now = Date.
   return lines.join('\n');
 }
 
-function recipientsText(recipients) {
+function recipientsText(recipients, mapGroups = null) {
   const rows = recipients.listing();
-  if (!rows.length) return "👥 Hozircha xabar oluvchi yo'q. Guruhda /ulash yozing yoki /qoshish ID.";
-  return [`👥 <b>Xabar oluvchilar — ${rows.length} ta</b>`,
-    ...rows.map((r) => `${r.kind === 'group' ? '👥' : '👤'} ${r.fromEnv ? '' : `${escape(r.title)} — `}<code>${escape(r.chatId)}</code>${r.fromEnv ? ' (.env)' : ''}`)].join('\n');
+  const map = mapGroups?.text() || '';
+  const head = !rows.length ? "👥 Hozircha xabar oluvchi yo'q. Guruhda /ulash yozing yoki /qoshish ID."
+    : [`👥 <b>Xabar oluvchilar — ${rows.length} ta</b>`,
+      ...rows.map((r) => `${r.kind === 'group' ? '👥' : '👤'} ${r.fromEnv ? '' : `${escape(r.title)} — `}<code>${escape(r.chatId)}</code>${r.fromEnv ? ' (.env)' : ''}`)].join('\n');
+  return map ? `${head}\n\n${map}` : head;
 }
 
 /** /ulash, /uzish, /qoshish: who gets the alerts. */
-function manage({ recipients, tg }) {
+function manage({ recipients, mapGroups, tg, miniApp }) {
   const isGroup = (chat) => chat.type === 'group' || chat.type === 'supergroup';
   return {
     async ulash({ chat, bot }) {
@@ -62,13 +64,28 @@ function manage({ recipients, tg }) {
       await bot.groupMenu(chat.id, true);
       return `✅ <b>${escape(chat.title || '')}</b> guruhi ulandi. Mashina kirib-chiqishi haqidagi xabarlar, kunlik hisobot va aloqa uzilishlari shu yerga keladi.\nGuruhda hamma /bugun, /kecha va /hovli dan foydalana oladi.`;
     },
+    /** /xarita in a group: its members may open the map (only the map), and the button is pinned there. */
+    async xarita({ chat }) {
+      if (!miniApp) return "Ilova yoqilmagan (TELEGRAM_MINI_APP): xaritani guruhga ochib bo'lmaydi.";
+      if (!isGroup(chat)) return "Botni guruhga qo'shing, uni administrator qiling va /xarita ni o'sha guruhda yozing: guruh a'zolari xaritani ocha oladi.";
+      const link = miniApp.link('m');
+      if (!link) return "Bot hali ishga tushmoqda, bir daqiqadan keyin qayta yozing.";
+      mapGroups.add(chat.id, chat.title || '');
+      const problem = await mapGroups.post(chat.id, link);
+      if (problem) return problem;
+      return recipients.groups().includes(String(chat.id)) ? '✅ Xarita qadaldi. Eslatma: bu guruh kamera xabarlarini ham oladi (/ulash).' : null;
+    },
     async uzish({ args, chat, bot }) {
       const target = args[0] ?? (isGroup(chat) ? String(chat.id) : null);
       if (target === null) return 'Kimni olib tashlash kerak? /uzish ID (guruhda esa shunchaki /uzish).';
+      const pinned = mapGroups?.list().find((g) => g.chat_id === String(target));
+      const mapGone = pinned ? mapGroups.remove(target) : false;
+      if (mapGone) await mapGroups.unpin(target, pinned.message_id);
       if (recipients.remove(target)) {
         if (String(target).startsWith('-')) await bot.groupMenu(target, false);
-        return `🔕 <code>${escape(target)}</code> ga xabar yuborish to'xtatildi.`;
+        return `🔕 <code>${escape(target)}</code> ga xabar yuborish to'xtatildi.${mapGone ? " Xarita ham o'chirildi." : ''}`;
       }
+      if (mapGone) return `🗺 <code>${escape(target)}</code> guruhi a'zolari xaritani endi ocha olmaydi.`;
       if (recipients.isConfigured(target)) return 'Bu chat .env faylidagi TELEGRAM_CHAT_IDS da yozilgan: o\'sha yerdan olib tashlang.';
       return "Bu chat ro'yxatda yo'q. /oluvchilar";
     },
@@ -99,7 +116,8 @@ function appAnswer(miniApp, isPrivate) {
 function registerCommands(bot, ctx) {
   const { reports, recipients, miniApp } = ctx;
   const m = manage(ctx);
-  const help = miniApp ? HELP.replace('ℹ️ /holat — tizim holati', 'ℹ️ /holat — tizim holati\n📱 /app — ilovani ochish') : HELP;
+  const help = miniApp ? HELP.replace('ℹ️ /holat — tizim holati', 'ℹ️ /holat — tizim holati\n📱 /app — ilovani ochish')
+    .replace("/uzish ID — foydalanuvchini olib tashlash", "/uzish ID — foydalanuvchini olib tashlash\n/xarita — guruhda yozing: a'zolar faqat xaritani ko'radi, xabarlar kelmaydi (bot guruh administratori bo'lsin)") : HELP;
   const today = () => T.today();
   bot
     .command({ name: 'bugun', access: 'group', slow: true, aliases: ['today'], description: "📊 Bugungi hisobot: km, yoqilg'i, reyslar", run: () => reports.daily(today()) })
@@ -107,7 +125,7 @@ function registerCommands(bot, ctx) {
     .command({ name: 'oy', slow: true, aliases: ['month'], description: '📅 Shu oy hisoboti', run: () => { const [y, mo] = today().split('-').map(Number); return reports.monthly(y, mo); } })
     .command({ name: 'hovli', access: 'group', aliases: ['yard'], description: '🅿️ Hozir hovlida qaysi mashinalar bor', run: () => reports.yard() })
     .command({ name: 'tekshir', slow: true, description: '🔍 Kamera raqamlari GPS bilan mosmi', run: () => reports.auditText(3) })
-    .command({ name: 'oluvchilar', description: "👥 Xabar oluvchilar ro'yxati", run: () => recipientsText(recipients) })
+    .command({ name: 'oluvchilar', description: "👥 Xabar oluvchilar ro'yxati", run: () => recipientsText(recipients, ctx.mapGroups) })
     .command({ name: 'qoshish', description: "➕ Foydalanuvchini qo'shish: /qoshish ID", run: m.qoshish })
     .command({ name: 'ulash', run: m.ulash })
     .command({ name: 'uzish', run: m.uzish })
@@ -118,6 +136,7 @@ function registerCommands(bot, ctx) {
       : `🆔 Sizning Telegram ID raqamingiz: <code>${user}</code>\n\nMashina kirib-chiqishi haqida xabar olish uchun shu raqamni administratorga yuboring.`) })
     .command({ name: 'start', access: 'public', hidden: true, run: ({ user, isAdmin }) => (isAdmin ? help
       : `🆔 Sizning Telegram ID raqamingiz: <code>${user}</code>\n\nMashina kirib-chiqishi haqida xabar olish uchun shu raqamni administratorga yuboring.`) });
+  if (miniApp) bot.command({ name: 'xarita', run: m.xarita });
   if (miniApp) bot.command({ name: 'app', access: 'any', description: '📱 Ilovani ochish', run: ({ isPrivate }) => appAnswer(miniApp, isPrivate) });
 }
 

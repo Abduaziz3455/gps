@@ -230,6 +230,19 @@ CREATE TABLE IF NOT EXISTS tg_recipients (     -- Telegram chats added with bot 
   title    TEXT NOT NULL,
   added_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tg_map_groups (     -- groups whose members may open the mini app's map, and nothing else (/xarita)
+  chat_id    TEXT PRIMARY KEY,
+  title      TEXT NOT NULL,
+  message_id INTEGER,                        -- the pinned message with the map button
+  added_at   INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS map_sessions (      -- a map group member in the mini app: the map only, no user account
+  token_hash TEXT PRIMARY KEY,
+  tg_id      TEXT NOT NULL,
+  chat_id    TEXT NOT NULL,                  -- the map group that let them in
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS tg_alerts (         -- what was sent for a gate event: the same text and photos for every recipient
   event_id INTEGER PRIMARY KEY,
   caption  TEXT NOT NULL,

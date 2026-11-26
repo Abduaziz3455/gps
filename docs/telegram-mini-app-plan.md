@@ -137,3 +137,17 @@ own clients show how the page really behaves.
 - The bot sends a truck's location into the chat on request.
 - A view-only role for everyone in the connected group, without accounts.
 - Telegram Web in a browser (needs a different login method and a relaxed frame policy for `/tg/` only).
+
+## 9. Map groups (added 2026-11-26)
+
+A Telegram group can be given the live map alone, for people who have no site account: the bot must be an
+administrator there, and an admin writes `/xarita` in the group. The bot pins a "🗺 Xaritani ochish" button
+(`t.me/<bot>?startapp=m`). Such a group gets no gate alerts, reports or outage notices; it is not an alert recipient.
+
+When someone opens the mini app with no linked account, the server asks Telegram (getChatMember) whether they are in a
+map group. If they are, they get a map session (`map_sessions`, cookie `tbb_map`) that lasts an hour. It is renewed
+with Telegram's data, so someone who left the group loses the map within the hour. A map session reaches only
+`/api/vehicles` (positions, no day's figures or passes), `/api/places`, `/api/tiles`, `/api/me` and `/api/stream`
+(positions, vehicles and places events only). A linked account always gets the full app instead.
+
+`/uzish` in the group, or removing the bot from it, takes the map away and ends its members' sessions.

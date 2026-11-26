@@ -28,7 +28,7 @@ class State {
   constructor() { this.listeners = new Map(); this.me = null; this.vehicles = new Map(); this.places = []; this.commonPlaces = []; this.ignoredPlaces = []; this.health = null; this.unacked = 0; }
   on(ev, fn) { if (!this.listeners.has(ev)) this.listeners.set(ev, new Set()); this.listeners.get(ev).add(fn); return () => this.listeners.get(ev)?.delete(fn); }
   emit(ev, data) { for (const fn of this.listeners.get(ev) || []) { try { fn(data); } catch (e) { console.error(e); } } }
-  get isOwner() { return this.me?.user.role === 'owner'; }
+  get isOwner() { return this.me?.user?.role === 'owner'; }
 }
 export const state = new State();
 

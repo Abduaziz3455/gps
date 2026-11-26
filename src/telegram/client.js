@@ -149,6 +149,8 @@ class TelegramClient {
 
   getMe() { return this.call('getMe'); }
   getChat(chatId) { return this.call('getChat', { chat_id: chatId }); }
+  /** Kept short: someone is waiting for the mini app to open. */
+  getChatMember(chatId, userId) { return this.call('getChatMember', { chat_id: chatId, user_id: userId }, { readTimeoutMs: 8e3, retries: 2 }); }
 
   /** extra: more sendMessage fields, e.g. reply_markup (objects are sent as JSON). */
   sendText(text, chatId, extra = {}) {

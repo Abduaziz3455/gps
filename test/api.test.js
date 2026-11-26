@@ -13,7 +13,7 @@ const { Push } = require('../src/push');
 const { buildApi, apiHandler } = require('../src/api');
 const T = require('../src/time');
 
-async function server({ telegramToken = null } = {}) {
+async function server({ telegramToken = null, telegram = null } = {}) {
   const db = open(':memory:');
   const h = helpers(db);
   const cfg = telegramToken ? { ...config, telegram: { ...config.telegram, token: telegramToken } } : config;
@@ -24,7 +24,7 @@ async function server({ telegramToken = null } = {}) {
   const day = T.today();
   h.run(`INSERT INTO daily_stats (day, vehicle_id, km, engine_s, idle_s, trips_out, trips_in, updated_at) VALUES
     (?, 1, 100, 36000, 3600, 2, 3, 0), (?, 2, 50, 18000, 9000, 1, 1, 0)`, day, day);
-  const ctx = { h, db, config: cfg, auth, gps: null, nvr: null, poller: null, gate: null, log: { error() {} } };
+  const ctx = { h, db, config: cfg, auth, gps: null, nvr: null, poller: null, gate: null, telegram, log: { error() {} } };
   ctx.analytics = new Analytics({ h, gps: null, config });
   ctx.rules = new Rules({ h, config });
   ctx.push = new Push({ h, config, sender: async () => {} });
@@ -39,7 +39,8 @@ async function server({ telegramToken = null } = {}) {
     if (cookie) headers.cookie = cookie;
     if (origin) headers.origin = origin;
     const r = await fetch(base + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
-    return { status: r.status, data: await r.json().catch(() => null), cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
+    const cookies = r.headers.getSetCookie().map((c) => c.split(';')[0]);
+    return { status: r.status, data: await r.json().catch(() => null), cookie: cookies[0] || '', cookies };
   };
   const login = async (u, p) => (await call('/api/auth/login', { method: 'POST', body: { username: u, password: p } })).cookie;
   return { srv, call, login, h };
@@ -224,4 +225,83 @@ test('Telegram mini app: linking is throttled per Telegram account, and needs a 
   const plain = await server();
   t.after(() => plain.srv.close());
   assert.equal((await plain.call('/api/auth/telegram', { method: 'POST', body: { initData: data } })).status, 401, 'no bot token: no mini app login');
+});
+
+test('Telegram mini app: a map group member without an account gets the live map and nothing else', async (t) => {
+  const { sign } = require('../src/telegram/webapp');
+  const TOKEN = '123456:TEST-token';
+  const members = new Map([['222', '-900']]);
+  const telegram = { mapAccess: async (id) => members.get(id) || null, summary: () => ({}) };
+  const { srv, call, login, h } = await server({ telegramToken: TOKEN, telegram });
+  t.after(() => srv.close());
+  h.run("UPDATE vehicles SET active = 1");
+  h.run("INSERT INTO tg_map_groups (chat_id, title, added_at) VALUES ('-900', 'Xarita', 0)");
+  const initData = (id) => sign({ auth_date: Math.floor(Date.now() / 1000), user: { id, first_name: 'Ali' } }, TOKEN);
+  const open = (id, cookie) => call('/api/auth/telegram', { method: 'POST', body: { initData: initData(id) }, cookie });
+  const mapCookie = (r) => r.cookies.find((c) => c.startsWith('tbb_map=')) || '';
+
+  // Not in a map group, no account: the login form, as before.
+  const stranger = await open(333);
+  assert.deepEqual([stranger.data.linked, stranger.data.viewer], [false, undefined]);
+
+  const member = await open(222);
+  assert.equal(member.status, 200);
+  assert.deepEqual([member.data.linked, member.data.viewer], [false, true]);
+  const cookie = mapCookie(member);
+  assert.match(cookie, /^tbb_map=.{20,}/);
+
+  // The map: trucks with where they are, no day's figures or passes; places; who they are for the page.
+  const vehicles = await call('/api/vehicles', { cookie });
+  assert.equal(vehicles.status, 200);
+  assert.equal(vehicles.data.length, 2);
+  assert.ok('lat' in vehicles.data[0] && 'status' in vehicles.data[0]);
+  assert.ok(!('today' in vehicles.data[0]) && !('lastGate' in vehicles.data[0]));
+  assert.equal((await call('/api/places', { cookie })).status, 200);
+  const me = await call('/api/me', { cookie });
+  assert.deepEqual([me.data.viewer, me.data.user], [true, null]);
+  assert.ok(me.data.yard);
+
+  // Everything else stays closed.
+  for (const path of ['/api/gate-events', '/api/alerts', '/api/today', '/api/yard', '/api/health', '/api/trips', '/api/vehicles/1/track', '/api/reports/vehicles', '/api/users', '/api/system']) {
+    assert.equal((await call(path, { cookie })).status, 401, path);
+  }
+  assert.equal((await call('/api/vehicles/1', { method: 'PATCH', body: { name: 'x' }, cookie })).status, 401);
+
+  // The live stream carries positions only.
+  const ac = new AbortController();
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const res = await fetch(`${base}/api/stream`, { headers: { cookie }, signal: ac.signal });
+  assert.equal(res.status, 200);
+  const reader = res.body.getReader();
+  await reader.read(); // retry + hello
+  const bus = require('../src/bus');
+  bus.emit('alert', { id: 1, title: 'secret' });
+  bus.emit('gate', { id: 2 });
+  bus.emit('places', {});
+  let text = '';
+  while (!/event: places/.test(text)) text += new TextDecoder().decode((await reader.read()).value);
+  assert.doesNotMatch(text, /event: (alert|gate)/);
+  ac.abort();
+
+  // Left the group: when the app next asks (on opening, and hourly), no map, and the old session is ended.
+  members.delete('222');
+  const left = await open(222, cookie);
+  assert.equal(left.data.viewer, undefined);
+  assert.equal(mapCookie(left), 'tbb_map=', 'cleared on the phone');
+  assert.equal((await call('/api/vehicles', { cookie })).status, 401);
+
+  // A member whose group lost the map: their session stops working.
+  members.set('222', '-900');
+  const back = mapCookie(await open(222));
+  assert.equal((await call('/api/vehicles', { cookie: back })).status, 200);
+  h.run("DELETE FROM tg_map_groups WHERE chat_id = '-900'");
+  assert.equal((await call('/api/vehicles', { cookie: back })).status, 401);
+
+  // An account always wins: linked users get the whole app, not the map-only one.
+  h.run("INSERT INTO tg_map_groups (chat_id, title, added_at) VALUES ('-900', 'Xarita', 0)");
+  const owner = await login('boss', 'owner-pass-1');
+  assert.equal((await call('/api/auth/telegram/link', { method: 'POST', body: { initData: initData(222), username: 'boss', password: 'owner-pass-1' } })).status, 200);
+  const linked = await open(222);
+  assert.deepEqual([linked.data.linked, linked.data.viewer], [true, undefined]);
+  assert.ok(owner);
 });

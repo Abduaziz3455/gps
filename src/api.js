@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const bus = require('./bus');
 const T = require('./time');
 const { Router, parseCookies, readJson, json, clientIp } = require('./http');
-const { COOKIE, httpError } = require('./auth');
+const { COOKIE, MAP_COOKIE, httpError } = require('./auth');
 const { serveTile } = require('./tiles');
 const { vehicleLabel, vehicleType, prettyPlate, plateKey } = require('./gps/normalize');
 const { view: gateView } = require('./gate');
@@ -28,6 +28,8 @@ function buildApi(ctx) {
   // --- guards ----------------------------------------------------------------------------------
   const user = (req) => { if (!req.user) throw httpError(401, 'Tizimga kiring'); };
   const owner = (req) => { user(req); if (req.user.role !== 'owner') throw httpError(403, "Bu bo'lim faqat rahbar uchun"); };
+  /** A user, or a map group member in the mini app (src/telegram/mapgroups.js): the live map and nothing more. */
+  const mapView = (req) => { if (!req.user && !req.viewer) throw httpError(401, 'Tizimga kiring'); };
 
   const range = (q, defDays = 7) => {
     const to = T.isDay(q.to) ? q.to : T.today();
@@ -63,9 +65,13 @@ function buildApi(ctx) {
     });
   };
 
-  r.get('/api/vehicles', (req) => { user(req); return vehiclesLive(); });
+  r.get('/api/vehicles', (req) => {
+    mapView(req);
+    if (!req.user) return vehicleRows().filter((v) => v.active).map((v) => liveView(v, poller?.live.get(v.id))); // no day's figures, no passes
+    return vehiclesLive();
+  });
 
-  r.get('/api/tiles/:z/:x/:y', (req, res, p) => { user(req); return serveTile(req, res, p, ctx); });
+  r.get('/api/tiles/:z/:x/:y', (req, res, p) => { mapView(req); return serveTile(req, res, p, ctx); });
 
   r.patch('/api/vehicles/:id', async (req, res, p) => {
     owner(req);
@@ -191,7 +197,7 @@ function buildApi(ctx) {
   });
 
   // --- places (areas named on the map): everyone reads, the owner marks ------------------------------
-  r.get('/api/places', (req) => { user(req); return places.list(); });
+  r.get('/api/places', (req) => { mapView(req); return places.list(); });
   r.get('/api/places/common', (req) => { owner(req); return places.common(); }); // suggestions: only the owner can act on them
   r.post('/api/places/common/search', async (req) => { owner(req); await places.refreshCommon(); return places.common(); });
   r.post('/api/places/common/hide', (req) => { owner(req); places.hideCommon(req.body); return { ok: true }; });
@@ -410,10 +416,12 @@ function buildApi(ctx) {
   r.delete('/api/users/:id/telegram', (req, res, p) => { owner(req); return auth.telegramUnlink(intParam(p.id, 'id')); });
 
   // --- session ---------------------------------------------------------------------------------
-  const cookie = (res, value, maxAgeS) => {
+  const setCookie = (res, name, value, maxAgeS) => {
     const secure = config.env === 'production' ? '; Secure' : '';
-    res.setHeader('Set-Cookie', `${COOKIE}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeS}${secure}`);
+    const prev = res.getHeader('Set-Cookie');
+    res.setHeader('Set-Cookie', [...(prev ? [].concat(prev) : []), `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeS}${secure}`]);
   };
+  const cookie = (res, value, maxAgeS) => setCookie(res, COOKIE, value, maxAgeS);
   r.post('/api/auth/login', (req, res) => {
     const s = auth.login(req.body.username, req.body.password, { ip: clientIp(req), ua: req.headers['user-agent'] });
     cookie(res, s.token, Math.floor((s.expires - Date.now()) / 1000));
@@ -428,17 +436,27 @@ function buildApi(ctx) {
   // --- Telegram mini app (docs/telegram-mini-app-plan.md): Telegram's signed initData instead of the password ----
   const tgCookie = (res, s) => cookie(res, s.token, Math.floor((s.expires - Date.now()) / 1000));
   const tgUser = (req) => verifyInitData(req.body.initData, config.telegram.token);
-  r.post('/api/auth/telegram', (req, res) => {
+  const endViewer = (req, res) => { if (req.cookies[MAP_COOKIE]) { auth.endViewer(req.cookies[MAP_COOKIE]); setCookie(res, MAP_COOKIE, '', 0); } };
+  r.post('/api/auth/telegram', async (req, res) => {
     const tg = tgUser(req);
     auth.logout(req.cookies[COOKIE]); // this phone may still hold another Telegram account's session
+    endViewer(req, res);
     const s = auth.telegramLogin(tg, { ip: clientIp(req), ua: req.headers['user-agent'] });
-    if (!s) { cookie(res, '', 0); return { linked: false, telegram: { name: tg.name }, startParam: tg.startParam }; }
-    tgCookie(res, s);
-    return { linked: true, user: s.user, startParam: tg.startParam };
+    if (s) { tgCookie(res, s); return { linked: true, user: s.user, startParam: tg.startParam }; }
+    cookie(res, '', 0);
+    // No account, but a member of a map group: the map alone.
+    const group = ctx.telegram ? await ctx.telegram.mapAccess(tg.id) : null;
+    if (group) {
+      const v = auth.startViewer(tg.id, group);
+      setCookie(res, MAP_COOKIE, v.token, Math.floor((v.expires - Date.now()) / 1000));
+      return { linked: false, viewer: true, telegram: { name: tg.name }, startParam: tg.startParam };
+    }
+    return { linked: false, telegram: { name: tg.name }, startParam: tg.startParam };
   });
   r.post('/api/auth/telegram/link', (req, res) => {
     const tg = tgUser(req);
     const s = auth.telegramLink(tg, req.body.username, req.body.password, { ip: clientIp(req), ua: req.headers['user-agent'] });
+    endViewer(req, res);
     tgCookie(res, s);
     return { linked: true, user: s.user, startParam: tg.startParam };
   });
@@ -450,7 +468,8 @@ function buildApi(ctx) {
   });
 
   r.get('/api/me', (req) => {
-    user(req);
+    mapView(req);
+    if (!req.user) return { user: null, viewer: true, yard: config.yard, gps: !!poller, offlineMinutes: config.gps.offlineMinutes };
     return {
       user: req.user,
       yard: config.yard,
@@ -507,7 +526,8 @@ function buildApi(ctx) {
 
   // --- live stream (SSE) -----------------------------------------------------------------------
   r.get('/api/stream', (req, res) => {
-    user(req);
+    mapView(req);
+    const viewer = !req.user;
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     res.write('retry: 5000\n\n');
@@ -526,11 +546,13 @@ function buildApi(ctx) {
       'alert:update': (a) => send('alert:update', a),
       health: () => send('health', health()),
     };
+    // A map group member gets where the trucks are, and nothing about the gate, alerts or the day's figures.
+    if (viewer) for (const k of Object.keys(handlers)) if (!['positions', 'vehicles', 'places'].includes(k)) delete handlers[k];
     for (const [k, fn] of Object.entries(handlers)) bus.on(k, fn);
     const ping = setInterval(() => res.write(': ping\n\n'), 25e3);
-    const healthTick = setInterval(() => send('health', health()), 30e3);
-    const token = req.cookies[COOKIE];
-    const sessionTick = setInterval(() => { if (!auth.session(token)) { cleanup(); res.end(); } }, 5e3);
+    const healthTick = viewer ? null : setInterval(() => send('health', health()), 30e3);
+    const token = req.cookies[viewer ? MAP_COOKIE : COOKIE];
+    const sessionTick = setInterval(() => { if (!(viewer ? auth.viewer(token) : auth.session(token))) { cleanup(); res.end(); } }, 5e3);
     const cleanup = () => {
       clearInterval(ping);
       clearInterval(healthTick);
@@ -556,6 +578,7 @@ function apiHandler(ctx, router) {
       req.query = Object.fromEntries(url.searchParams);
       req.cookies = parseCookies(req.headers.cookie);
       req.user = auth.session(req.cookies[COOKIE]);
+      req.viewer = req.user ? null : auth.viewer(req.cookies[MAP_COOKIE]);
       const m = router.match(req.method, url.pathname);
       if (!m) return json(res, 404, { error: 'Topilmadi' });
       if (req.method !== 'GET' && req.method !== 'HEAD') {

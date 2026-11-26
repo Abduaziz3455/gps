@@ -60,14 +60,15 @@ export function shortAddress(a = '') {
 export const whereText = (v) => (v.lat == null ? '' : nameAt(v.lat, v.lng) || shortAddress(v.address || ''));
 
 /** One truck: status, where, today's numbers. Opens the truck. */
-export function vehicleRow(v) {
-  return html`<a class="tg-veh" href="#/v/${v.id}">
+/** One truck in a list. For a map group member (`pick`) it shows the truck on the map instead of opening its page. */
+export function vehicleRow(v, { pick = false } = {}) {
+  return html`<a class="tg-veh" href="${pick ? '#/xarita' : `#/v/${v.id}`}"${pick ? html` data-pick="${v.id}"` : ''}>
     <span class="tg-veh-icon ${v.status}">${typeIcon(v.type)}</span>
     <span class="tg-veh-main">
       <b class="plate">${v.label}</b>
       <span class="small muted">${STATUS[v.status] || v.status}${v.status === 'moving' ? ` · ${num(v.speed)} km/soat` : ''}${v.status === 'offline' ? ` · ${ago(v.recordTime)}` : ''} · ${whereText(v) || '—'}</span>
     </span>
-    <span class="tg-veh-side small"><b>${v.today?.trips ?? 0}</b> reys<br>${num(v.today?.km ?? 0)} km</span>
+    ${pick ? '' : html`<span class="tg-veh-side small"><b>${v.today?.trips ?? 0}</b> reys<br>${num(v.today?.km ?? 0)} km</span>`}
   </a>`;
 }
 

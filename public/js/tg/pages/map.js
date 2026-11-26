@@ -8,7 +8,7 @@ import * as tg from '../telegram.js';
 const STATUSES = ['moving', 'idle', 'stopped', 'offline'];
 
 export default {
-  async render(host, { query }) {
+  async render(host, { query, viewer = false }) {
     let status = STATUSES.includes(query.status) ? query.status : '';
     let text = '';
     let view = query.view === 'list' ? 'list' : 'map';
@@ -45,15 +45,15 @@ export default {
           <button class="icon-btn" type="button" data-close aria-label="Yopish">${icon('close')}</button></div>
         <div class="small">${icon('pin')} ${whereText(v) || "Joy noma'lum"}</div>
         <div class="small muted">Signal: ${ago(v.recordTime)}${v.gpsName && v.gpsName !== v.label ? ` · GPS'da: ${v.gpsName}` : ''}</div>
-        <div class="tg-facts"><span><b>${v.today?.trips ?? 0}</b> reys</span><span><b>${num(v.today?.km ?? 0)}</b> km</span>${v.today?.fuelLevel != null ? html`<span><b>${num(v.today.fuelLevel)}</b> L bakda</span>` : ''}</div>
-        <div class="tg-actions row"><a class="btn btn-primary tg-big" href="#/v/${v.id}">Batafsil</a>${v.lat != null ? html`<button class="btn tg-big" type="button" data-nav>${icon('route')} Yo'l</button>` : ''}</div>`);
+        ${viewer ? '' : html`<div class="tg-facts"><span><b>${v.today?.trips ?? 0}</b> reys</span><span><b>${num(v.today?.km ?? 0)}</b> km</span>${v.today?.fuelLevel != null ? html`<span><b>${num(v.today.fuelLevel)}</b> L bakda</span>` : ''}</div>`}
+        <div class="tg-actions row">${viewer ? '' : html`<a class="btn btn-primary tg-big" href="#/v/${v.id}">Batafsil</a>`}${v.lat != null ? html`<button class="btn tg-big" type="button" data-nav>${icon('route')} Yo'l</button>` : ''}</div>`);
     };
 
     const list = () => {
       const box = host.querySelector('[data-list]');
       const rows = [...state.vehicles.values()].filter((v) => v.inGps || v.cameraOnly).filter(match)
         .sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || a.label.localeCompare(b.label));
-      setHtml(box, rows.length ? html`${rows.map(vehicleRow)}` : html`<div class="tg-empty">Topilmadi</div>`);
+      setHtml(box, rows.length ? html`${rows.map((v) => vehicleRow(v, { pick: viewer }))}` : html`<div class="tg-empty">Topilmadi</div>`);
     };
 
     const show = () => {
@@ -79,6 +79,15 @@ export default {
     };
 
     host.addEventListener('click', (e) => {
+      const pick = e.target.closest('[data-pick]');
+      if (pick) {
+        e.preventDefault();
+        view = 'map';
+        for (const b of host.querySelectorAll('[data-view] button')) b.setAttribute('aria-pressed', String(b.dataset.v === 'map'));
+        show();
+        select(Number(pick.dataset.pick));
+        return;
+      }
       const chip = e.target.closest('.tg-chip');
       if (chip) { status = chip.dataset.s; tg.haptic('select'); refilter(); if (status && view === 'map') layer.fit(48); return; }
       const vb = e.target.closest('[data-view] button');

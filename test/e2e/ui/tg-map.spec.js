@@ -1,0 +1,95 @@
+'use strict';
+// The mini app for a member of a map group (/xarita, src/telegram/mapgroups.js): no account, the live map alone.
+const { uiTest, expect } = require('../support/fixtures');
+const { TestServer, FakeTelegram } = require('../support/server');
+const { initData, routeTelegram, TOKEN } = require('../support/telegram-webapp');
+const { FLEET } = require('../support/seed');
+
+const MEMBER = 812345;
+const GROUP = -100900;
+
+const test = uiTest.extend({
+  tgApi: [async ({}, use) => {
+    const f = await new FakeTelegram().start();
+    let msg = 10;
+    f.answer = (method, fields) => {
+      if (method === 'getChatMember') return { ok: true, result: { status: fields.chat_id === String(GROUP) && fields.user_id === String(MEMBER) ? 'member' : 'left' } };
+      if (method === 'sendMessage') return { ok: true, result: { message_id: msg++ } };
+      return null;
+    };
+    await use(f);
+    await f.stop();
+  }, { scope: 'worker' }],
+  server: [async ({ tgApi }, use, workerInfo) => {
+    const s = new TestServer({ name: `tgmap${workerInfo.workerIndex}`, env: { TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_API_BASE: tgApi.url, ADMIN_IDS: '100', TELEGRAM_MINI_APP: '1' } })
+      .seedFrom(process.env.E2E_TEMPLATE_DIR);
+    await s.start();
+    // The admin turns the map on in the group; the bot pins its button there.
+    tgApi.say('/xarita', { user: 100, chat: GROUP, type: 'supergroup', title: 'Xarita' });
+    await expect.poll(() => tgApi.sent('pinChatMessage').length, { timeout: 20_000 }).toBeGreaterThan(0);
+    await use(s);
+    await s.destroy();
+  }, { scope: 'worker', timeout: 180_000 }],
+});
+test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+async function open(page, context, server, id, startParam = 'm') {
+  const data = initData({ id, startParam });
+  await routeTelegram(context, { data, startParam });
+  await page.goto(`${server.url}/tg/#tgWebAppData=${encodeURIComponent(data)}&tgWebAppVersion=8.0`);
+}
+
+test('the pinned button opens the t.me link to the map', async ({ tgApi }) => {
+  const post = tgApi.sent('sendMessage').find((c) => c.fields.chat_id === String(GROUP));
+  expect(JSON.parse(post.fields.reply_markup).inline_keyboard[0][0].url).toBe('https://t.me/tbb_test_bot?startapp=m');
+});
+
+test('a group member sees the live map, without tabs, alerts, figures or truck pages', async ({ page, context, server }) => {
+  await open(page, context, server, MEMBER);
+  await expect(page.locator('#app')).toBeVisible();
+  await expect(page.locator('#pageTitle')).toHaveText('Xarita');
+  const markers = page.locator('.leaflet-marker-pane .vm');
+  await expect(markers).toHaveCount(FLEET.total);
+  await expect(page.locator('#tabbar')).toBeHidden();
+  await expect(page.locator('#bell')).toBeHidden();
+
+  await page.fill('.tg-search input', '85 450');
+  await expect(markers).toHaveCount(1);
+  await markers.first().click();
+  await expect(page.locator('.tg-sheet .plate')).toHaveText('85 450 KBA');
+  await expect(page.locator('.tg-sheet .tg-facts')).toHaveCount(0);
+  await expect(page.locator('.tg-sheet a', { hasText: 'Batafsil' })).toHaveCount(0);
+  await expect(page.locator('.tg-sheet [data-nav]')).toBeVisible();
+
+  // The list: a row shows that truck on the map.
+  await page.locator('.tg-sheet [data-close]').click();
+  await page.locator('[data-view] button[data-v="list"]').click();
+  await expect(page.locator('.tg-vlist .tg-veh')).toHaveCount(1);
+  await expect(page.locator('.tg-veh-side')).toHaveCount(0);
+  await page.locator('.tg-vlist .tg-veh').click();
+  await expect(page.locator('.tg-sheet .plate')).toHaveText('85 450 KBA');
+
+  // Other screens can't be reached by address either.
+  await page.evaluate(() => { location.hash = '#/darvoza'; });
+  await expect(page.locator('#pageTitle')).toHaveText('Xarita');
+});
+
+test('someone not in the group gets the login form, not the map', async ({ page, context, server }) => {
+  await open(page, context, server, MEMBER + 1);
+  await expect(page.locator('#linkForm')).toBeVisible();
+  await expect(page.locator('#app')).toBeHidden();
+});
+
+test('a member with a site account signs in from the map and gets the whole app', async ({ page, context, server }) => {
+  await open(page, context, server, MEMBER, '');
+  await expect(page.locator('#app')).toBeVisible();
+  await page.locator('#userBtn').click();
+  await page.locator('[data-login]').click();
+  await page.fill('#linkForm [name=username]', 'dispatcher');
+  await page.fill('#linkForm [name=password]', 'dispatcher123');
+  await page.click('#linkForm button');
+  await expect(page.locator('#tabbar')).toBeVisible(); // still on the map, now as the user
+  await expect(page.locator('#bell')).toBeVisible();
+  await page.locator('#tabbar a[data-path="darvoza"]').click();
+  await expect(page.locator('#pageTitle')).toHaveText('Darvoza');
+});

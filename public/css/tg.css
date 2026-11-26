@@ -31,6 +31,9 @@ body.tg { overflow: hidden; font-size: 15px; }
 /* bottom tabs */
 .tg-tabs { flex: none; display: grid; grid-template-columns: repeat(4, 1fr); background: var(--surface); border-top: 1px solid var(--border);
   padding-bottom: max(env(safe-area-inset-bottom), var(--tg-safe-area-inset-bottom, 0px)); }
+/* a map group member: the map alone, no tabs or bell (src/telegram/mapgroups.js) */
+.tg-viewer .tg-tabs, .tg-viewer #bell { display: none !important; }
+.tg-viewer .tg-main { padding-bottom: max(env(safe-area-inset-bottom), var(--tg-safe-area-inset-bottom, 0px)); }
 .tg-tabs a { display: grid; justify-items: center; gap: 2px; padding: 7px 0 6px; color: var(--text-3); font-size: 11px; font-weight: 600; text-decoration: none; }
 .tg-tabs a .i { width: 22px; height: 22px; }
 .tg-tabs a[aria-current="page"] { color: var(--accent); }

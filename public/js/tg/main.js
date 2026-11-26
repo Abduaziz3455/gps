@@ -19,9 +19,10 @@ const HOME = '#/bugun';
 
 /** A t.me link's start parameter as an address in the app. */
 function routeFor(param) {
-  const m = /^([eva])(\d*)$/.exec(param || '');
+  const m = /^([evam])(\d*)$/.exec(param || '');
   if (!m) return HOME;
   if (m[1] === 'a') return '#/ogohlantirish';
+  if (m[1] === 'm') return '#/xarita';
   return m[2] ? `#/${m[1]}/${m[2]}` : HOME;
 }
 
@@ -41,6 +42,7 @@ async function boot() {
   try {
     const r = await post('/api/auth/telegram', { initData: data });
     if (r.linked) return start();
+    if (r.viewer) return start({ viewer: true });
     showLink(data, r.telegram?.name);
   } catch (e) {
     message(e.status === 0 ? "Server bilan aloqa yo'q" : 'Kirib bo\'lmadi', e.message, [{ label: 'Qayta urinish', onClick: () => location.reload() }]);
@@ -95,14 +97,20 @@ function showLink(data, name) {
 // --- the app ------------------------------------------------------------------------------------------
 
 let started = false;
+// A map group member without an account (src/telegram/mapgroups.js): the map alone, no tabs, alerts or other screens.
+let viewer = false;
 
-async function start() {
+async function start({ viewer: asViewer = false } = {}) {
+  if (started && viewer !== asViewer) return location.reload(); // signed in from the map: start over as the user
+  viewer = asViewer;
   state.me = await get('/api/me');
   $('#boot').hidden = true;
   $('#message').hidden = true;
+  $('#link').hidden = true;
   $('#app').hidden = false;
   if (started) return route();
   started = true;
+  if (viewer) return startViewer();
   const u = state.me.user;
   $('#userBtn').textContent = (u.name || u.username).slice(0, 1).toUpperCase();
   $('#userBtn').onclick = userMenu;
@@ -114,6 +122,47 @@ async function start() {
   wireLive();
   window.addEventListener('hashchange', route);
   route();
+}
+
+async function startViewer() {
+  document.body.classList.add('tg-viewer');
+  $('#bell').hidden = true;
+  $('#tabbar').hidden = true;
+  setHtml($('#userBtn'), html`${icon('info')}`);
+  $('#userBtn').setAttribute('aria-label', 'Ma\'lumot');
+  $('#userBtn').onclick = viewerMenu;
+  if (!location.hash.startsWith('#/xarita')) history.replaceState(null, '', `${location.pathname}#/xarita`);
+  await Promise.all([loadVehicles(), loadPlaces().catch(() => {})]);
+  connectStream();
+  state.on('positions', (list) => {
+    for (const p of list) {
+      const cur = state.vehicles.get(p.id);
+      if (cur) state.vehicles.set(p.id, { ...cur, ...p });
+    }
+    state.emit('vehicles:changed', list.map((p) => p.id));
+  });
+  state.on('vehicles', () => loadVehicles().catch(() => {}));
+  state.on('places', () => loadPlaces().catch(() => {}));
+  state.on('stream', (ok) => { $('#live').classList.toggle('down', !ok); $('#live').title = ok ? 'Jonli aloqa' : 'Qayta ulanmoqda…'; if (ok) loadVehicles().catch(() => {}); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadVehicles().catch(() => {}); });
+  state.on('unauthorized', reauth);
+  window.addEventListener('hashchange', route);
+  route();
+}
+
+function viewerMenu() {
+  const m = modal({
+    title: 'Mashinalar xaritasi', size: 'modal-sm tg-sheet',
+    body: html`<p class="small muted" style="margin:0">Xaritani guruh a'zosi sifatida ko'ryapsiz. Guruhdan chiqsangiz, xarita ham yopiladi.</p>
+      <p class="small muted" style="margin:0">Saytda hisobingiz bo'lsa, u bilan kirib, darvoza, ogohlantirishlar va hisobotlarni ham ko'rishingiz mumkin.</p>
+      <button class="btn btn-block tg-big" data-login type="button">Hisob bilan kirish</button>`,
+    foot: null,
+  });
+  m.body.querySelector('[data-login]').onclick = () => {
+    m.close();
+    $('#app').hidden = true;
+    showLink(tg.initData(), null);
+  };
 }
 
 async function loadVehicles() {
@@ -160,7 +209,13 @@ let reauthing = null;
 function reauth() {
   reauthing ||= post('/api/auth/telegram', { initData: tg.initData() })
     .then((r) => {
-      if (r.linked) { route(); return; }
+      if (viewer && r.viewer) return; // a new hour of the map; the stream reconnects by itself
+      if (r.linked && !viewer) { route(); return; }
+      if (r.linked || r.viewer) { location.reload(); return; }
+      if (viewer) {
+        message('Xarita yopildi', "Xarita faqat guruh a'zolari uchun. Guruhga qayta qo'shilsangiz, uni yana ochishingiz mumkin.", [{ label: 'Qayta ochish', onClick: () => location.reload() }]);
+        return;
+      }
       message("Telegram hisobingiz uzilgan", "Ilovani qayta oching va saytdagi login va parol bilan kiring.", [{ label: 'Qayta ochish', onClick: () => location.reload() }]);
     })
     .catch((e) => message('Qaytadan kiring', e.message, [{ label: 'Qayta ochish', onClick: () => location.reload() }]))
@@ -234,12 +289,12 @@ async function route() {
   const hash = location.hash.replace(/^#\/?/, '') || 'bugun';
   const [pathPart, q = ''] = hash.split('?');
   const [path, ...params] = pathPart.split('/');
-  const page = PAGES.find((p) => p.path === path) || PAGES[0];
+  const page = viewer ? PAGES.find((p) => p.path === 'xarita') : PAGES.find((p) => p.path === path) || PAGES[0];
   const key = `#/${hash}`;
   if (page.tab) trail.splice(0, trail.length, key);
   else if (trail.at(-2) === key) trail.pop();
   else if (trail.at(-1) !== key) trail.push(key);
-  tg.back(page.tab ? null : () => { if (trail.length > 1) history.back(); else location.hash = HOME; });
+  tg.back(page.tab || viewer ? null : () => { if (trail.length > 1) history.back(); else location.hash = HOME; });
 
   for (const a of $$('#tabbar a')) a.setAttribute('aria-current', a.dataset.path === path ? 'page' : 'false');
   $('#bell').setAttribute('aria-current', path === 'ogohlantirish' ? 'page' : 'false');
@@ -258,7 +313,7 @@ async function route() {
     main.replaceChildren(host);
     main.scrollTop = 0;
     const done = await mod.default.render(host, {
-      params, query: Object.fromEntries(new URLSearchParams(q)),
+      params, query: Object.fromEntries(new URLSearchParams(q)), viewer,
       setTitle: (t) => { $('#pageTitle').textContent = t; },
     });
     if (n !== seq) { try { done?.(); } catch (e) { console.error(e); } return; }

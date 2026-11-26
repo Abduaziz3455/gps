@@ -17,11 +17,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const COMMAND_RE = /^\/([A-Za-z0-9_]+)(?:@(\S+))?(?:\s+(.*))?$/s;
 
 class Bot {
-  constructor({ tg, h, recipients, adminIds, miniAppUrl = null, log = console }) {
+  constructor({ tg, h, recipients, mapGroups = null, adminIds, miniAppUrl = null, log = console }) {
     this.tg = tg;
     this.miniAppUrl = miniAppUrl; // the menu button opens the mini app there (docs/telegram-mini-app-plan.md)
     this.h = h;
     this.recipients = recipients;
+    this.mapGroups = mapGroups;
     this.admins = new Set(adminIds.map(String));
     this.log = log;
     this.commands = new Map();
@@ -79,6 +80,7 @@ class Bot {
         offset = u.update_id + 1;
         this.h.kvSet('tg_offset', offset);
         if (u.my_chat_member) await this.membership(u.my_chat_member).catch((e) => this.log.warn?.(`membership: ${e.message}`));
+        else if (u.message?.migrate_to_chat_id) this.migrated(u.message.chat.id, u.message.migrate_to_chat_id);
         // Not awaited: a slow report doesn't hold up the next command or the polling.
         else if (u.message) this.handle(u.message).catch((e) => this.log.warn?.(`command failed: ${e.message}`));
       }
@@ -170,6 +172,13 @@ class Bot {
 
   // --- group membership ------------------------------------------------------------------------
 
+  /** The group became a supergroup and has a new id: follow it (making the bot an admin can do that). */
+  migrated(oldId, newId) {
+    this.log.info?.(`telegram: group ${oldId} is now ${newId}`);
+    if (this.recipients.listing().some((r) => r.chatId === String(oldId))) this.recipients.move(oldId, newId);
+    if (this.mapGroups?.has(oldId)) this.mapGroups.move(oldId, newId);
+  }
+
   /** The bot was added to or removed from a group: tell the admins (adding needs their /ulash). */
   async membership(upd) {
     const chat = upd.chat || {};
@@ -178,12 +187,14 @@ class Bot {
     const title = escape(chat.title || String(chat.id));
     let text;
     if (status === 'member' || status === 'administrator') {
-      const command = this.me.username ? `/ulash@${this.me.username}` : '/ulash';
-      text = `👥 Bot <b>${title}</b> guruhiga qo'shildi.\nXabarlar shu guruhga kelishi uchun guruhda ${command} yozing.`;
+      const at = this.me.username ? `@${this.me.username}` : '';
+      const command = `/ulash${at}`;
+      text = `👥 Bot <b>${title}</b> guruhiga qo'shildi.\nXabarlar shu guruhga kelishi uchun guruhda ${command} yozing.${this.miniAppUrl ? `\nFaqat xarita kerak bo'lsa (xabarlarsiz): botni guruh administratori qiling va guruhda /xarita${at} yozing.` : ''}`;
       await this.reply(chat.id, `👋 Salom! Mashina kirib-chiqishi haqidagi xabarlar shu guruhga kelishi uchun administrator ${command} yozsin.`);
     } else if (status === 'left' || status === 'kicked') {
       const removed = this.recipients.remove(chat.id);
-      text = `👥 Bot <b>${title}</b> guruhidan chiqarildi.${removed ? " Xabar yuborish to'xtatildi." : ''}`;
+      const mapGone = this.mapGroups?.remove(chat.id);
+      text = `👥 Bot <b>${title}</b> guruhidan chiqarildi.${removed ? " Xabar yuborish to'xtatildi." : ''}${mapGone ? ' Guruh a\'zolari xaritani endi ocha olmaydi.' : ''}`;
     } else return;
     this.log.info?.(`telegram: membership in ${chat.id}: ${status}`);
     for (const admin of this.admins) await this.reply(admin, text);

@@ -7,6 +7,8 @@ const crypto = require('node:crypto');
 
 const ROLES = ['owner', 'dispatcher'];
 const COOKIE = 'tbb_session';
+const MAP_COOKIE = 'tbb_map'; // a map group member's session in the mini app (src/telegram/mapgroups.js)
+const VIEWER_MS = 3600e3;
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 };
 
 function hashPassword(password) {
@@ -214,6 +216,32 @@ class Auth {
     return this.user(userId);
   }
 
+  // --- map viewers: a member of a map group (/xarita) sees the map in the mini app, with no account ---------------
+
+  /**
+   * An hour at a time: when it ends the mini app asks again with Telegram's data, and the membership is checked again.
+   * Someone who left the group loses the map within the hour.
+   */
+  startViewer(tgId, chatId, now = Date.now()) {
+    const token = crypto.randomBytes(32).toString('base64url');
+    const expires = now + VIEWER_MS;
+    this.h.run('INSERT INTO map_sessions (token_hash, tg_id, chat_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)', sha256(token), String(tgId), String(chatId), now, expires);
+    this.h.run('DELETE FROM map_sessions WHERE expires_at < ?', now);
+    return { token, expires };
+  }
+
+  /** {tgId, chatId} while the session lasts and its group still has the map; otherwise null. */
+  viewer(token, now = Date.now()) {
+    if (!token) return null;
+    const s = this.h.get(`SELECT m.tg_id, m.chat_id, m.expires_at FROM map_sessions m JOIN tg_map_groups g ON g.chat_id = m.chat_id
+      WHERE m.token_hash = ?`, sha256(token));
+    return s && s.expires_at >= now ? { tgId: s.tg_id, chatId: s.chat_id } : null;
+  }
+
+  endViewer(token) {
+    if (token) this.h.run('DELETE FROM map_sessions WHERE token_hash = ?', sha256(token));
+  }
+
   logout(token) {
     if (token) this.h.run('DELETE FROM sessions WHERE token_hash = ?', sha256(token));
   }
@@ -233,4 +261,4 @@ function httpError(status, message) {
   return e;
 }
 
-module.exports = { Auth, ROLES, COOKIE, hashPassword, verifyPassword, httpError };
+module.exports = { Auth, ROLES, COOKIE, MAP_COOKIE, VIEWER_MS, hashPassword, verifyPassword, httpError };

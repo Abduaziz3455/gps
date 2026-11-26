@@ -10,6 +10,7 @@ const bus = require('../bus');
 const T = require('../time');
 const { TelegramClient, TelegramError } = require('./client');
 const { Recipients } = require('./recipients');
+const { MapGroups } = require('./mapgroups');
 const { Bot } = require('./bot');
 const { registerCommands } = require('./commands');
 const { gateCaption, systemText, escape } = require('./format');
@@ -35,14 +36,15 @@ class Telegram {
     this.log = log;
     this.tg = ctx.telegramClient || new TelegramClient({ token: this.cfg.token, apiBase: this.cfg.apiBase, log });
     this.recipients = new Recipients({ h, configured: this.cfg.chatIds });
+    this.mapGroups = new MapGroups({ h, tg: this.tg, log });
     this.details = new GateDetails({ h, gps, poller, config, log });
     this.reports = new Reports({ h, analytics, poller, gate, config, places, log });
     // The mini app (docs/telegram-mini-app-plan.md): advertised by the bot only once it is set up in BotFather.
     this.miniAppUrl = this.cfg.miniApp && config.publicOrigin ? `${config.publicOrigin}/tg/` : null;
     if (this.cfg.miniApp && !config.publicOrigin) log.warn?.('TELEGRAM_MINI_APP is on but PUBLIC_ORIGIN is empty: the mini app is not offered');
-    this.bot = new Bot({ tg: this.tg, h, recipients: this.recipients, adminIds: this.cfg.adminIds, miniAppUrl: this.miniAppUrl, log });
+    this.bot = new Bot({ tg: this.tg, h, recipients: this.recipients, mapGroups: this.mapGroups, adminIds: this.cfg.adminIds, miniAppUrl: this.miniAppUrl, log });
     const miniApp = this.miniAppUrl ? { url: this.miniAppUrl, link: (p) => this.appLink(p) } : null;
-    registerCommands(this.bot, { ...ctx, tg: this.tg, recipients: this.recipients, reports: this.reports, miniApp });
+    registerCommands(this.bot, { ...ctx, tg: this.tg, recipients: this.recipients, mapGroups: this.mapGroups, reports: this.reports, miniApp });
     outbox.register(CHANNEL, (row) => this.send(row), { onGiveUp: (row, e) => this.gaveUp(row, e) });
     this.listeners = {
       'gate:final': (ev) => this.onGate(ev),
@@ -80,6 +82,11 @@ class Telegram {
     const bot = this.bot.me.username;
     if (!this.miniAppUrl || !bot) return null;
     return `https://t.me/${bot}?startapp${param ? `=${param}` : ''}`;
+  }
+
+  /** The map group (/xarita) this Telegram user is in, so the mini app shows them the map; null when none. */
+  mapAccess(tgId) {
+    return this.miniAppUrl ? this.mapGroups.memberOf(tgId) : Promise.resolve(null);
   }
 
   text(chats, text, dedupe) {

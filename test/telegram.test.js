@@ -696,3 +696,75 @@ test('top view warning: the latest five failed, whatever the hour; it names the 
   for (let i = 7; i <= 11; i++) row(i, 'failed', 'ffmpeg exit 1');
   assert.match(r.telegram.topViewProblems(now)[0].text, /554.*|ffmpeg exit 1/);
 });
+
+test('map groups: /xarita pins the map in a group that gets no alerts; members only; removed with /uzish or the bot', async (t) => {
+  const api = await fakeTelegram(t);
+  const r = rig(t, api, { miniApp: true });
+  const { bot, mapGroups, recipients } = r.telegram;
+  bot.me = { username: 'test_bot' };
+  let nextMsg = 50;
+  const members = { '-900': new Set(['7']) };
+  api.state.script = (method, f) => {
+    if (method === 'sendMessage') return { ok: true, result: { message_id: nextMsg++ } };
+    if (method === 'getChatMember') return members[f.chat_id]?.has(f.user_id) ? { ok: true, result: { status: 'member' } } : { ok: true, result: { status: 'left' } };
+    if (method === 'pinChatMessage' && f.chat_id === '-901') return { ok: false, error_code: 400, description: 'Bad Request: not enough rights to manage pinned messages in the chat' };
+    return null;
+  };
+  const say = (text, user, chat) => bot.handle({ text, from: { id: user }, chat: { id: chat, type: 'supergroup', title: 'Xarita guruhi' } });
+
+  // Only an admin turns it on. A member's /xarita is ignored.
+  await say('/xarita', 7, -900);
+  assert.equal(mapGroups.list().length, 0);
+  await say('/xarita', 100, -900);
+  const posted = api.sent('sendMessage').find((c) => c.fields.chat_id === '-900');
+  assert.match(posted.fields.text, /Mashinalar xaritasi/);
+  assert.equal(JSON.parse(posted.fields.reply_markup).inline_keyboard[0][0].url, 'https://t.me/test_bot?startapp=m');
+  const pin = api.sent('pinChatMessage').at(-1);
+  assert.deepEqual([pin.fields.chat_id, pin.fields.message_id], ['-900', '50']);
+  assert.equal(api.sent('sendMessage').filter((c) => c.fields.chat_id === '-900').length, 1, 'nothing else said: the pin shows it worked');
+  assert.ok(!recipients.all().includes('-900'), 'no gate alerts, reports or outages');
+
+  // Again: a fresh message replaces the old pin.
+  await say('/xarita', 100, -900);
+  assert.equal(api.sent('unpinChatMessage').at(-1).fields.message_id, '50');
+  assert.equal(api.sent('pinChatMessage').at(-1).fields.message_id, '51');
+
+  // Who may open the map: members of a map group, nobody else.
+  assert.equal(await r.telegram.mapAccess('7'), '-900');
+  assert.equal(await r.telegram.mapAccess('8'), null);
+
+  // The bot can't pin: the admin is told what to do.
+  await say('/xarita', 100, -901);
+  assert.match(api.sent('sendMessage').filter((c) => c.fields.chat_id === '-901').at(-1).fields.text, /administratori qiling/);
+
+  // Listed apart from the alert recipients.
+  await bot.handle({ text: '/oluvchilar', from: { id: 100 }, chat: { id: 100, type: 'private' } });
+  assert.match(api.sent('sendMessage').at(-1).fields.text, /Faqat xarita — 2 ta guruh/);
+
+  // The group became a supergroup: followed.
+  bot.migrated('-900', '-100900');
+  members['-100900'] = members['-900'];
+  assert.ok(mapGroups.has('-100900') && !mapGroups.has('-900'));
+  mapGroups.cache.clear();
+  assert.equal(await r.telegram.mapAccess('7'), '-100900');
+
+  // /uzish in the group: the map goes, and its button.
+  await say('/uzish', 100, -100900);
+  assert.ok(!mapGroups.has('-100900'));
+  assert.equal(api.sent('deleteMessage').at(-1).fields.chat_id, '-100900');
+  assert.match(api.sent('sendMessage').filter((c) => c.fields.chat_id === '-100900').at(-1).fields.text, /xaritani endi ocha olmaydi/);
+  assert.equal(await r.telegram.mapAccess('7'), null);
+
+  // The bot removed from a map group: the map goes too.
+  await bot.membership({ chat: { id: -901, type: 'supergroup', title: 'B' }, new_chat_member: { status: 'kicked' } });
+  assert.equal(mapGroups.list().length, 0);
+});
+
+test('map groups: without the mini app there is no /xarita and no map access', async (t) => {
+  const api = await fakeTelegram(t);
+  const r = rig(t, api);
+  r.telegram.mapGroups.add('-900', 'G');
+  assert.equal(await r.telegram.mapAccess('7'), null);
+  await r.telegram.bot.handle({ text: '/xarita', from: { id: 100 }, chat: { id: -900, type: 'supergroup', title: 'G' } });
+  assert.match(api.sent('sendMessage').at(-1).fields.text, /Bunday buyruq yo'q/);
+});
