@@ -60,6 +60,12 @@ test('a group member sees the live map, without tabs, alerts, figures or truck p
   await expect(page.locator('.tg-sheet .tg-facts')).toHaveCount(0);
   await expect(page.locator('.tg-sheet a', { hasText: 'Batafsil' })).toHaveCount(0);
   await expect(page.locator('.tg-sheet [data-nav]')).toBeVisible();
+  // Today's track, as on the site's map: on, and off again.
+  await page.locator('.tg-sheet [data-track]').click();
+  await expect(page.locator('.tg-sheet [data-track]')).toContainText('Izni yashirish');
+  await expect(page.locator('.tg-sheet')).toContainText(/Bugungi iz:|Bugun hali yurmagan/);
+  await page.locator('.tg-sheet [data-track]').click();
+  await expect(page.locator('.tg-sheet [data-track]')).toContainText('Bugungi iz');
 
   // The list: a bar under the map opens it over the map's lower half; a row shows that truck on the map.
   await page.locator('.tg-sheet [data-close]').click();

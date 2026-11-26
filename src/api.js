@@ -117,9 +117,10 @@ function buildApi(ctx) {
   });
 
   r.get('/api/vehicles/:id/track', (req, res, p) => {
-    user(req);
+    mapView(req);
     const id = intParam(p.id, 'id');
-    const day = T.isDay(req.query.day) ? req.query.day : T.today();
+    // A map group member gets today's way only, as the site's map button shows it; past days stay with the users.
+    const day = req.user && T.isDay(req.query.day) ? req.query.day : T.today();
     const from = T.dayStart(day), to = from + T.DAY;
     const pts = h.all('SELECT t, lat, lng, speed, course, status FROM positions WHERE vehicle_id = ? AND t >= ? AND t < ? ORDER BY t', id, from, to);
     // Stops: runs of non-moving samples lasting 5 min or more.

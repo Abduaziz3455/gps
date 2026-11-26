@@ -1,8 +1,10 @@
 // Xarita: every truck live, a search and status filter, a card for the one tapped, or the same trucks as a list.
 // A map group member (viewer) gets the list as a drawer over the map instead: a bar at the bottom on a phone that opens
 // the list over the lower half, and a panel beside the map on a wide screen. The whole map stays in view.
-import { state } from '../../api.js';
-import { $, html, icon, setHtml, typeIcon, num, ago, STATUS, debounce } from '../../ui.js';
+/* global L */
+import { get, state } from '../../api.js';
+import { $, html, icon, setHtml, typeIcon, num, ago, hm, dur, esc, STATUS, debounce } from '../../ui.js';
+import { nameAt } from '../../places.js';
 import { createMap, VehicleLayer } from '../../map.js';
 import { vehicleRow, whereText, statusCounts, plateKeyOf } from '../parts.js';
 import * as tg from '../telegram.js';
@@ -17,6 +19,7 @@ export default {
     let view = !drawer && query.view === 'list' ? 'list' : 'map';
     let selected = null;
     let open = false; // the drawer, on a phone
+    let track = null; // today's track of the selected truck, as on the site's map: {id, layer, line, info}
 
     setHtml(host, html`
       <div class="tg-mapbar">
@@ -55,7 +58,9 @@ export default {
         <div class="small">${icon('pin')} ${whereText(v) || "Joy noma'lum"}</div>
         <div class="small muted">Signal: ${ago(v.recordTime)}${v.gpsName && v.gpsName !== v.label ? ` · GPS'da: ${v.gpsName}` : ''}</div>
         ${viewer ? '' : html`<div class="tg-facts"><span><b>${v.today?.trips ?? 0}</b> reys</span><span><b>${num(v.today?.km ?? 0)}</b> km</span>${v.today?.fuelLevel != null ? html`<span><b>${num(v.today.fuelLevel)}</b> L bakda</span>` : ''}</div>`}
-        <div class="tg-actions row">${viewer ? '' : html`<a class="btn btn-primary tg-big" href="#/v/${v.id}">Batafsil</a>`}${v.lat != null ? html`<button class="btn tg-big" type="button" data-nav>${icon('route')} Yo'l</button>` : ''}</div>`);
+        ${viewer && track?.id === v.id ? html`<div class="small muted">${track.info}</div>` : ''}
+        <div class="tg-actions row">${viewer ? html`<button class="btn tg-big" type="button" data-track aria-pressed="${track?.id === v.id}">${icon('route')} ${track?.id === v.id ? 'Izni yashirish' : 'Bugungi iz'}</button>`
+          : html`<a class="btn btn-primary tg-big" href="#/v/${v.id}">Batafsil</a>`}${v.lat != null ? html`<button class="btn tg-big" type="button" data-nav>${icon('pin')} Yo'l</button>` : ''}</div>`);
     };
 
     const list = () => {
@@ -82,7 +87,35 @@ export default {
       if (view === 'map') { map.invalidateSize(); sheet(); }
     };
 
+    const clearTrack = () => { track?.layer.remove(); track = null; };
+
+    /** Today's way: the line, and the stops of 5 minutes or more (tap one: when, and where). */
+    async function toggleTrack(id) {
+      if (track?.id === id) { clearTrack(); sheet(); return; }
+      clearTrack();
+      let t;
+      try { t = await get(`/api/vehicles/${id}/track`); } catch { return; }
+      if (selected !== id) return;
+      const pts = t.points.map((p) => [p[1], p[2]]);
+      const layer = L.layerGroup();
+      const line = L.polyline(pts, { color: '#2a78d6', weight: 4, opacity: 0.85 }).addTo(layer);
+      for (const st of t.stops) {
+        const where = nameAt(st.lat, st.lng);
+        L.marker([st.lat, st.lng], { icon: L.divIcon({ className: '', html: '<div class="stop-marker"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }) })
+          .bindPopup(`<b>To'xtash</b><br>${hm(st.start)}–${st.end ? hm(st.end) : 'hozir'} · ${dur(((st.end || Date.now()) - st.start) / 1000)}${where ? `<br>${esc(where)}` : ''}`).addTo(layer);
+      }
+      layer.addTo(map);
+      const span = pts.length > 1 ? `${hm(t.points[0][0])} dan ${hm(t.points.at(-1)[0])} gacha` : '';
+      track = { id, layer, line, info: pts.length > 1 ? `Bugungi iz: ${span}, ${t.stops.length} ta to'xtash (5 daq+)` : "Bugun hali yurmagan: iz yo'q" };
+      tg.haptic('light');
+      sheet();
+      // The card covers the bottom of the map: the track fits above it.
+      const card = host.querySelector('[data-sheet]');
+      if (pts.length > 1) map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [30, 30], paddingBottomRight: [30, (card?.offsetHeight || 0) + 20], maxZoom: 16 });
+    }
+
     function select(id) {
+      if (track && track.id !== id) clearTrack();
       selected = id;
       layer.select(id);
       tg.haptic('light');
@@ -95,7 +128,7 @@ export default {
       chips();
       layer.sync();
       if (view === 'list' || drawer) list();
-      if (selected != null && !match(state.vehicles.get(selected) || {})) { selected = null; layer.select(null); sheet(); }
+      if (selected != null && !match(state.vehicles.get(selected) || {})) { clearTrack(); selected = null; layer.select(null); sheet(); }
     };
 
     host.addEventListener('click', (e) => {
@@ -114,7 +147,8 @@ export default {
       if (chip) { status = chip.dataset.s; tg.haptic('select'); refilter(); if (status && view === 'map') layer.fit(48); return; }
       const vb = e.target.closest('[data-view] button');
       if (vb) { view = vb.dataset.v; for (const b of vb.parentElement.children) b.setAttribute('aria-pressed', String(b === vb)); tg.haptic('select'); show(); return; }
-      if (e.target.closest('[data-close]')) { selected = null; layer.select(null); sheet(); return; }
+      if (e.target.closest('[data-close]')) { clearTrack(); selected = null; layer.select(null); sheet(); return; }
+      if (e.target.closest('[data-track]')) { toggleTrack(selected); return; }
       if (e.target.closest('[data-nav]')) {
         const v = state.vehicles.get(selected);
         if (v) navigate(v);
@@ -122,7 +156,7 @@ export default {
     });
     const input = host.querySelector('input');
     input.addEventListener('input', debounce(() => { text = plateKeyOf(input.value); refilter(); }, 200));
-    map.on('click', () => { setOpen(false); if (selected != null) { selected = null; layer.select(null); sheet(); } });
+    map.on('click', () => { setOpen(false); if (selected != null) { clearTrack(); selected = null; layer.select(null); sheet(); } });
 
     chips();
     show();
@@ -130,7 +164,14 @@ export default {
     requestAnimationFrame(() => { map.invalidateSize(); if (status) layer.fit(48, false); else layer.fitWork(40); });
 
     const offs = [
-      state.on('vehicles:changed', (ids) => { layer.sync(ids || undefined); if (selected != null && (!ids || ids.includes(selected))) sheet(); }),
+      state.on('vehicles:changed', (ids) => {
+        layer.sync(ids || undefined);
+        if (selected != null && (!ids || ids.includes(selected))) sheet();
+        // The track grows as the truck moves.
+        const v = track && (!ids || ids.includes(track.id)) ? state.vehicles.get(track.id) : null;
+        const last = v && track.line.getLatLngs().at(-1);
+        if (v?.lat != null && (!last || last.lat !== v.lat || last.lng !== v.lng)) track.line.addLatLng([v.lat, v.lng]);
+      }),
       state.on('vehicles:changed', debounce(() => { chips(); if (view === 'list' || drawer) list(); }, 500)),
     ];
     return () => { offs.forEach((off) => off()); destroy(); };

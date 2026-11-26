@@ -262,10 +262,20 @@ test('Telegram mini app: a map group member without an account gets the live map
   assert.ok(me.data.yard);
 
   // Everything else stays closed.
-  for (const path of ['/api/gate-events', '/api/alerts', '/api/today', '/api/yard', '/api/health', '/api/trips', '/api/vehicles/1/track', '/api/reports/vehicles', '/api/users', '/api/system']) {
+  for (const path of ['/api/gate-events', '/api/alerts', '/api/today', '/api/yard', '/api/health', '/api/trips', '/api/vehicles/1/days', '/api/reports/vehicles', '/api/users', '/api/system']) {
     assert.equal((await call(path, { cookie })).status, 401, path);
   }
   assert.equal((await call('/api/vehicles/1', { method: 'PATCH', body: { name: 'x' }, cookie })).status, 401);
+
+  // Today's track, as on the site's map; another day is not theirs to see.
+  const todayStart = T.dayStart(T.today()); // the first seconds of today: in the past whenever the test runs
+  h.run('INSERT INTO positions (vehicle_id, t, lat, lng, speed, course, status) VALUES (1, ?, 41.3, 69.3, 30, 0, ?), (1, ?, 41.31, 69.31, 30, 0, ?), (1, ?, 41.2, 69.2, 30, 0, ?)',
+    todayStart + 1000, 'moving', todayStart + 2000, 'moving', todayStart - 3600e3, 'moving');
+  const track = await call('/api/vehicles/1/track', { cookie });
+  assert.equal(track.status, 200);
+  assert.equal(track.data.points.length, 2);
+  const yesterday = await call(`/api/vehicles/1/track?day=${T.addDays(T.today(), -1)}`, { cookie });
+  assert.equal(yesterday.data.day, T.today(), 'asked for yesterday, given today');
 
   // The live stream carries positions only.
   const ac = new AbortController();
