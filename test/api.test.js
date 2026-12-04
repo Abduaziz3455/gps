@@ -113,6 +113,21 @@ test('login is throttled after 8 failures from one address', async (t) => {
   assert.equal(r.status, 429);
 });
 
+test('behind a Cloudflare tunnel, one visitor\'s failures do not lock out another', async (t) => {
+  const { srv } = await server();
+  t.after(() => srv.close());
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const loginFrom = (cfIp, password, extra = {}) => fetch(base + '/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'cf-connecting-ip': cfIp, ...extra }, // as cloudflared sends it
+    body: JSON.stringify({ username: 'boss', password }),
+  });
+  // a guesser who makes up an X-Real-IP each time (Cloudflare passes it through) is still one address
+  for (let i = 0; i < 8; i++) await loginFrom('203.0.113.7', 'nope-nope', { 'x-real-ip': `10.9.9.${i}` });
+  assert.equal((await loginFrom('203.0.113.7', 'owner-pass-1')).status, 429, 'the guesser waits');
+  assert.equal((await loginFrom('198.51.100.20', 'owner-pass-1')).status, 200, 'someone else still gets in');
+});
+
 test('a vehicle removed from GoGPS stays in the list (for its history) but not in the live counts', async (t) => {
   const { srv, call, login, h } = await server();
   t.after(() => srv.close());

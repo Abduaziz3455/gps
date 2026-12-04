@@ -115,10 +115,13 @@ function serveFile(req, res, root, rel, { cache = 'no-cache' } = {}) {
 }
 
 function clientIp(req) {
-  // nginx sets X-Real-IP; only trust it from the local proxy.
+  // A Cloudflare tunnel (cloudflared on this machine) sets CF-Connecting-IP, nginx sets X-Real-IP; only trust them from
+  // the local proxy. Without this every visitor behind the tunnel is 127.0.0.1 and shares one login throttle.
+  // CF-Connecting-IP first: Cloudflare overwrites it on every request but passes a visitor's own X-Real-IP through.
   const remote = req.socket.remoteAddress || '';
-  if ((remote === '127.0.0.1' || remote === '::1' || remote.startsWith('::ffff:127.') || remote.startsWith('172.') || remote.startsWith('::ffff:172.')) && req.headers['x-real-ip']) {
-    return String(req.headers['x-real-ip']);
+  const forwarded = req.headers['cf-connecting-ip'] || req.headers['x-real-ip'];
+  if ((remote === '127.0.0.1' || remote === '::1' || remote.startsWith('::ffff:127.') || remote.startsWith('172.') || remote.startsWith('::ffff:172.')) && forwarded) {
+    return String(forwarded);
   }
   return remote;
 }

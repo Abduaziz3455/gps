@@ -10,3 +10,6 @@ data/
 # end-to-end test output
 test/e2e/.output/
 __pycache__/
+
+# plate reader model files (not in git: see docs/plate-recognition-plan.md)
+models/
