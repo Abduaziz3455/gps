@@ -218,20 +218,30 @@ class Telegram {
     return chats;
   }
 
-  /** One round of the schedule. The mark and the queueing are one transaction: never twice, never lost. */
+  /**
+   * One round of the schedule. A report time before noon sends the day before, whole: mixers deliver late, and a 22:00
+   * report never showed the 2 reys made after it (7 Dec 2026). That one goes until noon only, so starting the app in
+   * the evening doesn't send a day the group already had. A later time sends the day so far. The month's report goes
+   * with its last day's. The mark and the queueing are one transaction: never twice, never lost.
+   */
   async schedule(now = Date.now()) {
     if (!this.cfg.reportTime) return;
-    const day = T.today(now);
-    if (T.minuteOfDay(now) < T.parseHm(this.cfg.reportTime)) return;
-    if (this.h.kvGet('tg_daily_report') !== day) {
+    const at = T.parseHm(this.cfg.reportTime), minute = T.minuteOfDay(now);
+    if (minute < at) return;
+    const whole = at < 12 * 60;
+    if (whole && minute >= 12 * 60) return;
+    const day = whole ? T.addDays(T.today(now), -1) : T.today(now);
+    // A mark of each kind: the first morning after the evening ones sends the last evening's day again, whole.
+    const mark = whole ? 'tg_day_report' : 'tg_daily_report';
+    if (this.h.kvGet(mark) !== day) {
       const report = await this.reports.daily(day, now);
       // The camera check is for whoever looks after the system, not part of the report.
       let warn = null;
       try { warn = this.reports.mismatchLine(1); } catch (e) { this.log.warn?.(`audit for the daily report: ${e.message}`); }
       this.h.tx(() => {
-        this.text(this.reportTargets(), report, `daily:${day}`);
+        this.text(this.reportTargets(), report, `${whole ? 'day' : 'daily'}:${day}`);
         if (warn) this.text(this.cfg.adminIds, warn, `audit:${day}`);
-        this.h.kvSet('tg_daily_report', day);
+        this.h.kvSet(mark, day);
       });
       this.log.info?.('daily report queued');
     }

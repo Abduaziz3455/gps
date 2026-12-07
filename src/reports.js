@@ -4,10 +4,11 @@
  * Uzbek.
  *
  * The daily and monthly reports are short on purpose (the owner found a long one hard to read): one line of totals,
- * then one table with a truck per row and a place per column (no name written twice), fuel used and drained, and the
- * place totals; under it the places that are no reys (second yard, filling station) and how often trucks stood at places
- * with no name. Each is written twice: as a Telegram rich message (Bot API 10.1) and as an ordinary HTML message, which
- * goes out when Telegram refuses the rich one.
+ * then one table with a truck per row and a place per column (no name written twice), km and fuel drained, and the
+ * place totals; under it the trucks that didn't drive, the ones GPS heard nothing from, the places that are no reys
+ * (second yard, filling station) and how often trucks stood at places with no name. Each is written twice: as a
+ * Telegram rich message (Bot API 10.1) and as an ordinary HTML message, which goes out when Telegram refuses the rich
+ * one.
  *
  * km and fuel are the same daily_stats the Hisobot page shows, so answering doesn't load GoGPS (a month used to take
  * minutes). A reys is a visit to a place the owner named, from the GPS positions (src/places.js): the gate cameras were
@@ -25,6 +26,8 @@ const num = (x) => group3(x.toFixed(1));
 const COUNTED = "('confirmed','unconfirmed','history')";
 const NEAR_YARD_M = 500; // farther than this while standing, at a camera read: GPS has the truck somewhere else
 const attr = (s) => escape(s).replace(/"/g, '&quot;');
+/** "6-dekabr". */
+const dayName = (day) => `${Number(day.slice(8, 10))}-${MONTHS[Number(day.slice(5, 7)) - 1].toLowerCase()}`;
 const link = (href, inner) => (href ? `<a href="${attr(href)}">${inner}</a>` : inner);
 
 /** Drop the city and country every GPS address ends with. */
@@ -38,19 +41,23 @@ function shortAddress(a) {
 /** "Hovli-2 — 54 marta, Zapravka — 8 marta": the places whose visits are no reys. */
 const otherText = (r) => r.other.map((p) => `${link(p.href, escape(p.name))} — ${p.trips} marta`).join(', ');
 
-/** "<b>19 reys</b> · 16 mashina · 1 380 km". */
+const km = (x) => (x >= 0.5 ? group3(String(Math.round(x))) : '–');
+
+/** "<b>19 reys</b> · 1 380 km · 19 mashinadan 16 tasi yurdi": every truck of the fleet is in the report. */
 function totalsText(r) {
-  const out = [`<b>${r.trips} reys</b>`, `${r.cars.length} mashina`];
-  if (r.km >= 0.5) out.push(`${group3(String(Math.round(r.km)))} km`);
+  const out = [`<b>${r.trips} reys</b>`];
+  if (r.km >= 0.5) out.push(`${km(r.km)} km`);
+  const rest = r.still.length + r.silent.length;
+  out.push(rest ? `${r.cars.length + rest} mashinadan ${r.cars.length} tasi yurdi` : `${r.cars.length} mashina yurdi`);
   return out.join(' · ');
 }
 
-/** A truck worth a row: reys, or fuel numbers. The others (mixers whose sites have no name yet) share one line. */
-const hasRow = (c) => c.trips > 0 || c.fuel > 0 || c.drain > 0;
-const idleText = (r) => {
-  const idle = r.cars.filter((c) => !hasRow(c));
-  return idle.length ? `Reys yo'q: ${idle.map((c) => link(c.href, escape(c.label))).join(', ')}` : null;
-};
+/** "Yurmadi: 85 159 YAA, …": the trucks of the fleet with no row (standing all day, maybe with the engine on). */
+const stillText = (r) => (r.still.length ? `Yurmadi: ${r.still.map((c) => link(c.href, escape(c.label))).join(', ')}` : null);
+
+/** "📵 Signal yo'q: 85 117 АА (6-dekabrdan beri), …": GPS heard nothing from them, so nobody knows whether they drove. */
+const silentText = (r) => (r.silent.length
+  ? `📵 Signal yo'q: ${r.silent.map((c) => `${link(c.href, escape(c.label))}${c.since ? ` (${dayName(c.since)}dan beri)` : ''}`).join(', ')}` : null);
 
 const unnamedText = (r) => (r.unnamed?.stops
   ? `❔ Nomsiz joylarda ${r.unnamed.stops} marta to'xtashdi (${r.unnamed.spots} ta joy)${r.namePlacesHref ? ` · ${link(r.namePlacesHref, 'nom berish')}` : ''}` : null);
@@ -63,17 +70,16 @@ function richReport(r) {
   const out = [`<h3>${escape(r.heading)}</h3>`];
   if (!r.cars.length) return [...out, '<p>Harakat qayd etilmagan.</p>'].join('\n');
   out.push(`<p>${totalsText(r)}</p>`);
-  const fuel = r.fuelCars > 0, drain = r.drain > 0;
+  const drain = r.drain > 0;
   const n = (x) => `<td align="right">${x}</td>`;
   const head = ['<th>Mashina</th>', ...r.places.map((p) => `<th align="right">${link(p.href, escape(p.name))}</th>`),
-    fuel ? '<th align="right">Sarf, L</th>' : '', drain ? '<th align="right">To\'kildi, L</th>' : ''];
-  const rows = r.cars.filter(hasRow).map((c) => ['<tr>', `<td>${link(c.href, escape(c.label))}</td>`, ...r.places.map((p) => n(c.byPlace.get(p.id) || '–')),
-    fuel ? n(c.fuel != null ? num(c.fuel) : '–') : '', drain ? n(c.drain ? `⚠️ ${num(c.drain)}` : '–') : '', '</tr>'].join(''));
+    '<th align="right">Km</th>', drain ? '<th align="right">To\'kildi, L</th>' : ''];
+  const rows = r.cars.map((c) => ['<tr>', `<td>${link(c.href, escape(c.label))}</td>`, ...r.places.map((p) => n(c.byPlace.get(p.id) || '–')),
+    n(km(c.km)), drain ? n(c.drain ? `⚠️ ${num(c.drain)}` : '–') : '', '</tr>'].join(''));
   const b = (x) => `<td align="right"><b>${x}</b></td>`;
-  const total = ['<tr><td><b>Jami</b></td>', ...r.places.map((p) => b(p.trips)), fuel ? b(num(r.fuel)) : '', drain ? b(num(r.drain)) : '', '</tr>'].join('');
-  if (rows.length) out.push('<table bordered striped compact>', `<tr>${head.join('')}</tr>`, ...rows, total, '</table>');
-  const idle = idleText(r);
-  if (idle) out.push(`<p>${idle}</p>`);
+  const total = ['<tr><td><b>Jami</b></td>', ...r.places.map((p) => b(p.trips)), b(km(r.km)), drain ? b(num(r.drain)) : '', '</tr>'].join('');
+  out.push('<table bordered striped compact>', `<tr>${head.join('')}</tr>`, ...rows, total, '</table>');
+  for (const x of [stillText(r), silentText(r)]) if (x) out.push(`<p>${x}</p>`);
   if (r.other.length) out.push(`<p>Reys hisoblanmaydi: ${otherText(r)}</p>`);
   const u = unnamedText(r);
   if (u) out.push(`<p>${u}</p>`);
@@ -85,17 +91,16 @@ function plainReport(r) {
   const out = [`<b>${escape(r.heading)}</b>`];
   if (!r.cars.length) return [...out, 'Harakat qayd etilmagan.'].join('\n');
   out.push(totalsText(r), '');
-  for (const c of r.cars.filter(hasRow)) {
+  for (const c of r.cars) {
     const parts = [...r.places.filter((p) => c.byPlace.has(p.id)).map((p) => `${escape(p.name)}: ${c.byPlace.get(p.id)}`),
-      c.fuel != null ? `${num(c.fuel)} L` : '', c.drain ? `⚠️ ${num(c.drain)} L to'kildi` : ''].filter(Boolean);
+      c.km >= 0.5 ? `${km(c.km)} km` : '', c.drain ? `⚠️ ${num(c.drain)} L to'kildi` : ''].filter(Boolean);
     out.push(`${link(c.href, `<b>${escape(c.label)}</b>`)} — ${parts.join(' · ')}`);
   }
-  const idle = idleText(r);
-  if (idle) out.push(idle);
+  for (const x of [stillText(r), silentText(r)]) if (x) out.push(x);
   out.push('');
   if (r.places.length) out.push('📍 <b>Joylar</b>', ...r.places.map((p) => `${link(p.href, escape(p.name))} — ${p.trips}`), `<b>Jami: ${r.trips} reys</b>`);
   if (r.other.length) out.push(`Reys hisoblanmaydi: ${otherText(r)}`);
-  if (r.fuelCars || r.drain) out.push(`⛽ Sarf: ${num(r.fuel)} L${r.drain ? ` · ⚠️ To'kildi: ${num(r.drain)} L` : ''}`);
+  if (r.drain) out.push(`⚠️ To'kildi: ${num(r.drain)} L`);
   const u = unnamedText(r);
   if (u) out.push('', u);
   return out.join('\n');
@@ -122,9 +127,10 @@ class Reports {
   name(v) { return `<b>${escape(vehicleLabel(v))}</b>`; }
 
   /**
-   * The numbers of a report for [from, to]: every truck that drove or went to a named place, with its reys per place,
-   * fuel used and drained; the places that count as reys, in order of their reys; the ones that don't (the owner marks
-   * them on the Joylar page); the fleet's km; stops at unnamed places.
+   * The numbers of a report for [from, to]: every truck that drove, went to a named place or lost fuel, with its reys
+   * per place, km and fuel drained; the rest of the fleet, which stood or sent nothing; the places that count as reys, in
+   * order of their reys; the ones that don't (the owner marks them on the Joylar page); the fleet's km; stops at unnamed
+   * places.
    */
   async data(from, to) {
     const byPlace = new Map(), byCar = new Map();
@@ -138,24 +144,41 @@ class Reports {
     }
     const all = [...byPlace.values()].sort((a, b) => b.trips - a.trips || a.name.localeCompare(b.name))
       .map((p) => ({ ...p, href: this.links.places?.(from, to, p.id) ?? null }));
-    const stats = new Map(this.h.all(`SELECT v.*, SUM(d.km) km, SUM(d.fuel_used) fuel_used, SUM(d.drain_l) drain_l
+    const stats = new Map(this.h.all(`SELECT v.*, SUM(d.km) km, SUM(d.drain_l) drain_l
       FROM daily_stats d JOIN vehicles v ON v.id = d.vehicle_id AND v.active = 1 WHERE d.day BETWEEN ? AND ? GROUP BY v.id`, from, to).map((v) => [v.id, v]));
-    const cars = [];
-    for (const id of new Set([...stats.keys(), ...byCar.keys()])) {
-      const v = stats.get(id) || this.h.get('SELECT * FROM vehicles WHERE id = ?', id);
+    // The fleet: what GPS follows. A plate only the cameras know has no km to show.
+    const fleet = new Map(this.h.all('SELECT * FROM vehicles WHERE active = 1 AND in_gps = 1 AND camera_only = 0').map((v) => [v.id, v]));
+    const cars = [], still = [];
+    for (const id of new Set([...fleet.keys(), ...stats.keys(), ...byCar.keys()])) {
+      const v = stats.get(id) || fleet.get(id) || this.h.get('SELECT * FROM vehicles WHERE id = ?', id);
       const places = byCar.get(id) || new Map();
-      const c = { id, label: vehicleLabel(v), href: this.links.vehicle?.(id) ?? null, km: v.km || 0, fuel: v.fuel_used ?? null,
-        drain: v.drain_l || 0, byPlace: places, trips: [...places.values()].reduce((a, x) => a + x, 0) };
-      if (c.km >= 0.5 || c.fuel > 0 || c.trips > 0 || c.drain > 0) cars.push(c); // fuel with no km: a machine that works standing
+      const c = { id, label: vehicleLabel(v), href: this.links.vehicle?.(id) ?? null, km: v.km || 0, drain: v.drain_l || 0,
+        byPlace: places, trips: [...places.values()].reduce((a, x) => a + x, 0) };
+      // Under 1 km is standing: the fuel sensor's "used" for a truck idling at the yard is no work (22 L in an hour, 7 Dec).
+      if (c.trips > 0 || c.km >= 1 || c.drain > 0) cars.push(c);
+      else if (fleet.has(id)) still.push(c);
     }
-    cars.sort((a, b) => b.trips - a.trips || (b.fuel ?? -1) - (a.fuel ?? -1) || b.km - a.km || a.label.localeCompare(b.label));
+    cars.sort((a, b) => b.trips - a.trips || b.km - a.km || a.label.localeCompare(b.label));
+    // Of the ones that stood, those GPS heard nothing from: a dead tracker, not a parked truck. positions keeps every
+    // record since the poller first ran; before that, or for days it heard no truck at all (the app down), nobody knows.
+    const start = T.dayStart(from), end = T.dayStart(to) + T.DAY;
+    const oldest = this.h.get('SELECT MIN(t) t FROM positions').t;
+    const known = oldest != null && oldest <= start && !!this.h.get('SELECT 1 FROM positions INDEXED BY positions_t WHERE t >= ? AND t < ? LIMIT 1', start, end);
+    const silent = [];
+    for (const c of known ? [...still] : []) {
+      const last = this.h.get('SELECT MAX(t) t FROM positions WHERE vehicle_id = ? AND t < ?', c.id, end).t;
+      if (last != null && last >= start) continue;
+      silent.push({ ...c, since: last == null ? null : T.dayOf(last) });
+      still.splice(still.indexOf(c), 1);
+    }
+    for (const list of [still, silent]) list.sort((a, b) => a.label.localeCompare(b.label));
     let unnamed = null;
     try {
       if (this.places) unnamed = await this.places.unnamedStops(from, to, { top: 0 });
     } catch (e) { this.log.warn?.(`unnamed stops for the report: ${e.message}`); }
     const sum = (k) => cars.reduce((a, c) => a + (c[k] || 0), 0);
-    return { cars, places: all.filter((p) => p.counts), other: all.filter((p) => !p.counts), unnamed, namePlacesHref: this.links.places?.(from, to) ?? null,
-      trips: sum('trips'), km: sum('km'), fuel: sum('fuel'), fuelCars: cars.filter((c) => c.fuel != null).length, drain: sum('drain') };
+    return { cars, still, silent, places: all.filter((p) => p.counts), other: all.filter((p) => !p.counts), unnamed, namePlacesHref: this.links.places?.(from, to) ?? null,
+      trips: sum('trips'), km: sum('km'), drain: sum('drain') };
   }
 
   /** Both ways of writing one report: `rich` for sendRichMessage, `text` for sendMessage. */
@@ -177,7 +200,7 @@ class Reports {
   async daily(day, now = Date.now()) {
     await this.fresh(day, now);
     const ms = T.dayStart(day) + 12 * 3600e3;
-    let heading = `📊 ${Number(day.slice(8, 10))}-${MONTHS[Number(day.slice(5, 7)) - 1].toLowerCase()}, ${WEEKDAYS[T.weekdayOf(ms) - 1]}`;
+    let heading = `📊 ${dayName(day)}, ${WEEKDAYS[T.weekdayOf(ms) - 1]}`;
     if (day === T.today(now)) heading += ` · ${hm(now)} holatiga`;
     return this.report(heading, day, day);
   }

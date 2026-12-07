@@ -127,15 +127,17 @@ test('commands over Telegram: reports, the yard, recipients; strangers get only 
   const s = await boot(tg);
   try {
     const reply = (chat, re) => tg.sent('sendMessage').filter((c) => c.fields.chat_id === String(chat) && re.test(c.fields.text));
+    // Reports go as rich messages (Bot API 10.1); this Telegram takes them.
+    const report = (chat, re) => tg.sent('sendRichMessage').filter((c) => c.fields.chat_id === String(chat) && re.test(JSON.parse(c.fields.rich_message).html));
     await expect.poll(() => tg.sent('getMe').length, { timeout: 20_000 }).toBeGreaterThan(0);
     await expect.poll(() => tg.sent('setMyCommands').length, { timeout: 20_000 }).toBeGreaterThan(1);
 
     tg.say('/bugun');
-    await expect.poll(() => reply(ADMIN, /Kunlik hisobot/).length, { timeout: 60_000 }).toBe(1);
+    await expect.poll(() => report(ADMIN, /^<h3>📊 [^<]+ holatiga<\/h3>/).length, { timeout: 60_000 }).toBe(1);
     expect(reply(ADMIN, /Tayyorlanmoqda/).length).toBe(1);
-    expect(reply(ADMIN, /Kunlik hisobot/)[0].fields.text).toMatch(/Jami:/);
+    expect(JSON.parse(report(ADMIN, /📊/)[0].fields.rich_message).html).toMatch(/<b>\d+ reys<\/b>|Harakat qayd etilmagan/);
     tg.say('/oy');
-    await expect.poll(() => reply(ADMIN, /Oylik hisobot/).length, { timeout: 60_000 }).toBe(1);
+    await expect.poll(() => report(ADMIN, /^<h3>📅 /).length, { timeout: 60_000 }).toBe(1);
     tg.say('/hovli');
     await expect.poll(() => reply(ADMIN, /Hovlida — \d+ ta/).length, { timeout: 20_000 }).toBe(1);
     tg.say('/tekshir');
@@ -152,13 +154,14 @@ test('commands over Telegram: reports, the yard, recipients; strangers get only 
     await expect.poll(() => reply(-500, /guruhi ulandi/).length, { timeout: 20_000 }).toBe(1);
     expect(s.get('SELECT title FROM tg_recipients WHERE chat_id = ?', '-500').title).toBe('Hisobchi');
     tg.say('/kecha', { user: 7, chat: -500, type: 'supergroup' });
-    await expect.poll(() => reply(-500, /Kunlik hisobot/).length, { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => report(-500, /^<h3>📊 /).length, { timeout: 30_000 }).toBe(1);
     // The offset is kept: a restart doesn't answer anything again.
     await expect.poll(() => s.kv('tg_offset'), { timeout: 10_000 }).toBeGreaterThanOrEqual(1000);
-    const before = tg.sent('sendMessage').length;
+    const sent = () => tg.sent('sendMessage').length + tg.sent('sendRichMessage').length;
+    const before = sent();
     await s.restart();
     await sleep(3000);
-    expect(tg.sent('sendMessage').length).toBe(before);
+    expect(sent()).toBe(before);
   } finally { await s.destroy(); }
 });
 
@@ -251,14 +254,17 @@ test('taking over from the old bot: the import, then the same recipients, no sec
     // Twice is refused.
     expect(() => execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'scripts/import-notifier.js', '--db', file], { cwd: sandboxApp(), env, stdio: 'pipe' })).toThrow(/Already imported|Command failed/);
 
-    // REPORT_TIME in the past: the report would be due right away, if the old bot's mark hadn't come along.
-    Object.assign(s.extraEnv, { TELEGRAM_BOT_TOKEN: 'TEST:TOKEN', ADMIN_IDS: String(ADMIN), REPORT_TIME: '00:00' });
+    // REPORT_TIME in the past: the report would be due right away, if the old bot's mark hadn't come along. The old bot
+    // reported the day so far, in the evening, as a time after noon does (before noon it is the day before, whole): run
+    // in the morning, the report isn't due yet and this proves nothing.
+    Object.assign(s.extraEnv, { TELEGRAM_BOT_TOKEN: 'TEST:TOKEN', ADMIN_IDS: String(ADMIN), REPORT_TIME: '12:00' });
     await s.start();
     await expect.poll(() => tg.alerts().filter((a) => /85 901 ZZA/.test(a.caption)).map((a) => a.chat).sort().join(), { timeout: 90_000 }).toBe([String(GROUP), String(USER)].sort().join());
     expect(tg.alerts().filter((a) => /85 902 ZZA/.test(a.caption)).length, 'the old bot already sent this one').toBe(0);
     expect(tg.lastOffset).toBe(530483517);
     await sleep(12_000); // the schedule's first round is at 10 s
-    expect(tg.sent('sendMessage').filter((c) => /Kunlik hisobot/.test(c.fields.text)).length, 'today\'s report was already sent by the old bot').toBe(0);
+    const reports = [...tg.sent('sendMessage').map((c) => c.fields.text), ...tg.sent('sendRichMessage').map((c) => c.fields.rich_message)];
+    expect(reports.filter((x) => /📊/.test(x || '')).length, 'today\'s report was already sent by the old bot').toBe(0);
     expect(s.get('SELECT alert_state a FROM gate_events WHERE id = ?', sentBefore).a).toBeNull();
     expect(s.get('SELECT alert_state a FROM gate_events WHERE id = ?', missed).a).toBe('done');
   } finally {

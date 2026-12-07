@@ -374,7 +374,7 @@ pipeline: the same events, decisions and photos reach the web page, the phone an
 capture → tracker → gate event ─┬─ 'gate' (page, push: entries at once)
                                 ├─ GPS resolution ── top view ── 'gate:final' ──┐
                                                                                 ├─ outbox ── Telegram
- health ('alert', system) · schedule (22:00, month end) · commands ─────────────┘
+ health ('alert', system) · schedule (07:00, the 1st) · commands ───────────────┘
 ```
 
 **How it is built to grow.** Each piece has one job and knows little of the others:
@@ -402,15 +402,24 @@ to the home server the NVR was unreachable for days and the cameras counted 0 tr
 methane station were 62 of those 81 visits. Their visits are listed under the report, not counted.
 
 The report is kept short (the owner found a long one hard to read): a line of totals, then **one table, a truck per row and
-a counted place per column** with fuel used (and drained, when any), and a Jami row with each place's reys. Trucks with no
-reys and no fuel numbers share one line instead of a row of dashes. Then the no-reys places, and stops of 5+ min elsewhere
+a counted place per column** with km (and fuel drained, when any), and a Jami row with each place's reys. The totals line
+says how many of the fleet (active, followed by GPS) drove, and the trucks that didn't (under 1 km, no reys, no drain) share
+one "Yurmadi" line, so every truck is accounted for. Those GPS heard nothing from in the period (no row in `positions`,
+which keeps every record since 28 Oct 2026) go on their own "📵 Signal yo'q" line with the day they went silent: a dead
+tracker is not a parked truck. Before the first position, or on a day with none at all (the app down), they stay "Yurmadi". Fuel used is left out: 4 of 19 trucks have a sensor, and a truck idling
+at the yard showed 22 L "used" (7 Dec). Then the no-reys places, and stops of 5+ min elsewhere
 as "Nomsiz joylar", outside 500 m of the yard (its street, where trucks queue) and named places, counted in spots 300 m
 across (on 2 Dec mixers stood all over 350 × 200 m of one site). Vehicles link to the mini app, places to the site's
 Joylar page for the report's days. The camera-vs-GPS warning goes to the admins as its own message, not into the report.
 
 Reports are sent as **rich messages** (Bot API 10.1, `sendRichMessage`: headings, tables, lists). Each is also written as
 ordinary HTML (a line per truck, as there are no tables there), which goes instead when Telegram answers 400 or 404 (an older Bot API server, markup it can't parse),
-split at lines when longer than 4096 characters. Other errors are retried by the outbox as usual. Gate alerts are
+split at lines when longer than 4096 characters. Other errors are retried by the outbox as usual.
+
+The daily report goes at 07:00 (`REPORT_TIME`) and covers **the day before, whole**: at 22:00 it missed the mixers'
+late deliveries (2 reys after it on 7 Dec 2026). The month's report goes on the 1st, whole. A morning report is sent
+only until noon, so an app started in the evening doesn't send a day the group already has; `/kecha` gives it any time.
+A report time after noon still sends the day so far, as before. Gate alerts are
 unchanged: photos with an HTML caption.
 
 **Moving from the old bot:** `scripts/import-notifier.js` and START_PROJECT.md. Its learned aliases are not imported, on purpose: the

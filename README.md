@@ -75,7 +75,7 @@ With `TELEGRAM_BOT_TOKEN` and `ADMIN_IDS` in `.env`, every entry and exit goes t
 
 | Who | How | Gets |
 |---|---|---|
-| Groups | add the bot, an admin sends `/ulash@<bot>` there (`/uzish` stops it) | alerts, the 22:00 and month-end reports, outage messages; everyone in the group can use `/bugun`, `/kecha`, `/hovli` |
+| Groups | add the bot, an admin sends `/ulash@<bot>` there (`/uzish` stops it) | alerts, the 07:00 report of the day before and the month's on the 1st, outage messages; everyone in the group can use `/bugun`, `/kecha`, `/hovli` |
 | Users | they press Start, an admin sends `/qoshish <id>` (`/uzish <id>`), or `TELEGRAM_CHAT_IDS` | alerts |
 | Admins | `ADMIN_IDS` | all commands, reports and every health message |
 

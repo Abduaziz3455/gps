@@ -511,6 +511,33 @@ test('scheduled report: once a day, not before its time, never twice over a rest
   assert.equal(r.h.get("SELECT COUNT(*) n FROM outbox WHERE dedupe = 'monthly:2026-11'").n, 2);
 });
 
+test('a morning report time sends the day before, whole, until noon; the month on the 1st', async (t) => {
+  const api = await fakeTelegram(t);
+  const r = rig(t, api, { reportTime: '07:00' });
+  r.telegram.recipients.add('-500', 'group', 'TBB');
+  const n = (dedupe) => r.h.get('SELECT COUNT(*) n FROM outbox WHERE dedupe = ?', dedupe).n;
+  r.h.kvSet('tg_daily_report', '2026-11-05'); // the evening before, sent at 22:00 when that was the time
+  await r.telegram.schedule(Date.parse('2026-11-05T23:30:00+05:00'));
+  assert.equal(r.h.get('SELECT COUNT(*) n FROM outbox').n, 0, 'started in the evening: no day sent again');
+  await r.telegram.schedule(Date.parse('2026-11-06T06:59:00+05:00'));
+  assert.equal(r.h.get('SELECT COUNT(*) n FROM outbox').n, 0);
+  await r.telegram.schedule(Date.parse('2026-11-06T07:00:00+05:00'));
+  assert.equal(n('day:2026-11-05'), 2, 'the 5th again, whole, to the admin and the group');
+  const html = JSON.parse(r.h.get("SELECT payload FROM outbox WHERE dedupe = 'day:2026-11-05'").payload).rich;
+  assert.match(html, /^<h3>📊 5-noyabr, payshanba<\/h3>/, 'a past day: no "holatiga"');
+  await r.telegram.schedule(Date.parse('2026-11-06T09:00:00+05:00'));
+  assert.equal(r.h.get('SELECT COUNT(*) n FROM outbox').n, 2, 'the mark holds');
+  assert.equal(r.h.kvGet('tg_day_report'), '2026-11-05');
+
+  await r.telegram.schedule(Date.parse('2026-12-01T12:00:00+05:00'));
+  assert.equal(n('day:2026-11-30') + n('monthly:2026-11'), 0, 'not after noon');
+  await r.telegram.schedule(Date.parse('2026-12-01T07:05:00+05:00'));
+  assert.equal(n('day:2026-11-30'), 2);
+  assert.equal(n('monthly:2026-11'), 2, 'the month, whole, on the 1st');
+  const month = JSON.parse(r.h.get("SELECT payload FROM outbox WHERE dedupe = 'monthly:2026-11'").payload).rich;
+  assert.match(month, /^<h3>📅 Noyabr 2026<\/h3>/);
+});
+
 test('system alerts: admins always; groups for what touches them', async (t) => {
   const api = await fakeTelegram(t);
   const r = rig(t, api);
@@ -786,15 +813,29 @@ const fakePlaces = () => ({
   unnamedStops: async () => ({ stops: 14, spots: 5, vehicles: 2, top: [] }),
 });
 
-test('daily report: one table, a truck per row and a place per column, with fuel; no-reys places and unnamed stops under it', async (t) => {
+test('daily report: one table, a truck per row and a place per column, with km; trucks that stood, no-reys places and unnamed stops under it', async (t) => {
   const api = await fakeTelegram(t);
   const r = rig(t, api, { places: fakePlaces(), miniApp: true });
   r.telegram.bot.me = { username: 'test_bot' };
+  r.h.run('INSERT INTO vehicles (id, name, updated_at) VALUES (3, ?, 0)', '85 159 YAA');
+  r.h.run('INSERT INTO vehicles (id, name, camera_only, updated_at) VALUES (4, ?, 1, 0)', '01 A 777 AA');
+  r.h.run('INSERT INTO vehicles (id, name, in_gps, updated_at) VALUES (5, ?, 0, 0)', '85 027 WAA');
+  r.h.run('INSERT INTO vehicles (id, name, updated_at) VALUES (6, ?, 0), (7, ?, 0)', '85 274 YAA', '85 117 АА');
   const day = T.addDays(T.today(), -1);
-  r.h.run('INSERT INTO daily_stats (day, vehicle_id, km, fuel_used, refuel_l, drain_l, updated_at) VALUES (?, 1, 142.48, 112.9, 0, 0, 0), (?, 2, 63.1, NULL, 0, 21.5, 0)', day, day);
+  r.h.run(`INSERT INTO daily_stats (day, vehicle_id, km, fuel_used, refuel_l, drain_l, updated_at) VALUES
+    (?, 1, 142.48, 112.9, 0, 0, 0), (?, 2, 63.1, NULL, 0, 21.5, 0), (?, 3, 0.3, 22, 0, 0, 0)`, day, day, day);
+  // 85 159 YAA sent its position that day; 85 117 АА last two days before; 85 274 YAA never.
+  const pos = (id, t) => r.h.run("INSERT INTO positions (vehicle_id, t, lat, lng, speed, status) VALUES (?, ?, 41.3, 69.2, 0, 'stopped')", id, t);
+  pos(3, T.dayStart(day) + 9 * 3600e3);
+  pos(7, T.dayStart(T.addDays(day, -2)) + 21 * 3600e3);
+  const before = T.addDays(day, -2);
   const { rich, text } = await r.telegram.reports.daily(day);
   for (const s of [rich, text]) {
-    assert.match(s, /<b>6 reys<\/b> · 2 mashina · 206 km/, 'the filling station is no reys');
+    assert.match(s, /<b>6 reys<\/b> · 206 km · 5 mashinadan 2 tasi yurdi/, 'the filling station is no reys; the fleet is what GPS follows');
+    assert.match(s, /Yurmadi: <a [^>]+>85 159 YAA<\/a>(<\/p>)?\n/, 'fuel used standing is no work');
+    assert.match(s, new RegExp(`📵 Signal yo'q: <a [^>]+>85 117 АА</a> \\(${Number(before.slice(8))}-[a-z]+dan beri\\), <a [^>]+>85 274 YAA</a>(</p>)?\n`),
+      'a truck GPS heard nothing from is not one that stood');
+    assert.doesNotMatch(s, /Sarf|01 A 777|85 027/);
     assert.match(s, /📊 \d+-[a-z]+, [a-z]+/);
     assert.doesNotMatch(s, /GPS'da/, 'no GPS name beside the plate');
     assert.match(s, /startapp=v1"/, 'a vehicle opens in the mini app');
@@ -805,28 +846,30 @@ test('daily report: one table, a truck per row and a place per column, with fuel
   const cells = (row) => [...row.matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
   const rows = rich.split('\n').filter((l) => l.startsWith('<tr>')).map(cells);
   assert.deepEqual(rows, [
-    ['Mashina', 'Karyer', 'Sergeli', 'Sarf, L', "To'kildi, L"],
-    ['85 450 KBA', '1', '2', '112.9', '–'], // same reys as the next, more fuel
-    ['10 964 DDA', '3', '–', '–', '⚠️ 21.5'],
-    ['Jami', '4', '2', '112.9', '21.5'],
+    ['Mashina', 'Karyer', 'Sergeli', 'Km', "To'kildi, L"],
+    ['85 450 KBA', '1', '2', '142', '–'], // same reys as the next, more km
+    ['10 964 DDA', '3', '–', '63', '⚠️ 21.5'],
+    ['Jami', '4', '2', '206', '21.5'],
   ]);
-  assert.match(text, /85 450 KBA<\/b><\/a> — Karyer: 1 · Sergeli: 2 · 112\.9 L\n/);
-  assert.match(text, /10 964 DDA<\/b><\/a> — Karyer: 3 · ⚠️ 21\.5 L to'kildi\n/);
+  assert.match(text, /85 450 KBA<\/b><\/a> — Karyer: 1 · Sergeli: 2 · 142 km\n/);
+  assert.match(text, /10 964 DDA<\/b><\/a> — Karyer: 3 · 63 km · ⚠️ 21\.5 L to'kildi\n/);
   assert.match(text, /Karyer<\/a> — 4\n.*Sergeli<\/a> — 2\n<b>Jami: 6 reys<\/b>/);
-  assert.match(text, /⛽ Sarf: 112\.9 L · ⚠️ To'kildi: 21\.5 L/);
+  assert.match(text, /\n⚠️ To'kildi: 21\.5 L\n/);
 });
 
-test('report of a day nobody drove; a truck with no reys and no fuel numbers gets no row, only its name', async (t) => {
+test('report of a day nobody drove; a truck that drove with no reys has a row, one that stood only its name', async (t) => {
   const api = await fakeTelegram(t);
   const r = rig(t, api, { places: { ...fakePlaces(), tripsByVehicle: () => [], unnamedStops: async () => ({ stops: 0, spots: 0, vehicles: 0, top: [] }) } });
   const day = T.addDays(T.today(), -1);
   assert.match((await r.telegram.reports.daily(day)).rich, /Harakat qayd etilmagan/);
-  r.h.run('INSERT INTO daily_stats (day, vehicle_id, km, fuel_used, updated_at) VALUES (?, 1, 12, NULL, 0), (?, 2, 0, 30.5, 0)', day, day);
+  r.h.run('INSERT INTO daily_stats (day, vehicle_id, km, fuel_used, updated_at) VALUES (?, 1, 12, NULL, 0), (?, 2, 0.8, 30.5, 0)', day, day);
   const { rich, text } = await r.telegram.reports.daily(day);
-  assert.match(rich, /<b>0 reys<\/b> · 2 mashina · 12 km/);
-  assert.match(rich, /<tr><th>Mashina<\/th><th align="right">Sarf, L<\/th><\/tr>\n<tr><td>10 964 DDA<\/td><td align="right">30\.5<\/td><\/tr>/, 'fuel used standing: a row');
-  for (const s of [rich, text]) assert.match(s, /Reys yo'q: 85 450 KBA/);
-  assert.match(text, /10 964 DDA<\/b> — 30\.5 L\nReys yo'q: 85 450 KBA\n/);
+  assert.match(rich, /<b>0 reys<\/b> · 12 km · 2 mashinadan 1 tasi yurdi/);
+  assert.match(rich, /<tr><th>Mashina<\/th><th align="right">Km<\/th><\/tr>\n<tr><td>85 450 KBA<\/td><td align="right">12<\/td><\/tr>\n/);
+  for (const s of [rich, text]) assert.match(s, /Yurmadi: 10 964 DDA/);
+  assert.match(text, /85 450 KBA<\/b> — 12 km\nYurmadi: 10 964 DDA\n/);
+  assert.doesNotMatch(text, /Signal yo'q/, 'no positions kept for that day: nobody can tell a dead tracker');
+  assert.doesNotMatch(text, /To'kildi/);
 });
 
 test('scheduled report goes as a rich message; the camera check goes to the admins alone', async (t) => {
