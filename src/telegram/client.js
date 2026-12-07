@@ -22,10 +22,11 @@ const CONNECT_TIMEOUT_MS = 5000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class TelegramError extends Error {
-  /** @param {{permanent?: boolean, moveTo?: string|null, conflict?: boolean, retryAfterMs?: number}} [o] */
-  constructor(message, { permanent = false, moveTo = null, conflict = false, retryAfterMs = 0 } = {}) {
+  /** @param {{code?: number|null, permanent?: boolean, moveTo?: string|null, conflict?: boolean, retryAfterMs?: number}} [o] */
+  constructor(message, { code = null, permanent = false, moveTo = null, conflict = false, retryAfterMs = 0 } = {}) {
     super(message);
     this.name = 'TelegramError';
+    this.code = code;            // Telegram's error_code; null when it never answered
     this.permanent = permanent;  // retrying won't help: blocked the bot, never pressed Start, chat gone
     this.moveTo = moveTo;        // the group became a supergroup with this new id
     this.conflict = conflict;    // another program is polling with the same token
@@ -47,6 +48,26 @@ function multipart(fields, files) {
   }
   parts.push(Buffer.from(`--${boundary}--\r\n`));
   return { body: Buffer.concat(parts), contentType: `multipart/form-data; boundary=${boundary}` };
+}
+
+const TEXT_MAX = 4096; // characters of a message after its markup is parsed
+
+/**
+ * A long HTML message as parts Telegram takes, cut between lines (blank lines first). Each line must close its own
+ * tags, as the reports' lines do. The length counts markup too, so a part is never too long.
+ */
+function splitText(text, max = TEXT_MAX) {
+  const parts = [];
+  let rest = text;
+  while (rest.length > max) {
+    let cut = rest.lastIndexOf('\n\n', max);
+    if (cut < max / 2) cut = rest.lastIndexOf('\n', max);
+    if (cut <= 0) cut = max;
+    parts.push(rest.slice(0, cut).trimEnd());
+    rest = rest.slice(cut).replace(/^\n+/, '');
+  }
+  if (rest) parts.push(rest);
+  return parts;
 }
 
 class TelegramClient {
@@ -139,6 +160,7 @@ class TelegramClient {
       }
       const desc = String(data.description || '');
       throw new TelegramError(`Telegram ${method} failed: ${desc}`, {
+        code: data.error_code ?? null,
         permanent: data.error_code === 403 || /chat not found|user is deactivated/i.test(desc),
         moveTo: params.migrate_to_chat_id ? String(params.migrate_to_chat_id) : null,
         conflict: data.error_code === 409,
@@ -155,6 +177,23 @@ class TelegramClient {
   /** extra: more sendMessage fields, e.g. reply_markup (objects are sent as JSON). */
   sendText(text, chatId, extra = {}) {
     return this.call('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true, ...extra });
+  }
+
+  /**
+   * A rich message (Bot API 10.1: headings, tables, lists). When Telegram refuses it as such (an older Bot API server,
+   * markup it can't parse), `fallback` goes instead as ordinary HTML, split into several messages if it is too long.
+   * A chat that can't be reached, or Telegram not answering, is thrown as with any other message.
+   */
+  async sendRich(html, chatId, fallback, extra = {}) {
+    try {
+      return await this.call('sendRichMessage', { chat_id: chatId, rich_message: { html }, ...extra });
+    } catch (e) {
+      if (!(e instanceof TelegramError) || ![400, 404].includes(e.code) || e.permanent || e.moveTo) throw e;
+      this.log.warn?.(`${e.message}: sent as an ordinary message instead`);
+    }
+    let last;
+    for (const part of splitText(fallback)) last = await this.sendText(part, chatId, extra);
+    return last;
   }
 
   /** The button next to the message box in private chats: {type: 'web_app', text, web_app: {url}} or {type: 'default'}. */
@@ -198,4 +237,4 @@ class TelegramClient {
   close() { this.agent.destroy(); }
 }
 
-module.exports = { TelegramClient, TelegramError, multipart, FALLBACK_IPS };
+module.exports = { TelegramClient, TelegramError, multipart, splitText, FALLBACK_IPS };

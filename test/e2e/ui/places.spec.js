@@ -326,7 +326,7 @@ test.describe('Joylar page', () => {
     await expect(page.locator('#plDetail')).toBeHidden();
   });
 
-  test('trips per place; a row shows who came; the owner can edit; a vehicle opens', async ({ page, signIn, owner }) => {
+  test('trips per place; a row shows who came; the owner can edit, also mark it as no reys; a vehicle opens', async ({ page, signIn, owner }) => {
     const p = await sitePlace(owner);
     const y = yesterday();
     await expect.poll(async () => (await owner.get(`/api/places/stats?from=${y}&to=${y}`)).data[0].trips, { timeout: 20_000 }).toBeGreaterThan(0);
@@ -339,9 +339,16 @@ test.describe('Joylar page', () => {
     await expect(v).toBeVisible();
 
     await page.click('#plEdit');
-    await page.locator('.place-panel [data-num]').fill('300');
-    await page.locator('.place-panel [type=submit]').click();
-    await expect(row).toContainText('300 m');
+    const panel = page.locator('.place-panel');
+    await expect(panel.locator('[name=noTrip]'), 'a reys unless the owner says not').not.toBeChecked();
+    await panel.locator('[data-num]').fill('300');
+    await panel.locator('[name=noTrip]').check(); // a filling station: listed apart in the Telegram reports
+    await panel.locator('[type=submit]').click();
+    await expect(row).toContainText('300 m radius · reys hisoblanmaydi');
+    expect((await owner.get('/api/places')).data.find((x) => x.id === p.id).countsTrip).toBe(false);
+    await page.click('#plEdit');
+    await expect(panel.locator('[name=noTrip]')).toBeChecked();
+    await page.keyboard.press('Escape');
 
     await v.click();
     await expect(page).toHaveURL(new RegExp(`#/transport/${FLEET.parked}`));

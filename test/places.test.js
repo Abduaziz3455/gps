@@ -402,3 +402,57 @@ test('vehicle summary: the same numbers as the Hisobot table', async () => {
   assert.equal(s.fuelPer100, a.byVehicle(from, to)[0].fuelPer100);
   assert.equal(a.vehicleSummary(999, from, to), null);
 });
+
+test('reys for a report: visits to named places, per vehicle and place, on the day each began; a place can be no reys', async () => {
+  const { h, stay, put, places, add } = setup();
+  const day = T.addDays(T.today(), -2);
+  const t0 = T.dayStart(day) + 8 * 3600e3;
+  const trip = (vid, t, at = SITE) => { stay(vid, t, 20, at); put(vid, t + 40 * MIN, 'moving', FAR); };
+  trip(1, t0); trip(1, t0 + 2 * 3600e3); trip(2, t0 + 3600e3);
+  trip(3, t0); // not in the fleet any more
+  trip(1, t0 + T.DAY); // the next day
+  const p = await add();
+  const q = places.create({ name: 'Karyer', ...FAR }, { id: 1 });
+  await places.queue;
+  stay(2, t0 + 5 * 3600e3, 20, FAR);
+  put(2, t0 + 6 * 3600e3, 'moving', SITE);
+  await places.rebuild(q.id);
+  assert.deepEqual(places.tripsByVehicle(day, day).map((r) => [r.vehicle_id, r.name, r.trips]).sort(),
+    [[1, 'Sergeli', 2], [2, 'Karyer', 1], [2, 'Sergeli', 1]]);
+  assert.equal(places.tripsByVehicle(day, T.addDays(day, 1)).find((r) => r.vehicle_id === 1).trips, 3, 'two days');
+  assert.ok(places.tripsByVehicle(day, day).every((r) => r.counts_trip === 1), 'a reys unless the owner says not');
+  assert.equal(places.update(q.id, { countsTrip: false }).countsTrip, false, 'a filling station');
+  assert.deepEqual(places.tripsByVehicle(day, day).filter((r) => r.counts_trip === 0).map((r) => r.name), ['Karyer']);
+  assert.equal(places.update(q.id, { name: 'Zapravka' }).countsTrip, false, 'kept when only the name changes');
+  assert.throws(() => places.update(q.id, { countsTrip: 'no' }), /countsTrip/);
+  assert.equal(places.create({ name: 'Hovli 2', lat: 41.5, lng: 69.5, countsTrip: false }, { id: 1 }).countsTrip, false);
+  assert.equal(p.name, 'Sergeli');
+  void h;
+});
+
+test('unnamed stops: 5+ min outside the yard street and every named place, begun that day', async () => {
+  const { stay, put, places, add } = setup();
+  const day = T.addDays(T.today(), -2);
+  const t0 = T.dayStart(day) + 8 * 3600e3;
+  const y = config.yard;
+  const SPOT = { lat: 41.35, lng: 69.20 };
+  const NEAR = { lat: SPOT.lat + 0.001, lng: SPOT.lng }; // 110 m away: the same spot
+  const OTHER = { lat: 41.36, lng: 69.35 };
+  const STREET = { lat: y.lat + 0.003, lng: y.lng }; // 330 m from the yard: the queue on the plant's street
+  const leave = (vid, t) => put(vid, t, 'moving', FAR);
+  stay(1, t0, 30, SPOT); leave(1, t0 + 40 * MIN);
+  stay(2, t0 + 3600e3, 30, NEAR); leave(2, t0 + 100 * MIN);
+  stay(1, t0 + 3 * 3600e3, 10, OTHER); leave(1, t0 + 3 * 3600e3 + 20 * MIN);
+  stay(1, t0 + 5 * 3600e3, 2, OTHER); leave(1, t0 + 5 * 3600e3 + 10 * MIN); // a traffic light
+  stay(2, t0 + 4 * 3600e3, 30, STREET); leave(2, t0 + 5 * 3600e3);
+  stay(2, t0 + 6 * 3600e3, 30); leave(2, t0 + 7 * 3600e3); // at the named site
+  // Standing since the evening before: not a stop of this day.
+  stay(1, T.dayStart(day) - 3 * 3600e3, 5 * 60, OTHER); leave(1, T.dayStart(day) + 2 * 3600e3 + 5 * MIN);
+  await add();
+  const u = await places.unnamedStops(day, day);
+  assert.equal(u.stops, 3);
+  assert.equal(u.spots, 2);
+  assert.equal(u.vehicles, 2);
+  assert.deepEqual(u.top.map((s) => [s.stops, s.vehicles]), [[2, 2], [1, 1]]);
+  assert.equal(u.top[0].address, null, 'no GoGPS stops stored');
+});

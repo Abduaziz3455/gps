@@ -233,7 +233,9 @@ opens that place instead.
 | A longer gap: a new visit if the vehicle reported from elsewhere meanwhile; the same visit if it reported nothing | A quiet tracker is not a trip |
 | A visit belongs to the day it began | A stay over midnight is one trip |
 
-This counts arrivals at a place, from GPS. It is separate from the plant's trips (gate exits), which stay as they were.
+This counts arrivals at a place, from GPS. It is separate from the plant's trips (gate exits), which stay as they were
+on the site and in the mini app. The Telegram reports count reys this way (section 7b), leaving out places the owner
+marks "Reys hisoblanmaydi".
 
 `place_visits` is worked out from `positions` by bounding box, one day of samples at a time, giving way to other
 requests in between. A new or resized place gets its whole history once; every 5 min the last 24 h are worked out again,
@@ -393,8 +395,23 @@ Reports are queued together with their day's mark. So a crash can delay a messag
 the recording playable in 2-minute steps. An exit whose truck hasn't moved 50 m yet waits up to 5 minutes for the veto; one that
 has goes out right away. Later than 6 min, the alert says it is late. After an outage, events up to `CAMERA_CATCHUP_HOURS` (6) old are still alerted, marked late.
 
-**Reports come from `daily_stats`**, the same numbers as the Hisobot page: `/bugun` refreshes today's first, `/oy` takes a second
-instead of minutes. A vehicle's trips are `max(exits, entries)`, as everywhere in the app: the exit camera misses more plates.
+**Reports: km and fuel come from `daily_stats`**, the same numbers as the Hisobot page: `/bugun` refreshes today's first, `/oy`
+takes a second instead of minutes. **Their reys are visits to named places** (section 6a), not gate exits: after the move
+to the home server the NVR was unreachable for days and the cameras counted 0 trips while GPS had 81 place visits (2 Dec
+2026). A place can be marked **"Reys hisoblanmaydi"** in its form (`places.counts_trip` = 0): the second yard and the
+methane station were 62 of those 81 visits. Their visits are listed under the report, not counted.
+
+The report is kept short (the owner found a long one hard to read): a line of totals, then **one table, a truck per row and
+a counted place per column** with fuel used (and drained, when any), and a Jami row with each place's reys. Trucks with no
+reys and no fuel numbers share one line instead of a row of dashes. Then the no-reys places, and stops of 5+ min elsewhere
+as "Nomsiz joylar", outside 500 m of the yard (its street, where trucks queue) and named places, counted in spots 300 m
+across (on 2 Dec mixers stood all over 350 × 200 m of one site). Vehicles link to the mini app, places to the site's
+Joylar page for the report's days. The camera-vs-GPS warning goes to the admins as its own message, not into the report.
+
+Reports are sent as **rich messages** (Bot API 10.1, `sendRichMessage`: headings, tables, lists). Each is also written as
+ordinary HTML (a line per truck, as there are no tables there), which goes instead when Telegram answers 400 or 404 (an older Bot API server, markup it can't parse),
+split at lines when longer than 4096 characters. Other errors are retried by the outbox as usual. Gate alerts are
+unchanged: photos with an HTML caption.
 
 **Moving from the old bot:** `scripts/import-notifier.js` and START_PROJECT.md. Its learned aliases are not imported, on purpose: the
 evidence is noisy (it maps 10834HDA to the GPS vehicle named 10 870 HAD). Mixers are matched by the app's own "same digits and

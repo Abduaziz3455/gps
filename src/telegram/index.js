@@ -38,7 +38,13 @@ class Telegram {
     this.recipients = new Recipients({ h, configured: this.cfg.chatIds });
     this.mapGroups = new MapGroups({ h, tg: this.tg, log });
     this.details = new GateDetails({ h, gps, poller, config, log });
-    this.reports = new Reports({ h, analytics, poller, gate, config, places, log });
+    // A vehicle in a report opens in the mini app; a place opens the site's Joylar page for the report's days.
+    const site = config.publicOrigin;
+    const links = {
+      vehicle: (id) => this.appLink(`v${id}`),
+      places: (from, to, placeId = null) => (site ? `${site}/#/joylar?from=${from}&to=${to}${placeId ? `&place=${placeId}` : ''}` : null),
+    };
+    this.reports = new Reports({ h, analytics, poller, gate, config, places, links, log });
     // The mini app (docs/telegram-mini-app-plan.md): advertised by the bot only once it is set up in BotFather.
     this.miniAppUrl = this.cfg.miniApp && config.publicOrigin ? `${config.publicOrigin}/tg/` : null;
     if (this.cfg.miniApp && !config.publicOrigin) log.warn?.('TELEGRAM_MINI_APP is on but PUBLIC_ORIGIN is empty: the mini app is not offered');
@@ -89,8 +95,10 @@ class Telegram {
     return this.miniAppUrl ? this.mapGroups.memberOf(tgId) : Promise.resolve(null);
   }
 
+  /** `text`: HTML, or a report's {rich, text} (src/reports.js), sent rich with the HTML as its fallback. */
   text(chats, text, dedupe) {
-    for (const chat of new Set(chats)) this.outbox.enqueue({ channel: CHANNEL, target: chat, kind: 'text', payload: { text }, dedupe });
+    const payload = typeof text === 'string' ? { text } : { text: text.text, rich: text.rich };
+    for (const chat of new Set(chats)) this.outbox.enqueue({ channel: CHANNEL, target: chat, kind: 'text', payload, dedupe });
   }
 
   /** The outbox's sender for this channel. */
@@ -98,6 +106,7 @@ class Telegram {
     try {
       if (row.kind === 'gate') await this.sendGate(row);
       else if (row.kind === 'legacy') await this.sendLegacy(row);
+      else if (row.payload.rich) await this.tg.sendRich(row.payload.rich, row.target, row.payload.text);
       else await this.tg.sendText(row.payload.text, row.target);
     } catch (e) {
       if (e.moveTo) this.recipients.move(row.target, e.moveTo);
@@ -215,13 +224,13 @@ class Telegram {
     const day = T.today(now);
     if (T.minuteOfDay(now) < T.parseHm(this.cfg.reportTime)) return;
     if (this.h.kvGet('tg_daily_report') !== day) {
-      let text = await this.reports.daily(day, now);
-      try {
-        const warn = this.reports.mismatchLine(1);
-        if (warn) text += `\n\n${warn}`;
-      } catch (e) { this.log.warn?.(`audit for the daily report: ${e.message}`); }
+      const report = await this.reports.daily(day, now);
+      // The camera check is for whoever looks after the system, not part of the report.
+      let warn = null;
+      try { warn = this.reports.mismatchLine(1); } catch (e) { this.log.warn?.(`audit for the daily report: ${e.message}`); }
       this.h.tx(() => {
-        this.text(this.reportTargets(), text, `daily:${day}`);
+        this.text(this.reportTargets(), report, `daily:${day}`);
+        if (warn) this.text(this.cfg.adminIds, warn, `audit:${day}`);
         this.h.kvSet('tg_daily_report', day);
       });
       this.log.info?.('daily report queued');

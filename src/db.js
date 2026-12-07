@@ -253,6 +253,9 @@ CREATE TABLE IF NOT EXISTS tg_alerts (         -- what was sent for a gate event
 
 /** Columns added after the first release. CREATE TABLE IF NOT EXISTS doesn't touch a table that already exists. */
 const ADDED_COLUMNS = {
+  places: {
+    counts_trip: 'INTEGER NOT NULL DEFAULT 1', // 0: a visit there is no reys (the second yard, a filling station); still listed in the reports
+  },
   users: {
     telegram_id: 'TEXT',     // the Telegram account linked to this user in the mini app (src/telegram/webapp.js)
     telegram_name: 'TEXT',   // its name as Telegram gave it, for Settings → Users

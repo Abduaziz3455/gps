@@ -160,10 +160,13 @@ class Bot {
     if (answer) await this.reply(chat.id, answer);
   }
 
+  /** answer: HTML, or {text, keyboard?, rich?}: with `rich`, a rich message whose fallback is `text`. */
   async reply(chat, answer) {
-    const { text, keyboard } = typeof answer === 'string' ? { text: answer } : answer;
+    const { text, keyboard, rich } = typeof answer === 'string' ? { text: answer } : answer;
+    const extra = keyboard ? { reply_markup: { inline_keyboard: keyboard } } : {};
     try {
-      await this.tg.sendText(text, chat, keyboard ? { reply_markup: { inline_keyboard: keyboard } } : {});
+      if (rich) await this.tg.sendRich(rich, chat, text, extra);
+      else await this.tg.sendText(text, chat, extra);
     } catch (e) {
       if (!(e instanceof TelegramError)) throw e;
       this.log.warn?.(`reply to ${chat} failed: ${e.message}`);

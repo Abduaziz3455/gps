@@ -14,7 +14,7 @@ const { Gate } = require('../src/gate');
 const { Tracker } = require('../src/cameras/tracker');
 const plates = require('../src/cameras/plates');
 const { Outbox, MAX_ATTEMPTS } = require('../src/notify/outbox');
-const { TelegramClient, TelegramError, multipart } = require('../src/telegram/client');
+const { TelegramClient, TelegramError, multipart, splitText } = require('../src/telegram/client');
 const { Telegram } = require('../src/telegram');
 const { gateCaption, duration } = require('../src/telegram/format');
 
@@ -55,7 +55,7 @@ function fakeTelegram(t) {
 
 const NOLOG = {};
 
-function rig(t, api, { chatIds = [], adminIds = ['100'], allVehicles = true, gps = null, reportTime = '22:00', reportTo = 'groups', miniApp = false } = {}) {
+function rig(t, api, { chatIds = [], adminIds = ['100'], allVehicles = true, gps = null, reportTime = '22:00', reportTo = 'groups', miniApp = false, places = null } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tg-'));
   const db = open(':memory:');
   const h = helpers(db);
@@ -82,7 +82,7 @@ function rig(t, api, { chatIds = [], adminIds = ['100'], allVehicles = true, gps
   const outbox = new Outbox({ h, log: NOLOG });
   const analytics = { rollup: async () => {} };
   const health = { addCheck() {}, summary: () => ({ problems: [] }) };
-  const telegram = new Telegram({ h, config, gate, gps, poller, analytics, places: null, health, outbox, log: NOLOG });
+  const telegram = new Telegram({ h, config, gate, gps, poller, analytics, places, health, outbox, log: NOLOG });
   for (const [k, fn] of Object.entries(telegram.listeners)) bus.on(k, fn);
   t.after(() => {
     for (const [k, fn] of Object.entries(telegram.listeners)) bus.off(k, fn);
@@ -767,4 +767,102 @@ test('map groups: without the mini app there is no /xarita and no map access', a
   assert.equal(await r.telegram.mapAccess('7'), null);
   await r.telegram.bot.handle({ text: '/xarita', from: { id: 100 }, chat: { id: -900, type: 'supergroup', title: 'G' } });
   assert.match(api.sent('sendMessage').at(-1).fields.text, /Bunday buyruq yo'q/);
+});
+
+/**
+ * Places as the reports read them: vehicle 1 went to Sergeli twice and to Karyer once, vehicle 2 to Karyer three
+ * times and twice to a filling station, which the owner marked as no reys.
+ */
+const fakePlaces = () => ({
+  computing: new Set(),
+  refreshed: 0,
+  async refresh() { this.refreshed++; },
+  tripsByVehicle: () => [
+    { vehicle_id: 1, place_id: 4, name: 'Sergeli', counts_trip: 1, trips: 2 },
+    { vehicle_id: 1, place_id: 9, name: 'Karyer', counts_trip: 1, trips: 1 },
+    { vehicle_id: 2, place_id: 9, name: 'Karyer', counts_trip: 1, trips: 3 },
+    { vehicle_id: 2, place_id: 11, name: 'Zapravka', counts_trip: 0, trips: 5 },
+  ],
+  unnamedStops: async () => ({ stops: 14, spots: 5, vehicles: 2, top: [] }),
+});
+
+test('daily report: one table, a truck per row and a place per column, with fuel; no-reys places and unnamed stops under it', async (t) => {
+  const api = await fakeTelegram(t);
+  const r = rig(t, api, { places: fakePlaces(), miniApp: true });
+  r.telegram.bot.me = { username: 'test_bot' };
+  const day = T.addDays(T.today(), -1);
+  r.h.run('INSERT INTO daily_stats (day, vehicle_id, km, fuel_used, refuel_l, drain_l, updated_at) VALUES (?, 1, 142.48, 112.9, 0, 0, 0), (?, 2, 63.1, NULL, 0, 21.5, 0)', day, day);
+  const { rich, text } = await r.telegram.reports.daily(day);
+  for (const s of [rich, text]) {
+    assert.match(s, /<b>6 reys<\/b> · 2 mashina · 206 km/, 'the filling station is no reys');
+    assert.match(s, /📊 \d+-[a-z]+, [a-z]+/);
+    assert.doesNotMatch(s, /GPS'da/, 'no GPS name beside the plate');
+    assert.match(s, /startapp=v1"/, 'a vehicle opens in the mini app');
+    assert.match(s, /#\/joylar\?from=[\d-]+&amp;to=[\d-]+&amp;place=9/, 'a place opens the Joylar page for that day');
+    assert.match(s, /Reys hisoblanmaydi: <a [^>]+>Zapravka<\/a> — 5 marta/);
+    assert.match(s, /❔ Nomsiz joylarda 14 marta to'xtashdi \(5 ta joy\) · <a [^>]+>nom berish<\/a>/);
+  }
+  const cells = (row) => [...row.matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
+  const rows = rich.split('\n').filter((l) => l.startsWith('<tr>')).map(cells);
+  assert.deepEqual(rows, [
+    ['Mashina', 'Karyer', 'Sergeli', 'Sarf, L', "To'kildi, L"],
+    ['85 450 KBA', '1', '2', '112.9', '–'], // same reys as the next, more fuel
+    ['10 964 DDA', '3', '–', '–', '⚠️ 21.5'],
+    ['Jami', '4', '2', '112.9', '21.5'],
+  ]);
+  assert.match(text, /85 450 KBA<\/b><\/a> — Karyer: 1 · Sergeli: 2 · 112\.9 L\n/);
+  assert.match(text, /10 964 DDA<\/b><\/a> — Karyer: 3 · ⚠️ 21\.5 L to'kildi\n/);
+  assert.match(text, /Karyer<\/a> — 4\n.*Sergeli<\/a> — 2\n<b>Jami: 6 reys<\/b>/);
+  assert.match(text, /⛽ Sarf: 112\.9 L · ⚠️ To'kildi: 21\.5 L/);
+});
+
+test('report of a day nobody drove; a truck with no reys and no fuel numbers gets no row, only its name', async (t) => {
+  const api = await fakeTelegram(t);
+  const r = rig(t, api, { places: { ...fakePlaces(), tripsByVehicle: () => [], unnamedStops: async () => ({ stops: 0, spots: 0, vehicles: 0, top: [] }) } });
+  const day = T.addDays(T.today(), -1);
+  assert.match((await r.telegram.reports.daily(day)).rich, /Harakat qayd etilmagan/);
+  r.h.run('INSERT INTO daily_stats (day, vehicle_id, km, fuel_used, updated_at) VALUES (?, 1, 12, NULL, 0), (?, 2, 0, 30.5, 0)', day, day);
+  const { rich, text } = await r.telegram.reports.daily(day);
+  assert.match(rich, /<b>0 reys<\/b> · 2 mashina · 12 km/);
+  assert.match(rich, /<tr><th>Mashina<\/th><th align="right">Sarf, L<\/th><\/tr>\n<tr><td>10 964 DDA<\/td><td align="right">30\.5<\/td><\/tr>/, 'fuel used standing: a row');
+  for (const s of [rich, text]) assert.match(s, /Reys yo'q: 85 450 KBA/);
+  assert.match(text, /10 964 DDA<\/b> — 30\.5 L\nReys yo'q: 85 450 KBA\n/);
+});
+
+test('scheduled report goes as a rich message; the camera check goes to the admins alone', async (t) => {
+  const api = await fakeTelegram(t);
+  const r = rig(t, api, { places: fakePlaces() });
+  r.telegram.recipients.add('-500', 'group', 'TBB');
+  r.telegram.reports.mismatchLine = () => '⚠️ Kamera va GPS mos kelmadi: 10 870 HDA (1 marta). Batafsil: /tekshir';
+  await r.telegram.schedule(Date.parse(`${T.today()}T22:00:00+05:00`));
+  await r.outbox.drain();
+  const rich = api.sent('sendRichMessage');
+  assert.deepEqual(rich.map((c) => c.fields.chat_id).sort(), ['-500', '100']);
+  assert.match(JSON.parse(rich[0].fields.rich_message).html, /^<h3>📊 [^<]+ holatiga<\/h3>/);
+  const plain = api.sent('sendMessage');
+  assert.deepEqual(plain.map((c) => c.fields.chat_id), ['100'], 'the warning: admins only');
+  assert.match(plain[0].fields.text, /Kamera va GPS mos kelmadi/);
+});
+
+test('a rich message Telegram refuses goes as ordinary HTML; a chat it can\'t reach is not retried that way', async (t) => {
+  const api = await fakeTelegram(t);
+  const r = rig(t, api, { places: fakePlaces() });
+  api.state.script = (method) => (method === 'sendRichMessage' ? { ok: false, error_code: 400, description: "Bad Request: can't parse rich message" } : null);
+  await r.telegram.bot.handle({ text: '/kecha', from: { id: 100 }, chat: { id: 100, type: 'private' } });
+  const sent = api.sent('sendMessage').map((c) => c.fields.text);
+  assert.match(sent.at(-1), /^<b>📊 /, 'the fallback, after "Tayyorlanmoqda"');
+  assert.match(sent.at(-1), /Sergeli: 2/);
+
+  api.state.script = (method) => (method === 'sendRichMessage' ? { ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' } : null);
+  const before = api.sent('sendMessage').length;
+  await assert.rejects(r.telegram.tg.sendRich('<p>x</p>', '7', 'x'), (e) => e.permanent);
+  assert.equal(api.sent('sendMessage').length, before);
+});
+
+test('a long fallback is cut between lines into messages Telegram takes', () => {
+  const lines = Array.from({ length: 400 }, (_, i) => `<b>${i}</b> ${'x'.repeat(20)}`);
+  const parts = splitText(lines.join('\n'));
+  assert.ok(parts.length > 1 && parts.every((p) => p.length <= 4096));
+  assert.deepEqual(parts.join('\n').split('\n'), lines, 'nothing lost, no line cut in two');
+  assert.deepEqual(splitText('short'), ['short']);
 });

@@ -64,7 +64,8 @@ let openPanel = null; // one at a time, on any map
 export function closePanelOf(map) { if (openPanel?.map === map) openPanel.close(); }
 
 /**
- * The panel over a map for naming a spot, or changing a place: name and size, with the circle drawn live.
+ * The panel over a map for naming a spot, or changing a place: name, size (the circle drawn live), and whether a visit
+ * there is a reys in the Telegram reports.
  * `host` is the positioned box around the map. `common`: a suggested spot, which can also be ignored.
  * Saving tells every open page through `places`.
  */
@@ -85,6 +86,7 @@ export function placePanel({ host, map, lat, lng, place = null, common = null, n
         <input type="number" id="placeRadius" data-num min="${RADIUS.min}" max="${RADIUS.max}" step="10" value="${radius0}" />
       </div>
     </div>
+    <label class="check small"><input type="checkbox" name="noTrip" ${place && !place.countsTrip ? 'checked' : ''} /> Reys hisoblanmaydi (hovli, zapravka)</label>
     <p class="form-error" data-error hidden></p>
     <div class="place-panel-foot">
       ${place ? html`<button type="button" class="btn btn-sm btn-danger" data-delete>O'chirish</button>` : ''}
@@ -131,7 +133,7 @@ export function placePanel({ host, map, lat, lng, place = null, common = null, n
   box.addEventListener('submit', async (e) => {
     e.preventDefault();
     errEl.hidden = true;
-    const body = { name: nameEl.value, radiusM: Number(numEl.value) };
+    const body = { name: nameEl.value, radiusM: Number(numEl.value), countsTrip: !box.elements.noTrip.checked };
     const btn = box.querySelector('[type=submit]');
     btn.disabled = true;
     try {

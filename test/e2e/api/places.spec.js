@@ -76,7 +76,7 @@ test.describe('places', () => {
 
   test('bad input is refused; the error says why', async ({ owner }) => {
     const ok = { name: name(), lat: 41.9, lng: 69.9 };
-    for (const [body, status] of [[{ ...ok, name: '' }, 400], [{ ...ok, radiusM: 10 }, 400], [{ ...ok, radiusM: 99999 }, 400], [{ ...ok, lat: 'x' }, 400], [{ name: 'Yarim' }, 400]]) {
+    for (const [body, status] of [[{ ...ok, name: '' }, 400], [{ ...ok, radiusM: 10 }, 400], [{ ...ok, radiusM: 99999 }, 400], [{ ...ok, lat: 'x' }, 400], [{ name: 'Yarim' }, 400], [{ ...ok, countsTrip: 'no' }, 400]]) {
       const r = await owner.post('/api/places', body);
       expect(r.status, JSON.stringify(body)).toBe(status);
       expect(r.data.error).toBeTruthy();
