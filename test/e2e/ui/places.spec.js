@@ -428,20 +428,20 @@ test.describe('Joylar page', () => {
     await expect(page).toHaveURL(new RegExp(`#/transport/${FLEET.parked}`));
   });
 
-  test('owner marks a place as a yard (TBB Hovli-2): never a reys, "hovli" in the list, a truck standing there is "Hovlida"', async ({ page, signIn, owner }) => {
-    const p = await sitePlace(owner);
+  test('a yard place (TBB Hovli-2): no yard checkbox, editing keeps it a yard, never a reys, a truck there is "Hovlida"', async ({ page, signIn, owner }) => {
+    const p = await sitePlace(owner, { yard: true });
     const y = yesterday();
     await signIn('owner', `joylar?from=${y}&to=${y}&place=${p.id}`);
     await page.click('#plEdit');
     const panel = page.locator('.place-panel');
-    await expect(panel.locator('[name=yard]'), 'a place is not a yard unless the owner says so').not.toBeChecked();
-    await panel.locator('[name=yard]').check();
+    await expect(panel.locator('[name=yard]'), 'the user removed the yard checkbox').toHaveCount(0);
     await expect(panel.locator('[name=noTrip]'), 'a yard is never a reys').toBeChecked();
     await expect(panel.locator('[name=noTrip]')).toBeDisabled();
+    await panel.locator('[data-num]').fill('200');
     await panel.locator('[type=submit]').click();
-    await expect(page.locator(`#plTable tr[data-id="${p.id}"]`)).toContainText('150 m radius · hovli');
+    await expect(page.locator(`#plTable tr[data-id="${p.id}"]`)).toContainText('200 m radius · hovli');
     const saved = (await owner.get('/api/places')).data.find((x) => x.id === p.id);
-    expect([saved.yard, saved.countsTrip]).toEqual([true, false]);
+    expect([saved.yard, saved.countsTrip], 'saving the form keeps the yard').toEqual([true, false]);
     expect((await owner.get('/api/vehicles')).data.find((v) => v.id === FLEET.parked).yard, 'the excavator stands there').toBe(p.name);
 
     await page.goto('/#/');
@@ -452,15 +452,17 @@ test.describe('Joylar page', () => {
     await expect(label, 'drawn in the main yard\'s colour').toHaveCount(1);
     expect(await label.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(await page.locator('.yard-label').evaluate((e) => getComputedStyle(e).backgroundColor));
 
-    await page.goto(`/#/joylar?from=${y}&to=${y}&place=${p.id}`);
+  });
+
+  test('an ordinary place stays one when its form is saved', async ({ page, signIn, owner }) => {
+    const p = await sitePlace(owner);
+    await signIn('owner', `joylar?place=${p.id}`);
     await page.click('#plEdit');
-    await expect(panel.locator('[name=yard]')).toBeChecked();
-    await panel.locator('[name=yard]').uncheck();
-    await expect(panel.locator('[name=noTrip]'), 'no longer a yard: the owner says whether it is a reys').toBeEnabled();
-    await panel.locator('[name=noTrip]').uncheck();
+    const panel = page.locator('.place-panel');
+    await expect(panel.locator('[name=noTrip]'), 'not a yard: the owner says whether it is a reys').toBeEnabled();
     await panel.locator('[type=submit]').click();
     await expect(page.locator(`#plTable tr[data-id="${p.id}"]`)).not.toContainText('hovli');
-    expect((await owner.get('/api/vehicles')).data.find((v) => v.id === FLEET.parked).yard).toBe(null);
+    expect((await owner.get('/api/places')).data.find((x) => x.id === p.id).yard).toBe(false);
   });
 
   test('dispatcher: reads, no edit button', async ({ page, signIn, owner }) => {

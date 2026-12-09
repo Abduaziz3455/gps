@@ -64,8 +64,9 @@ let openPanel = null; // one at a time, on any map
 export function closePanelOf(map) { if (openPanel?.map === map) openPanel.close(); }
 
 /**
- * The panel over a map for naming a spot, or changing a place: name, size (the circle drawn live), whether a visit
- * there is a reys, and whether it is a yard (TBB Hovli-2: trips start and end there, never a reys).
+ * The panel over a map for naming a spot, or changing a place: name, size (the circle drawn live) and whether a visit
+ * there is a reys. Whether it is a yard (TBB Hovli-2: trips start and end there, never a reys) isn't asked here: the
+ * user removed that checkbox (9 Dec 2026). A yard keeps "no reys" ticked and locked.
  * `host` is the positioned box around the map. `common`: a suggested spot, which can also be ignored.
  * Saving tells every open page through `places`.
  */
@@ -87,7 +88,6 @@ export function placePanel({ host, map, lat, lng, place = null, common = null, n
       </div>
     </div>
     <label class="check small"><input type="checkbox" name="noTrip" ${place && !place.countsTrip ? 'checked' : ''} ${place?.yard ? 'disabled' : ''} /> Reys hisoblanmaydi (zapravka, ustaxona)</label>
-    <label class="check small"><input type="checkbox" name="yard" ${place?.yard ? 'checked' : ''} /> Hovli: reyslar shu yerdan boshlanib, shu yerda tugaydi</label>
     <p class="form-error" data-error hidden></p>
     <div class="place-panel-foot">
       ${place ? html`<button type="button" class="btn btn-sm btn-danger" data-delete>O'chirish</button>` : ''}
@@ -121,8 +121,7 @@ export function placePanel({ host, map, lat, lng, place = null, common = null, n
   const fail = (e) => { errEl.textContent = e.message; errEl.hidden = false; };
   const setRadius = (v) => { if (v >= RADIUS.min && v <= RADIUS.max) circle.setRadius(v); }; // half-typed numbers are ignored
 
-  const yardEl = box.elements.yard, noTripEl = box.elements.noTrip;
-  yardEl.addEventListener('change', () => { noTripEl.disabled = yardEl.checked; if (yardEl.checked) noTripEl.checked = true; });
+  const noTripEl = box.elements.noTrip;
   rangeEl.addEventListener('input', () => { numEl.value = rangeEl.value; setRadius(Number(rangeEl.value)); fitSoon(); });
   numEl.addEventListener('input', () => { rangeEl.value = numEl.value; setRadius(Number(numEl.value)); fitSoon(); });
   box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
@@ -136,7 +135,8 @@ export function placePanel({ host, map, lat, lng, place = null, common = null, n
   box.addEventListener('submit', async (e) => {
     e.preventDefault();
     errEl.hidden = true;
-    const body = { name: nameEl.value, radiusM: Number(numEl.value), countsTrip: !noTripEl.checked && !yardEl.checked, yard: yardEl.checked };
+    // No yard flag: the server keeps a place's own (TBB Hovli-2 stays a yard, and a yard is never a reys).
+    const body = { name: nameEl.value, radiusM: Number(numEl.value), countsTrip: !noTripEl.checked };
     const btn = box.querySelector('[type=submit]');
     btn.disabled = true;
     try {
