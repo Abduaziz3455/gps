@@ -472,21 +472,22 @@ class Places {
   /**
    * Reys by GPS: visits to named places in [from, to] (days), one row per vehicle and place. Counted from the positions,
    * so it doesn't depend on the gate cameras. A visit belongs to the day it began. counts_trip 0: the owner marked the
-   * place as no reys (the second yard, a filling station), listed apart in the reports.
+   * place as no reys (the second yard, a filling station), listed apart in the reports. `until` (ms): visits begun
+   * before then only (the evening report: 00:00 to 20:00).
    */
-  tripsByVehicle(from, to) {
+  tripsByVehicle(from, to, { until = null } = {}) {
     return this.h.all(`SELECT x.vehicle_id, p.id place_id, p.name, p.counts_trip, COUNT(*) trips FROM place_visits x JOIN places p ON p.id = x.place_id
       JOIN vehicles v ON v.id = x.vehicle_id AND v.active = 1 WHERE x.enter_t >= ? AND x.enter_t < ?
-      GROUP BY x.vehicle_id, p.id ORDER BY trips DESC, p.name`, T.dayStart(from), T.dayStart(to) + T.DAY);
+      GROUP BY x.vehicle_id, p.id ORDER BY trips DESC, p.name`, T.dayStart(from), until ?? T.dayStart(to) + T.DAY);
   }
 
   /**
    * Stops of 5+ min that began in [from, to] (days) outside the yard's street and every named place: where trucks stood
    * that has no name yet. The same rule as the suggestions. Stops within 300 m of each other are one spot; `top` are the
-   * busiest spots, with GoGPS's address of a stop there when it has one.
+   * busiest spots, with GoGPS's address of a stop there when it has one. `until` (ms): stops begun before then only.
    */
-  async unnamedStops(from, to, { top = 3 } = {}) {
-    const a = T.dayStart(from), b = T.dayStart(to) + T.DAY;
+  async unnamedStops(from, to, { top = 3, until = null } = {}) {
+    const a = T.dayStart(from), b = until ?? T.dayStart(to) + T.DAY;
     const y = this.cfg.yard;
     const active = new Set(this.h.all('SELECT id FROM vehicles WHERE active = 1').map((r) => r.id));
     const found = [];

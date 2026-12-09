@@ -55,7 +55,7 @@ function fakeTelegram(t) {
 
 const NOLOG = {};
 
-function rig(t, api, { chatIds = [], adminIds = ['100'], allVehicles = true, gps = null, reportTime = '22:00', reportTo = 'groups', miniApp = false, places = null } = {}) {
+function rig(t, api, { chatIds = [], adminIds = ['100'], allVehicles = true, gps = null, reportTimes = ['22:00'], reportTo = 'groups', miniApp = false, places = null, analytics = { rollup: async () => {} } } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tg-'));
   const db = open(':memory:');
   const h = helpers(db);
@@ -69,7 +69,7 @@ function rig(t, api, { chatIds = [], adminIds = ['100'], allVehicles = true, gps
       { channel: 4, name: 'ANPR-1', direction: 'in', contextChannel: 5, contextName: "Yo'l-2", topView: { from: -2, to: 2, expect: 0 } },
       { channel: 3, name: 'ANPR-2', direction: 'out', contextChannel: 6, contextName: "Yo'l-1", topView: { from: -2, to: 2, expect: 0 } },
     ], resolveAfterSec: 90, exitConfirmMin: 5, matchBeforeSec: 45, matchAfterSec: 90, pollSeconds: 60, catchupHours: 6, backfillDays: 0, keepPhotosDays: 0, topViewWorkers: 2 },
-    telegram: { token: 'TESTTOKEN', apiBase: api.url, chatIds, adminIds, allVehicles, reportTime, reportTo, miniApp },
+    telegram: { token: 'TESTTOKEN', apiBase: api.url, chatIds, adminIds, allVehicles, reportTimes, reportTo, miniApp },
     publicOrigin: 'https://tbb.example',
   };
   const cap = Buffer.from([0xff, 0xd8, 1, 0xff, 0xd9]);
@@ -80,7 +80,6 @@ function rig(t, api, { chatIds = [], adminIds = ['100'], allVehicles = true, gps
   const tracker = new Tracker(db, { fleetPlates: () => gate.fleetPlates() });
   gate = new Gate({ h, nvr, poller, config, tracker, plates, topView, log: NOLOG });
   const outbox = new Outbox({ h, log: NOLOG });
-  const analytics = { rollup: async () => {} };
   const health = { addCheck() {}, summary: () => ({ problems: [] }) };
   const telegram = new Telegram({ h, config, gate, gps, poller, analytics, places, health, outbox, log: NOLOG });
   for (const [k, fn] of Object.entries(telegram.listeners)) bus.on(k, fn);
@@ -513,7 +512,7 @@ test('scheduled report: once a day, not before its time, never twice over a rest
 
 test('a morning report time sends the day before, whole, until noon; the month on the 1st', async (t) => {
   const api = await fakeTelegram(t);
-  const r = rig(t, api, { reportTime: '07:00' });
+  const r = rig(t, api, { reportTimes: ['07:00'] });
   r.telegram.recipients.add('-500', 'group', 'TBB');
   const n = (dedupe) => r.h.get('SELECT COUNT(*) n FROM outbox WHERE dedupe = ?', dedupe).n;
   r.h.kvSet('tg_daily_report', '2026-11-05'); // the evening before, sent at 22:00 when that was the time
@@ -536,6 +535,67 @@ test('a morning report time sends the day before, whole, until noon; the month o
   assert.equal(n('monthly:2026-11'), 2, 'the month, whole, on the 1st');
   const month = JSON.parse(r.h.get("SELECT payload FROM outbox WHERE dedupe = 'monthly:2026-11'").payload).rich;
   assert.match(month, /^<h3>📅 Noyabr 2026<\/h3>/);
+});
+
+test('07:00 and 20:00: the day before 00:00 to 00:00, and the day 00:00 to 20:00 even when sent later; the month and the camera check once', async (t) => {
+  const api = await fakeTelegram(t);
+  const asked = [];
+  const places = { ...fakePlaces(),
+    tripsByVehicle: (from, to, { until = null } = {}) => { asked.push(['reys', from, to, until]); return fakePlaces().tripsByVehicle(); },
+    unnamedStops: async (from, to, { until = null } = {}) => { asked.push(['stops', from, to, until]); return { stops: 0, spots: 0, vehicles: 0, top: [] }; } };
+  const analytics = { rollup: async () => { throw new Error('GoGPS down: the evening report must not need it'); }, totals: async (from, to) => { asked.push(['km', from, to]); return new Map([[1, { km: 40.2, drain_l: 0 }], [2, { km: 9, drain_l: 0 }]]); } };
+  const r = rig(t, api, { reportTimes: ['20:00', '07:00'], places, analytics });
+  r.telegram.recipients.add('-500', 'group', 'TBB');
+  let audits = 0;
+  r.telegram.reports.mismatchLine = () => { audits++; return '⚠️ Kamera va GPS mos kelmadi'; };
+  const at = (s) => Date.parse(`${s}+05:00`);
+  const n = (dedupe) => r.h.get('SELECT COUNT(*) n FROM outbox WHERE dedupe = ?', dedupe).n;
+  const html = (dedupe) => JSON.parse(r.h.get('SELECT payload FROM outbox WHERE dedupe = ? LIMIT 1', dedupe).payload).rich;
+  // The whole stored day says 142 km: the evening report doesn't use it, its hours are asked of GoGPS.
+  r.h.run("INSERT INTO daily_stats (day, vehicle_id, km, updated_at) VALUES ('2026-11-30', 1, 142, 0)");
+
+  await r.telegram.schedule(at('2026-11-30T19:59:00'));
+  assert.equal(r.h.get('SELECT COUNT(*) n FROM outbox').n, 0, 'not before 20:00, and the morning one is not due after noon');
+  await r.telegram.schedule(at('2026-11-30T21:30:00')); // the app was down at 20:00
+  assert.equal(n('daily:2026-11-30'), 2, 'the day so far, to the admin and the group');
+  const eight = at('2026-11-30T20:00:00');
+  assert.deepEqual(asked, [['reys', '2026-11-30', '2026-11-30', eight], ['km', at('2026-11-30T00:00:00'), eight], ['stops', '2026-11-30', '2026-11-30', eight]],
+    'reys, km and stops from 00:00 to 20:00, though made at 21:30');
+  assert.match(html('daily:2026-11-30'), /^<h3>📊 30-noyabr, dushanba · 20:00 holatiga<\/h3>/);
+  assert.match(html('daily:2026-11-30'), /<tr><td>[^<]*<\/td><td align="right">3<\/td><td align="right">1<\/td><td align="right">2<\/td><td align="right">40<\/td>/, 'km to 20:00');
+  assert.equal(n('monthly:2026-11') + audits, 0, 'the month and the camera check go with the whole day');
+  await r.telegram.schedule(at('2026-11-30T23:00:00'));
+  assert.equal(r.h.get('SELECT COUNT(*) n FROM outbox').n, 2, 'once');
+
+  asked.length = 0;
+  await r.telegram.schedule(at('2026-12-01T07:00:00'));
+  assert.equal(n('day:2026-11-30'), 2, 'the 30th again, whole');
+  assert.deepEqual(asked.slice(0, 2), [['reys', '2026-11-30', '2026-11-30', null], ['stops', '2026-11-30', '2026-11-30', null]], '00:00 to 00:00');
+  assert.ok(!asked.some((x) => x[0] === 'km'), 'the stored day, whole, for the day and the month');
+  assert.match(html('day:2026-11-30'), /^<h3>📊 30-noyabr, dushanba<\/h3>/);
+  assert.match(html('day:2026-11-30'), /<td align="right">142<\/td>/);
+  assert.equal(n('monthly:2026-11'), 2, 'the month on the 1st, whole');
+  assert.equal(audits, 1);
+  await r.telegram.schedule(at('2026-12-01T20:00:00'));
+  assert.equal(n('daily:2026-12-01'), 2, 'and that evening, the 1st to 20:00');
+  assert.equal(audits, 1, 'one camera check a day');
+});
+
+test('REPORT_TIME: a list of HH:MM; a wrong one stops the app; empty sends none', () => {
+  const load = (v) => {
+    const keep = process.env.REPORT_TIME;
+    if (v === undefined) delete process.env.REPORT_TIME; else process.env.REPORT_TIME = v;
+    delete require.cache[require.resolve('../src/config')];
+    try { return require('../src/config').telegram.reportTimes; } finally {
+      if (keep === undefined) delete process.env.REPORT_TIME; else process.env.REPORT_TIME = keep;
+      delete require.cache[require.resolve('../src/config')];
+    }
+  };
+  assert.deepEqual(load(undefined), ['07:00', '20:00']);
+  assert.deepEqual(load(' 7:30 , 20:00 '), ['7:30', '20:00']);
+  assert.deepEqual(load(''), []);
+  assert.throws(() => load('20.00'), /REPORT_TIME: "20\.00" is not HH:MM/);
+  assert.throws(() => load('24:00'), /REPORT_TIME/);
 });
 
 test('system alerts: admins always; groups for what touches them', async (t) => {

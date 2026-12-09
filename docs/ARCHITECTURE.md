@@ -457,11 +457,19 @@ Reports are sent as **rich messages** (Bot API 10.1, `sendRichMessage`: headings
 ordinary HTML (a line per truck, as there are no tables there), which goes instead when Telegram answers 400 or 404 (an older Bot API server, markup it can't parse),
 split at lines when longer than 4096 characters. Other errors are retried by the outbox as usual.
 
-The daily report goes at 07:00 (`REPORT_TIME`) and covers **the day before, whole**: at 22:00 it missed the mixers'
-late deliveries (2 reys after it on 7 Dec 2026). The month's report goes on the 1st, whole. A morning report is sent
-only until noon, so an app started in the evening doesn't send a day the group already has; `/kecha` gives it any time.
-A report time after noon still sends the day so far, as before. Gate alerts are
-unchanged: photos with an HTML caption.
+The daily report goes twice (`REPORT_TIME=07:00,20:00`, since 9 Dec 2026, the owner's wish):
+
+| Time | Covers | km from |
+|---|---|---|
+| 07:00 | **the day before, whole**, 00:00 to 00:00 (at 22:00 it missed the mixers' late deliveries: 2 reys after it on 7 Dec 2026) | the day's stored totals, rolled up after midnight |
+| 20:00 | **that day, 00:00 to 20:00**, "· 20:00 holatiga", also when sent later (the app was down at 20:00) | GoGPS, asked for those hours as the report is made (the stored totals go on growing); its stored km so far if GoGPS fails |
+
+A time before noon is the day before; after noon, the day to that time. Reys are visits begun in the period, unnamed
+stops too, and "Signal yo'q" means nothing heard in it. A truck that reached a site just before 20:00 and hasn't stood
+there 5 minutes yet is no visit at 20:00: it is in the next morning's report. The morning report is sent only until
+noon, so an app started in the evening doesn't send a day the group already has; `/kecha` gives it any time. The
+month's report goes on the 1st with the morning one, whole, and the camera check for the admins with it too (once a
+day). Gate alerts are unchanged: photos with an HTML caption.
 
 **Moving from the old bot:** `scripts/import-notifier.js` and START_PROJECT.md. Its learned aliases are not imported, on purpose: the
 evidence is noisy (it maps 10834HDA to the GPS vehicle named 10 870 HAD). Mixers are matched by the app's own "same digits and

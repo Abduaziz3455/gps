@@ -219,32 +219,48 @@ class Telegram {
   }
 
   /**
-   * One round of the schedule. A report time before noon sends the day before, whole: mixers deliver late, and a 22:00
-   * report never showed the 2 reys made after it (7 Dec 2026). That one goes until noon only, so starting the app in
-   * the evening doesn't send a day the group already had. A later time sends the day so far. The month's report goes
-   * with its last day's. The mark and the queueing are one transaction: never twice, never lost.
+   * One round of the schedule: each report time (REPORT_TIME, 07:00 and 20:00 since 9 Dec 2026) sends once a day.
+   *
+   * A time before noon sends the day before, whole, 00:00 to 00:00: mixers deliver late, and a 22:00 report never showed
+   * the 2 reys made after it (7 Dec 2026). It goes until noon only, so starting the app in the evening doesn't send a
+   * day the group already had. A time after noon sends the day from 00:00 to that time, sent late or not (the app was
+   * down at 20:00): its reys and km stop there. The month's report and the camera check go with the whole day's (the
+   * evening's when no time is before noon), so they come once a day. The mark and the queueing are one transaction:
+   * never twice, never lost.
    */
   async schedule(now = Date.now()) {
-    if (!this.cfg.reportTime) return;
-    const at = T.parseHm(this.cfg.reportTime), minute = T.minuteOfDay(now);
-    if (minute < at) return;
-    const whole = at < 12 * 60;
-    if (whole && minute >= 12 * 60) return;
-    const day = whole ? T.addDays(T.today(now), -1) : T.today(now);
+    const NOON = 12 * 60, minute = T.minuteOfDay(now);
+    const times = this.cfg.reportTimes.map(T.parseHm).sort((a, b) => a - b);
+    const morning = times.some((at) => at < NOON);
+    for (const at of times) {
+      if (minute < at) continue;
+      const whole = at < NOON;
+      if (whole && minute >= NOON) continue;
+      await this.sendDaily(whole ? T.addDays(T.today(now), -1) : T.today(now), whole ? null : at, now, whole || !morning);
+    }
+  }
+
+  /**
+   * One day's report, unless its mark says it went. `at`: minutes after midnight it reports to; null for the day whole.
+   * `main`: the camera check and the month's report go with it.
+   */
+  async sendDaily(day, at, now, main) {
+    const whole = at == null;
     // A mark of each kind: the first morning after the evening ones sends the last evening's day again, whole.
     const mark = whole ? 'tg_day_report' : 'tg_daily_report';
     if (this.h.kvGet(mark) !== day) {
-      const report = await this.reports.daily(day, now);
+      const report = await this.reports.daily(day, now, whole ? null : T.dayStart(day) + at * 60e3);
       // The camera check is for whoever looks after the system, not part of the report.
       let warn = null;
-      try { warn = this.reports.mismatchLine(1); } catch (e) { this.log.warn?.(`audit for the daily report: ${e.message}`); }
+      if (main) try { warn = this.reports.mismatchLine(1); } catch (e) { this.log.warn?.(`audit for the daily report: ${e.message}`); }
       this.h.tx(() => {
         this.text(this.reportTargets(), report, `${whole ? 'day' : 'daily'}:${day}`);
         if (warn) this.text(this.cfg.adminIds, warn, `audit:${day}`);
         this.h.kvSet(mark, day);
       });
-      this.log.info?.('daily report queued');
+      this.log.info?.(`daily report queued (${whole ? 'the day before' : `to ${T.hm(T.dayStart(day) + at * 60e3)}`})`);
     }
+    if (!main) return;
     const month = day.slice(0, 7);
     if (T.addDays(day, 1).slice(0, 7) !== month && this.h.kvGet('tg_monthly_report') !== month) {
       const [y, m] = month.split('-').map(Number);

@@ -9,6 +9,11 @@ const num = (v, d) => (v === undefined || v === '' || Number.isNaN(Number(v)) ? 
 const bool = (v, d) => (v === undefined || v === '' ? d : /^(1|true|yes|on)$/i.test(v));
 const ROOT = path.resolve(__dirname, '..');
 const list = (v) => [...new Set(String(v || '').split(',').map((x) => x.trim()).filter(Boolean))];
+/** "07:00,20:00" → ['07:00', '20:00']; a time that isn't HH:MM stops the app rather than send at a wrong time. */
+const times = (v) => list(v).map((x) => {
+  if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(x)) throw new Error(`REPORT_TIME: "${x}" is not HH:MM (times are separated by commas)`);
+  return x;
+});
 
 /**
  * Default cameras: the pairing verified on 12 Oct 2026 (docs/site-survey.md), the top views measured on 5 Nov 2026 (docs/ARCHITECTURE.md, 2a).
@@ -108,7 +113,8 @@ const config = {
     chatIds: list(env.TELEGRAM_CHAT_IDS),     // alert recipients from the environment, besides those added with /ulash and /qoshish
     adminIds: list(env.ADMIN_IDS),            // the only users whose commands work; they get reports and health messages
     allVehicles: bool(env.TELEGRAM_ALL_VEHICLES, true), // false: alerts for GPS vehicles only
-    reportTime: env.REPORT_TIME === undefined ? '07:00' : env.REPORT_TIME, // daily report (before noon: the day before); empty turns it off
+    // Daily reports: one before noon sends the day before, whole; one after noon, the day from 00:00 to that time. Empty: none.
+    reportTimes: times(env.REPORT_TIME === undefined ? '07:00,20:00' : env.REPORT_TIME),
     reportTo: env.REPORT_TO || 'groups',      // admins | groups (admins + alert groups) | all (+ users)
     // The mini app (public/tg/, docs/telegram-mini-app-plan.md): the bot's menu button, /app and the links in alerts.
     // Turn on after it is set up in BotFather. The page and its login work either way.

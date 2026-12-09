@@ -86,6 +86,56 @@ class Analytics {
     return out;
   }
 
+  /**
+   * GoGPS's totals for [from, to] (ms) of the vehicles it follows, one period: km, engine and idle time, odometer, fuel
+   * used and levels, refuels and drains (with each fuel event).
+   */
+  async fromGps(gpsIds, from, to) {
+    const gps = new Map();
+    const g = (id) => { if (!gps.has(id)) gps.set(id, { refuel_l: 0, drain_l: 0 }); return gps.get(id); };
+    const fuelEvents = [];
+    const [mil, fuel, inout] = await Promise.all([
+      this.gps.mileage(gpsIds, from, to, 86400),
+      this.gps.fuel(gpsIds, from, to, 86400),
+      this.gps.fuelInOut(gpsIds, from, to),
+    ]);
+    for (const v of mil) {
+      const ps = v.periods || [];
+      const s = g(Number(v.vehicleId));
+      s.km = ps.reduce((a, p) => a + (Number(p.mileage) || 0), 0);
+      s.engine_s = ps.reduce((a, p) => a + (Number(p.motohours) || 0), 0);
+      s.idle_s = ps.reduce((a, p) => a + (Number(p.idlingTime) || 0), 0);
+      const last = ps[ps.length - 1];
+      s.odometer = last && Number(last.mileageEnd) ? Number(last.mileageEnd) : null;
+    }
+    for (const v of fuel) {
+      const ps = v.periods || [];
+      const used = ps.reduce((a, p) => a + (Number(p.fuelConsumption) || 0), 0);
+      const start = Number(ps[0]?.fuelLevelStart) || 0, end = Number(ps[ps.length - 1]?.fuelLevelEnd) || 0;
+      if (used || start || end) Object.assign(g(Number(v.vehicleId)), { fuel_used: used, fuel_start: start, fuel_end: end });
+    }
+    for (const v of inout) {
+      for (const f of v.fuels || []) {
+        const e = normalizeFuelEvent(f);
+        if (!e) continue;
+        const s = g(Number(v.vehicleId));
+        if (e.kind === 'refuel') s.refuel_l += e.litres; else s.drain_l += e.litres;
+        fuelEvents.push({ vehicle_id: Number(v.vehicleId), ...e });
+      }
+    }
+    return { gps, fuelEvents };
+  }
+
+  /**
+   * km and fuel drained in [from, to] (ms) for every vehicle GoGPS follows, asked now and not stored: the evening
+   * report's 00:00 to 20:00, while the day's stored totals go on growing. null without GoGPS.
+   */
+  async totals(from, to) {
+    const ids = this.h.all('SELECT id FROM vehicles WHERE in_gps = 1').map((r) => r.id);
+    if (!this.gps || !ids.length || to <= from) return null;
+    return (await this.fromGps(ids, from, to)).gps;
+  }
+
   /** Recompute one day. `withGps` false: only the gate/positions columns (no GoGPS requests). */
   async rollup(day, { withGps = true } = {}) {
     // Trucks with no tracker are counted by the cameras, and GoGPS isn't asked about them.
@@ -93,40 +143,7 @@ class Analytics {
     const gpsIds = this.h.all('SELECT id FROM vehicles WHERE in_gps = 1').map((r) => r.id);
     if (!ids.length) return;
     const from = T.dayStart(day), to = Math.min(from + T.DAY, Date.now());
-    const gps = new Map();
-    const g = (id) => { if (!gps.has(id)) gps.set(id, { refuel_l: 0, drain_l: 0 }); return gps.get(id); };
-    const fuelEvents = [];
-    if (withGps && this.gps && to > from && gpsIds.length) {
-      const [mil, fuel, inout] = await Promise.all([
-        this.gps.mileage(gpsIds, from, to, 86400),
-        this.gps.fuel(gpsIds, from, to, 86400),
-        this.gps.fuelInOut(gpsIds, from, to),
-      ]);
-      for (const v of mil) {
-        const ps = v.periods || [];
-        const s = g(Number(v.vehicleId));
-        s.km = ps.reduce((a, p) => a + (Number(p.mileage) || 0), 0);
-        s.engine_s = ps.reduce((a, p) => a + (Number(p.motohours) || 0), 0);
-        s.idle_s = ps.reduce((a, p) => a + (Number(p.idlingTime) || 0), 0);
-        const last = ps[ps.length - 1];
-        s.odometer = last && Number(last.mileageEnd) ? Number(last.mileageEnd) : null;
-      }
-      for (const v of fuel) {
-        const ps = v.periods || [];
-        const used = ps.reduce((a, p) => a + (Number(p.fuelConsumption) || 0), 0);
-        const start = Number(ps[0]?.fuelLevelStart) || 0, end = Number(ps[ps.length - 1]?.fuelLevelEnd) || 0;
-        if (used || start || end) Object.assign(g(Number(v.vehicleId)), { fuel_used: used, fuel_start: start, fuel_end: end });
-      }
-      for (const v of inout) {
-        for (const f of v.fuels || []) {
-          const e = normalizeFuelEvent(f);
-          if (!e) continue;
-          const s = g(Number(v.vehicleId));
-          if (e.kind === 'refuel') s.refuel_l += e.litres; else s.drain_l += e.litres;
-          fuelEvents.push({ vehicle_id: Number(v.vehicleId), ...e });
-        }
-      }
-    }
+    const { gps, fuelEvents } = withGps && this.gps && to > from && gpsIds.length ? await this.fromGps(gpsIds, from, to) : { gps: new Map(), fuelEvents: [] };
     const gate = this.gateStats(day);
     const now = Date.now();
     this.h.tx(() => {

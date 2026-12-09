@@ -156,10 +156,12 @@ class Reports {
    * The numbers of a report for [from, to]: every truck that drove, went to a named place or lost fuel, with its reys
    * per place, km and fuel drained; the rest of the fleet, which stood or sent nothing; the places that count as reys, in
    * order of their reys (the owner marks those that don't on the Joylar page); the fleet's km; stops at unnamed places.
+   * `until` (ms): the period ends then, not at the end of `to`: the evening report is the day to 20:00, whenever it is
+   * made, so its km are asked of GoGPS for those hours (the day's stored km go on growing).
    */
-  async data(from, to) {
+  async data(from, to, { until = null } = {}) {
     const byPlace = new Map(), byCar = new Map();
-    for (const r of this.places?.tripsByVehicle(from, to) || []) {
+    for (const r of this.places?.tripsByVehicle(from, to, { until }) || []) {
       const p = byPlace.get(r.place_id) || { id: r.place_id, name: r.name, counts: r.counts_trip !== 0, trips: 0 };
       p.trips += r.trips;
       byPlace.set(r.place_id, p);
@@ -169,8 +171,17 @@ class Reports {
     }
     const all = [...byPlace.values()].sort((a, b) => b.trips - a.trips || a.name.localeCompare(b.name))
       .map((p) => ({ ...p, href: this.links.places?.(from, to, p.id) ?? null }));
-    const stats = new Map(this.h.all(`SELECT v.*, SUM(d.km) km, SUM(d.drain_l) drain_l
+    let stats = new Map(this.h.all(`SELECT v.*, SUM(d.km) km, SUM(d.drain_l) drain_l
       FROM daily_stats d JOIN vehicles v ON v.id = d.vehicle_id AND v.active = 1 WHERE d.day BETWEEN ? AND ? GROUP BY v.id`, from, to).map((v) => [v.id, v]));
+    if (until != null) {
+      try {
+        const got = await this.analytics?.totals?.(T.dayStart(from), until);
+        if (got) {
+          stats = new Map(this.h.all('SELECT * FROM vehicles WHERE active = 1').filter((v) => got.has(v.id))
+            .map((v) => [v.id, { ...v, km: got.get(v.id).km || 0, drain_l: got.get(v.id).drain_l || 0 }]));
+        }
+      } catch (e) { this.log.warn?.(`km to ${hm(until)} for the report: ${e.message}; the day's so far instead`); }
+    }
     // The fleet: what GPS follows. A plate only the cameras know has no km to show.
     const fleet = new Map(this.h.all('SELECT * FROM vehicles WHERE active = 1 AND in_gps = 1 AND camera_only = 0').map((v) => [v.id, v]));
     const cars = [], still = [];
@@ -188,7 +199,7 @@ class Reports {
     cars.sort((a, b) => b.trips - a.trips || b.km - a.km || a.label.localeCompare(b.label));
     // Of the ones that stood, those GPS heard nothing from: a dead tracker, not a parked truck. positions keeps every
     // record since the poller first ran; before that, or for days it heard no truck at all (the app down), nobody knows.
-    const start = T.dayStart(from), end = T.dayStart(to) + T.DAY;
+    const start = T.dayStart(from), end = until ?? T.dayStart(to) + T.DAY;
     const oldest = this.h.get('SELECT MIN(t) t FROM positions').t;
     const known = oldest != null && oldest <= start && !!this.h.get('SELECT 1 FROM positions INDEXED BY positions_t WHERE t >= ? AND t < ? LIMIT 1', start, end);
     const silent = [];
@@ -201,7 +212,7 @@ class Reports {
     for (const list of [still, silent]) list.sort((a, b) => a.label.localeCompare(b.label));
     let unnamed = null;
     try {
-      if (this.places) unnamed = await this.places.unnamedStops(from, to, { top: 0 });
+      if (this.places) unnamed = await this.places.unnamedStops(from, to, { top: 0, until });
     } catch (e) { this.log.warn?.(`unnamed stops for the report: ${e.message}`); }
     const sum = (k) => cars.reduce((a, c) => a + (c[k] || 0), 0);
     return { cars, still, silent, places: all.filter((p) => p.counts), unnamed, namePlacesHref: this.links.places?.(from, to) ?? null,
@@ -209,27 +220,34 @@ class Reports {
   }
 
   /** Both ways of writing one report: `rich` for sendRichMessage, `text` for sendMessage. */
-  async report(heading, from, to) {
-    const r = { heading, ...(await this.data(from, to)) };
+  async report(heading, from, to, opts) {
+    const r = { heading, ...(await this.data(from, to, opts)) };
     return { rich: richReport(r), text: plainReport(r) };
   }
 
-  /** Today's numbers may be up to 10 minutes old: refresh them before answering. */
-  async fresh(day, now = Date.now()) {
+  /**
+   * Today's numbers may be up to 10 minutes old: refresh them before answering. `stats` false: the stored km are not
+   * wanted (the evening report asks GoGPS for its own hours), so GoGPS being down doesn't hold the report up.
+   */
+  async fresh(day, now = Date.now(), { stats = true } = {}) {
     const today = day === T.today(now);
     const stale = today || !this.h.get('SELECT 1 FROM daily_stats WHERE day = ? LIMIT 1', day);
-    if (stale && this.analytics) await this.analytics.rollup(day);
+    if (stats && stale && this.analytics) await this.analytics.rollup(day);
     // The last 5 minutes of place visits, unless a place's whole history is being worked out: that can take minutes.
     if (today && this.places && !this.places.computing.size) await this.places.refresh(now);
   }
 
-  /** "📊 2-dekabr, chorshanba"; today's adds the time it was made. */
-  async daily(day, now = Date.now()) {
-    await this.fresh(day, now);
+  /**
+   * "📊 2-dekabr, chorshanba"; today's adds the time it was made. `until` (ms, that day): the day from 00:00 to then,
+   * "· 20:00 holatiga", even when made later.
+   */
+  async daily(day, now = Date.now(), until = null) {
+    await this.fresh(day, now, { stats: until == null });
     const ms = T.dayStart(day) + 12 * 3600e3;
     let heading = `📊 ${dayName(day)}, ${WEEKDAYS[T.weekdayOf(ms) - 1]}`;
-    if (day === T.today(now)) heading += ` · ${hm(now)} holatiga`;
-    return this.report(heading, day, day);
+    if (until != null) heading += ` · ${hm(until)} holatiga`;
+    else if (day === T.today(now)) heading += ` · ${hm(now)} holatiga`;
+    return this.report(heading, day, day, { until });
   }
 
   /** "📅 Dekabr 2026"; the month still going adds the day and time it was made. */

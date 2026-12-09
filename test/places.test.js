@@ -526,6 +526,41 @@ test('unnamed stops: 5+ min outside the yard street and every named place, begun
   assert.equal(u.top[0].address, null, 'no GoGPS stops stored');
 });
 
+test('the evening report, 00:00 to 20:00: reys, unnamed stops and the silent check stop at 20:00, km asked of GoGPS for those hours', async () => {
+  const { h, stay, put, places, add } = setup();
+  const day = T.addDays(T.today(), -2);
+  const at = (hh, mm = 0) => T.dayStart(day) + (hh * 60 + mm) * MIN;
+  const SPOT = { lat: 41.35, lng: 69.20 };
+  const trip = (vid, t, where = SITE) => { stay(vid, t, 20, where); put(vid, t + 40 * MIN, 'moving', FAR); };
+  trip(1, at(9)); trip(1, at(19, 30)); // the second begun at 19:30: before 20:00
+  trip(2, at(20, 5)); // begun at 20:05: tomorrow morning's report
+  trip(1, at(15), SPOT); trip(2, at(21), SPOT); // unnamed: one before 20:00, one after
+  await add();
+  h.run('INSERT INTO daily_stats (day, vehicle_id, km, drain_l, updated_at) VALUES (?, 1, 150, 0, 0), (?, 2, 90, 30, 0)', day, day);
+  const asked = [];
+  const gps = {
+    mileage: async (ids, from, to) => { asked.push([from, to]); return [{ vehicleId: 1, periods: [{ mileage: 101.6 }] }, { vehicleId: 2, periods: [{ mileage: 0.2 }] }]; },
+    fuel: async () => [],
+    fuelInOut: async () => [{ vehicleId: 2, fuels: [{ event: 'FuelOut', startDate: T.localIso(at(13)), valueFuel: 12 }] }],
+  };
+  const a = new Analytics({ h, gps, config });
+  const { Reports } = require('../src/reports');
+  const reports = new Reports({ h, analytics: a, places, config, log: {} });
+  const evening = await reports.data(day, day, { until: at(20) });
+  assert.deepEqual(asked, [[at(0), at(20)]], 'GoGPS asked for 00:00 to 20:00');
+  assert.deepEqual(evening.cars.map((c) => [c.id, c.trips, c.km, c.drain]), [[1, 2, 101.6, 0], [2, 0, 0.2, 12]], 'both reys of truck 1, none of truck 2 yet; its drain keeps a row');
+  assert.equal(evening.unnamed.stops, 1, 'the stop at 21:00 is not in it');
+  const whole = await reports.data(day, day);
+  assert.deepEqual(whole.cars.map((c) => [c.id, c.trips, c.km]), [[1, 2, 150], [2, 1, 90]], 'the whole day: 00:00 to 00:00, the stored km');
+  assert.equal(whole.unnamed.stops, 2);
+  // GoGPS down at 20:00: the report still goes, with the day's km so far.
+  gps.mileage = async () => { throw new Error('timeout'); };
+  const warned = [];
+  const down = await new Reports({ h, analytics: a, places, config, log: { warn: (m) => warned.push(m) } }).data(day, day, { until: at(20) });
+  assert.deepEqual(down.cars.map((c) => [c.id, c.km]), [[1, 150], [2, 90]]);
+  assert.match(warned[0], /km to 20:00 for the report: timeout/);
+});
+
 test('a place marked as a yard (TBB Hovli-2): never a reys, found by yardAt, and each change is told to the trip record', async () => {
   const { places, stay, visits } = setup();
   const told = [];
