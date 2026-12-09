@@ -135,7 +135,7 @@ test('commands over Telegram: reports, the yard, recipients; strangers get only 
     tg.say('/bugun');
     await expect.poll(() => report(ADMIN, /^<h3>📊 [^<]+ holatiga<\/h3>/).length, { timeout: 60_000 }).toBe(1);
     expect(reply(ADMIN, /Tayyorlanmoqda/).length).toBe(1);
-    expect(JSON.parse(report(ADMIN, /📊/)[0].fields.rich_message).html).toMatch(/<b>\d+ reys<\/b>|Harakat qayd etilmagan/);
+    expect(JSON.parse(report(ADMIN, /📊/)[0].fields.rich_message).html).toMatch(/<b>\d+ ta reys<\/b>|Harakat qayd etilmagan/);
     tg.say('/oy');
     await expect.poll(() => report(ADMIN, /^<h3>📅 /).length, { timeout: 60_000 }).toBe(1);
     tg.say('/hovli');

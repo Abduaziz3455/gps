@@ -265,6 +265,10 @@ const ADDED_COLUMNS = {
   },
   vehicles: {
     camera_only: 'INTEGER NOT NULL DEFAULT 0', // 1: our truck with no GPS tracker, known by its plate alone
+    make: 'TEXT',            // the owner's model ("SANY", "MAN TGS 400"): GoGPS's model is "A/V" or "N/V", and synced over
+    capacity: 'REAL',        // one full load, in capacity_unit: reys x capacity is the report's volume
+    capacity_unit: 'TEXT',   // m3 | t
+    driver: 'TEXT',          // the driver the truck is given to (drivers do take another truck some days)
   },
   gate_events: {
     top_view: 'TEXT',        // pending | done | none (looked, no vehicle) | failed; NULL: not wanted (history, no top view camera)

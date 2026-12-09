@@ -140,7 +140,7 @@ recordings at once. Each event's state is in `gate_events.top_view`, so a restar
 | Table | Size | Notes |
 |---|---|---|
 | `users`, `sessions` | people | role `owner` or `dispatcher`; sessions are hashed random tokens, 30 days (the mini app's: 1 day, `via = 'telegram'`); `users.telegram_id` is the Telegram account linked in the mini app |
-| `vehicles` | 20 | synced from GPS hourly; the owner edits **type** (mixer / dump / excavator / other), the **real plate** when the GPS name differs, a display name and the fuel norm |
+| `vehicles` | 20 | synced from GPS hourly; the owner edits **type** (mixer / dump / excavator / other), the **real plate** when the GPS name differs, a display name, model (`make`), one full load and the driver. The fuel norm (`fuel_norm`) is kept for the analytics but no longer edited in Settings (the owner asked, 9 Dec 2026) |
 | `positions` | ~30k/day | a sample when the vehicle moved > 25 m, changed status, or every 2 min; kept 180 days. Track replay, distance checks |
 | `yard_visits` | | GPS: vehicle entered / left the yard circle |
 | `cam_sightings`, `cam_passes`, `cam_presence` | | raw NVR records and the tracker's state (as in the notifier) |
@@ -399,17 +399,27 @@ has goes out right away. Later than 6 min, the alert says it is late. After an o
 takes a second instead of minutes. **Their reys are visits to named places** (section 6a), not gate exits: after the move
 to the home server the NVR was unreachable for days and the cameras counted 0 trips while GPS had 81 place visits (2 Dec
 2026). A place can be marked **"Reys hisoblanmaydi"** in its form (`places.counts_trip` = 0): the second yard and the
-methane station were 62 of those 81 visits. Their visits are listed under the report, not counted.
+methane station were 62 of those 81 visits. Their visits are not counted, and not shown in the report either (the owner
+asked, 9 Dec 2026).
 
-The report is kept short (the owner found a long one hard to read): a line of totals, then **one table, a truck per row and
-a counted place per column** with km (and fuel drained, when any), and a Jami row with each place's reys. The totals line
-says how many of the fleet (active, followed by GPS) drove, and the trucks that didn't (under 1 km, no reys, no drain) share
-one "Yurmadi" line, so every truck is accounted for. Those GPS heard nothing from in the period (no row in `positions`,
+The report is kept short (the owner found a long one hard to read): a line of totals ("22 ta reys · 19 mashinadan 10
+tasi yurdi", km only in the table), then **one table, a truck per row and a counted place per column**: the truck's reys
+first, then the places, km, fuel drained (when any), its driver's first name (the owner asked; written surname first,
+as in their own list) and its kind, and a Jami row. The truck's kind, model, one
+full load and driver are set in Settings → Transportlar (`vehicles.type`, `make`, `capacity` + `capacity_unit`, `driver`; GoGPS's own model is "A/V" or "N/V" and is
+synced over, so the owner's model has a column of its own). The load is kept but not reported: the owner tried a volume
+line (reys × one full load) and dropped it. Under the totals, how many of each kind drove ("🚛 Mikserlar: 13 tadan 10
+tasi · 🚚 Samosvallar: …"). Drivers do take another truck some days (on 7 Dec 2026 four drivers at work had
+trucks that stood while four trucks "with no driver" worked, each of the same kind), so the name is whom the truck is
+given to, not who drove it. Names live in the database only, never in the repository. The totals line
+says how many of the fleet (active, followed by GPS) made reys. Only those get a row (and a truck with a fuel drain, so
+the warning isn't lost); the rest share one "Yurmadi" line even if they drove some km (the owner asked, 9 Dec 2026), so
+every truck is accounted for. With no reys at all the table is left out. Those GPS heard nothing from in the period (no row in `positions`,
 which keeps every record since 28 Oct 2026) go on their own "📵 Signal yo'q" line with the day they went silent: a dead
-tracker is not a parked truck. Before the first position, or on a day with none at all (the app down), they stay "Yurmadi". Fuel used is left out: 4 of 19 trucks have a sensor, and a truck idling
-at the yard showed 22 L "used" (7 Dec). Then the no-reys places, and stops of 5+ min elsewhere
-as "Nomsiz joylar", outside 500 m of the yard (its street, where trucks queue) and named places, counted in spots 300 m
-across (on 2 Dec mixers stood all over 350 × 200 m of one site). Vehicles link to the mini app, places to the site's
+tracker is not a parked truck. Before the first position, or on a day with none at all (the app down), they stay
+"Yurmadi". Fuel used is left out: 4 of 19 trucks have a sensor, and a truck idling at the yard showed 22 L "used" (7 Dec).
+Then stops of 5+ min elsewhere as "Nomsiz joylar", outside 500 m of the yard (its street, where trucks queue) and named
+places, counted in spots 300 m across (on 2 Dec mixers stood all over 350 × 200 m of one site). Vehicles link to the mini app, places to the site's
 Joylar page for the report's days. The camera-vs-GPS warning goes to the admins as its own message, not into the report.
 
 Reports are sent as **rich messages** (Bot API 10.1, `sendRichMessage`: headings, tables, lists). Each is also written as

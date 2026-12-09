@@ -17,6 +17,9 @@ const { PlateLinks } = require('./platelinks');
 const { verify: verifyInitData } = require('./telegram/webapp');
 
 const VEHICLE_TYPES = ['auto', 'mixer', 'dump', 'excavator', 'car', 'other'];
+const CAPACITY_UNITS = ['m3', 't'];
+/** What the owner wrote about a truck: model, one full load, driver. */
+const details = (v) => ({ make: v.make || '', capacity: v.capacity ?? null, capacityUnit: v.capacity_unit || null, driver: v.driver || '' });
 
 function buildApi(ctx) {
   const { h, config, auth, poller, gate, analytics, rules, push, gps, health: monitor } = ctx;
@@ -81,7 +84,7 @@ function buildApi(ctx) {
     // Everything is checked first: a refused request changes nothing.
     if ('type' in b && !VEHICLE_TYPES.includes(b.type)) throw httpError(400, "Noto'g'ri tur");
     const text = (k) => { if (b[k] !== null && typeof b[k] !== 'string') throw httpError(400, `${k} noto'g'ri`); return b[k]; };
-    let plate = null, display = null, fuelNorm = null;
+    let plate = null, display = null, fuelNorm = null, capacity = null;
     if ('plate' in b) {
       plate = plateKey(text('plate')) || null;
       if (plate && h.get('SELECT 1 FROM vehicles WHERE plate = ? AND id != ?', plate, id)) throw httpError(409, 'Bu raqam boshqa transportga biriktirilgan');
@@ -92,23 +95,34 @@ function buildApi(ctx) {
       fuelNorm = Number(b.fuelNorm);
       if (!(fuelNorm > 0) || !Number.isFinite(fuelNorm)) throw httpError(400, "Norma musbat son bo'lishi kerak");
     }
+    const make = 'make' in b ? (text('make') || '').trim().slice(0, 40) || null : null;
+    const driver = 'driver' in b ? (text('driver') || '').trim().replace(/\s+/g, ' ').slice(0, 60) || null : null;
+    if ('capacity' in b && b.capacity !== null && b.capacity !== '') {
+      capacity = Number(b.capacity);
+      if (!(capacity > 0) || !Number.isFinite(capacity)) throw httpError(400, "Sig'im musbat son bo'lishi kerak");
+    }
+    if ('capacityUnit' in b && !CAPACITY_UNITS.includes(b.capacityUnit)) throw httpError(400, "Sig'im birligi m3 yoki t bo'lishi kerak");
     h.tx(() => {
       if ('type' in b) h.run('UPDATE vehicles SET type = ? WHERE id = ?', b.type, id);
       if ('plate' in b) h.run('UPDATE vehicles SET plate = ? WHERE id = ?', plate, id);
       if ('display' in b) h.run('UPDATE vehicles SET display = ? WHERE id = ?', display, id);
       if ('fuelNorm' in b) h.run('UPDATE vehicles SET fuel_norm = ? WHERE id = ?', fuelNorm, id);
       if ('active' in b) h.run('UPDATE vehicles SET active = ? WHERE id = ?', b.active ? 1 : 0, id);
+      if ('make' in b) h.run('UPDATE vehicles SET make = ? WHERE id = ?', make, id);
+      if ('driver' in b) h.run('UPDATE vehicles SET driver = ? WHERE id = ?', driver, id);
+      if ('capacity' in b) h.run('UPDATE vehicles SET capacity = ? WHERE id = ?', capacity, id);
+      if ('capacityUnit' in b) h.run('UPDATE vehicles SET capacity_unit = ? WHERE id = ?', b.capacityUnit, id);
     });
     bus.emit('vehicles');
     const v = h.get('SELECT * FROM vehicles WHERE id = ?', id);
-    return { ...liveView(v, poller?.live.get(id)), rawType: v.type, fuelNorm: v.fuel_norm, display: v.display };
+    return { ...liveView(v, poller?.live.get(id)), rawType: v.type, fuelNorm: v.fuel_norm, display: v.display, ...details(v) };
   });
 
   r.get('/api/vehicles/all', (req) => {
     owner(req);
     return h.all('SELECT * FROM vehicles ORDER BY active DESC, name').map((v) => ({
       id: v.id, gpsName: v.name, label: vehicleLabel(v), plate: v.plate ? prettyPlate(v.plate) : '', display: v.display || '', type: v.type,
-      model: v.model, fuelNorm: v.fuel_norm, active: !!v.active, inGps: !!v.in_gps, cameraOnly: !!v.camera_only,
+      model: v.model, fuelNorm: v.fuel_norm, active: !!v.active, inGps: !!v.in_gps, cameraOnly: !!v.camera_only, ...details(v),
       linked: h.all('SELECT plate FROM plate_links WHERE vehicle_id = ? AND created = 0', v.id).map((l) => prettyPlate(l.plate)),
       learned: h.all('SELECT plate, hits FROM alias_hits WHERE vehicle_id = ? ORDER BY hits DESC LIMIT 3', v.id).map((a) => ({ plate: prettyPlate(a.plate), hits: a.hits })),
       // Camera reads matched to this vehicle by "same digits and letters": the likely real plate.

@@ -424,7 +424,8 @@ async function renderUsers(panel) {
 async function renderVehicles(panel) {
   let list = await get('/api/vehicles/all');
   const orig = new Map();
-  const snapshot = (v) => ({ display: v.display || '', plate: v.plate || '', type: v.type || 'auto', fuelNorm: v.fuelNorm == null ? '' : String(v.fuelNorm), active: !!v.active });
+  const snapshot = (v) => ({ display: v.display || '', plate: v.plate || '', type: v.type || 'auto', make: v.make || '', capacity: v.capacity == null ? '' : String(v.capacity),
+    capacityUnit: v.capacityUnit || 'm3', driver: v.driver || '', active: !!v.active });
   for (const v of list) orig.set(v.id, snapshot(v));
 
   const rowHtml = (v) => html`<tr data-id="${v.id}"${v.active ? '' : ' class="inactive"'}>
@@ -436,7 +437,10 @@ async function renderVehicles(panel) {
       ${v.suggestedPlate ? html`<div><button class="btn btn-ghost btn-sm" type="button" data-suggest="${v.suggestedPlate}" title="Kamera shu transport uchun o'qigan raqam" style="padding:0 4px;height:24px;color:var(--accent)">Taklif: ${v.suggestedPlate}</button></div>` : ''}
       ${v.learned?.length ? html`<div class="small muted" title="Kamera o'qigan va shu transportga bog'langan raqamlar (necha marta)">Kamera: ${v.learned.map((l, i) => html`${i ? ', ' : ''}<span class="mono">${l.plate}</span> (${l.hits})`)}</div>` : ''}</td>
     <td><select name="type" aria-label="Turi: ${v.gpsName}">${Object.entries(VTYPES).map(([k, label]) => html`<option value="${k}" ${k === (v.type || 'auto') ? 'selected' : ''}>${label}</option>`)}</select></td>
-    <td><input type="number" name="fuelNorm" value="${v.fuelNorm ?? ''}" min="0" step="0.1" placeholder="—" style="width:84px" aria-label="Yoqilg'i normasi, L/100 km: ${v.gpsName}" /></td>
+    <td><input name="make" value="${v.make || ''}" placeholder="—" maxlength="40" style="width:120px" aria-label="Modeli: ${v.gpsName}" /></td>
+    <td style="white-space:nowrap"><input type="number" name="capacity" value="${v.capacity ?? ''}" min="0" step="0.5" placeholder="—" style="width:68px" aria-label="Sig'imi: ${v.gpsName}" />
+      <select name="capacityUnit" aria-label="Sig'im birligi: ${v.gpsName}">${[['m3', 'm³'], ['t', 't']].map(([k, label]) => html`<option value="${k}" ${k === (v.capacityUnit || 'm3') ? 'selected' : ''}>${label}</option>`)}</select></td>
+    <td><input name="driver" value="${v.driver || ''}" placeholder="Familiya Ism" maxlength="60" style="width:170px" aria-label="Haydovchi: ${v.gpsName}" /></td>
     <td>${switchHtml('active', v.active, `Faol: ${v.gpsName}`)}</td>
     <td class="right"><button class="btn btn-sm btn-primary" type="button" data-save disabled>Saqlash</button></td>
   </tr>`;
@@ -444,13 +448,14 @@ async function renderVehicles(panel) {
   setHtml(panel, html`<div class="grid" style="gap:16px">
     <div class="notice">${icon('info')} <b>Nega haqiqiy davlat raqami muhim:</b> darvoza kameralari mashinani davlat raqamidan taniydi, GPS tizimida esa
       mashina boshqacha nomlangan bo'lishi mumkin (masalan, "15" yoki "10 870 HAD"). Raqam to'g'ri kiritilsa, kamera hodisalari shu transportga
-      bog'lanadi va reyslar to'g'ri hisoblanadi. "Taklif" — kamera shu transport uchun o'qigan raqam. Yoqilg'i normasi kiritilsa, sarf normadan 15% oshganda hisobotda belgilanadi.
+      bog'lanadi va reyslar to'g'ri hisoblanadi. "Taklif" — kamera shu transport uchun o'qigan raqam.
+      Turi va haydovchisi Telegram hisobotiga chiqadi. Sig'im — bir to'la yuk.
       Faol bo'lmagan transportlar xarita, hisobot va tahlilda ko'rsatilmaydi.</div>
     <section class="card" id="plateBox" hidden></section>
     <section class="card">
       <div class="card-head"><h3>Transportlar</h3><span class="small muted">${list.length} ta · ${list.filter((v) => v.active).length} ta faol</span></div>
       <div class="table-wrap"><table class="table veh-edit">
-        <thead><tr><th scope="col">GPS nomi / model</th><th scope="col">Ko'rinadigan nom</th><th scope="col">Haqiqiy davlat raqami</th><th scope="col">Turi</th><th scope="col">Norma, L/100 km</th><th scope="col">Faol</th><th scope="col"></th></tr></thead>
+        <thead><tr><th scope="col">GPS nomi / model</th><th scope="col">Ko'rinadigan nom</th><th scope="col">Haqiqiy davlat raqami</th><th scope="col">Turi</th><th scope="col">Modeli</th><th scope="col">Sig'imi</th><th scope="col">Haydovchi</th><th scope="col">Faol</th><th scope="col"></th></tr></thead>
         <tbody>${list.map(rowHtml)}</tbody>
       </table></div>
     </section>
@@ -469,7 +474,10 @@ async function renderVehicles(panel) {
     display: tr.querySelector('[name=display]').value.trim(),
     plate: tr.querySelector('[name=plate]').value.trim(),
     type: tr.querySelector('[name=type]').value,
-    fuelNorm: tr.querySelector('[name=fuelNorm]').value.trim(),
+    make: tr.querySelector('[name=make]').value.trim(),
+    capacity: tr.querySelector('[name=capacity]').value.trim(),
+    capacityUnit: tr.querySelector('[name=capacityUnit]').value,
+    driver: tr.querySelector('[name=driver]').value.trim(),
     active: tr.querySelector('[name=active]').checked,
   });
   const changes = (tr) => {
@@ -490,19 +498,23 @@ async function renderVehicles(panel) {
     const save = e.target.closest('[data-save]');
     if (!save) return;
     const body = changes(tr);
-    if ('fuelNorm' in body) {
-      if (body.fuelNorm !== '' && !(Number(body.fuelNorm) > 0)) return toastError(new Error("Norma musbat son bo'lishi kerak"));
-      body.fuelNorm = body.fuelNorm === '' ? null : Number(body.fuelNorm);
+    if ('capacity' in body || 'capacityUnit' in body) {
+      const c = read(tr);
+      if (c.capacity !== '' && !(Number(c.capacity) > 0)) return toastError(new Error("Sig'im musbat son bo'lishi kerak"));
+      Object.assign(body, { capacity: c.capacity === '' ? null : Number(c.capacity), capacityUnit: c.capacityUnit });
     }
     save.disabled = true;
     try {
       const r = await patch(`/api/vehicles/${tr.dataset.id}`, body);
       const id = Number(tr.dataset.id);
       const v = list.find((x) => x.id === id);
-      Object.assign(v, { display: r.display || '', plate: r.plate || '', type: body.type ?? v.type, fuelNorm: r.fuelNorm, active: r.active, label: r.label });
+      Object.assign(v, { display: r.display || '', plate: r.plate || '', type: body.type ?? v.type, active: r.active, label: r.label,
+        make: r.make, capacity: r.capacity, capacityUnit: r.capacityUnit, driver: r.driver });
       orig.set(id, snapshot(v));
       tr.querySelector('[name=plate]').value = v.plate;
-      tr.querySelector('[name=fuelNorm]').value = v.fuelNorm ?? '';
+      tr.querySelector('[name=make]').value = v.make;
+      tr.querySelector('[name=capacity]').value = v.capacity ?? '';
+      tr.querySelector('[name=driver]').value = v.driver;
       tr.classList.toggle('inactive', !v.active);
       mark(tr);
       toast({ title: `Saqlandi: ${r.label}`, kind: 'good', timeout: 2500 });

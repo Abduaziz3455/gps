@@ -5,7 +5,7 @@ const { FLEET, tashkentDay, addDays, dayStart } = require('../support/seed');
 const V = FLEET.fuel;
 const live = async (c, id) => (await c.get('/api/vehicles')).data.find((v) => v.id === id);
 const all = async (c, id) => (await c.get('/api/vehicles/all')).data.find((v) => v.id === id);
-const reset = (server, id) => server.run("UPDATE vehicles SET type = 'auto', plate = NULL, display = NULL, fuel_norm = NULL, active = 1 WHERE id = ?", id);
+const reset = (server, id) => server.run("UPDATE vehicles SET type = 'auto', plate = NULL, display = NULL, fuel_norm = NULL, active = 1, make = NULL, capacity = NULL, capacity_unit = NULL, driver = NULL WHERE id = ?", id);
 
 test.describe('list', () => {
   test('the whole fleet, with everything the map needs', async ({ dispatcher }) => {
@@ -129,6 +129,23 @@ test.describe('editing', () => {
     const r = await owner.patch(`/api/vehicles/${V}`, { fuelNorm: 'abc' });
     expect(r.status).toBe(400);
     expect((await all(owner, V)).fuelNorm).toBe(40);
+  });
+
+  test('model, one full load and driver: stored, tidied, and cleared by empty', async ({ owner, server }) => {
+    const r = await owner.patch(`/api/vehicles/${V}`, { make: '  SANY ', capacity: 10, capacityUnit: 'm3', driver: '  Ali   Valiyev ' });
+    expect(r.status).toBe(200);
+    expect(r.data).toMatchObject({ make: 'SANY', capacity: 10, capacityUnit: 'm3', driver: 'Ali Valiyev' });
+    expect(await all(owner, V)).toMatchObject({ make: 'SANY', capacity: 10, capacityUnit: 'm3', driver: 'Ali Valiyev' });
+    expect((await owner.patch(`/api/vehicles/${V}`, { make: 'x'.repeat(60), driver: 'y'.repeat(90) })).data).toMatchObject({ make: 'x'.repeat(40), driver: 'y'.repeat(60) });
+    expect((await owner.patch(`/api/vehicles/${V}`, { make: '', capacity: '', driver: null })).data).toMatchObject({ make: '', capacity: null, driver: '' });
+    expect(server.get('SELECT make, capacity, driver FROM vehicles WHERE id = ?', V)).toEqual({ make: null, capacity: null, driver: null });
+    reset(server, V);
+  });
+
+  test('a load that isn\'t a positive number, or a unit other than m3 and t, is refused', async ({ owner }) => {
+    for (const body of [{ capacity: -1 }, { capacity: 0 }, { capacity: 'abc' }, { capacityUnit: 'kg' }, { driver: 5 }, { make: {} }]) {
+      expect((await owner.patch(`/api/vehicles/${V}`, body)).status, JSON.stringify(body)).toBe(400);
+    }
   });
 
   test('a refused edit changes nothing at all', async ({ owner, server }) => {

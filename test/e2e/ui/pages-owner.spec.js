@@ -509,7 +509,7 @@ test.describe('settings: vehicles', () => {
     await expect(page.locator('table.veh-edit')).toBeVisible();
   };
   const tr = (page, id) => page.locator(`table.veh-edit tr[data-id="${id}"]`);
-  const reset = (server, id) => server.run("UPDATE vehicles SET type = 'auto', plate = NULL, display = NULL, fuel_norm = NULL, active = 1 WHERE id = ?", id);
+  const reset = (server, id) => server.run("UPDATE vehicles SET type = 'auto', plate = NULL, display = NULL, fuel_norm = NULL, active = 1, make = NULL, capacity = NULL, capacity_unit = NULL, driver = NULL WHERE id = ?", id);
 
   test('Save is enabled only when something changed; undoing the edit turns it off', async ({ page, signIn }) => {
     await open(page, signIn);
@@ -521,20 +521,43 @@ test.describe('settings: vehicles', () => {
     await expect(r.locator('[data-save]')).toBeDisabled();
   });
 
-  test('save name, plate, type and norm: stored, and shown across the app', async ({ page, signIn, server }) => {
+  test('save plate and type: stored, and shown across the app', async ({ page, signIn, server }) => {
     await open(page, signIn);
     const r = tr(page, FLEET.fuel);
     await r.locator('[name=plate]').fill('85 500 kba');
     await r.locator('[name=type]').selectOption('dump');
-    await r.locator('[name=fuelNorm]').fill('38.5');
     await r.locator('[data-save]').click();
     await expect(page.locator('.toast', { hasText: 'Saqlandi: 85 500 KBA' })).toBeVisible();
     await expect(r.locator('[name=plate]'), 'shown normalised').toHaveValue('85 500 KBA');
     await expect(r.locator('[data-save]')).toBeDisabled();
-    const row = server.get('SELECT plate, type, fuel_norm FROM vehicles WHERE id = ?', FLEET.fuel);
-    expect(row).toMatchObject({ plate: '85500KBA', type: 'dump', fuel_norm: 38.5 });
+    const row = server.get('SELECT plate, type FROM vehicles WHERE id = ?', FLEET.fuel);
+    expect(row).toMatchObject({ plate: '85500KBA', type: 'dump' });
+    await expect(r.locator('[name=fuelNorm]'), 'no fuel norm here: the owner asked').toHaveCount(0);
     await page.click('#nav a[data-path=xarita]');
     await expect(page.locator('.vrow .vname', { hasText: '85 500 KBA' })).toHaveCount(1);
+    reset(server, FLEET.fuel);
+  });
+
+  test('model, load and driver: saved, and kept when the page opens again', async ({ page, signIn, server }) => {
+    await open(page, signIn);
+    let r = tr(page, FLEET.fuel);
+    await r.locator('[name=make]').fill('Shacman');
+    await r.locator('[name=capacity]').fill('25');
+    await r.locator('[name=capacityUnit]').selectOption('t');
+    await r.locator('[name=driver]').fill('Ali Valiyev');
+    await r.locator('[data-save]').click();
+    await expect(page.locator('.toast', { hasText: 'Saqlandi' })).toBeVisible();
+    await expect(r.locator('[data-save]')).toBeDisabled();
+    expect(server.get('SELECT make, capacity, capacity_unit, driver FROM vehicles WHERE id = ?', FLEET.fuel)).toEqual({ make: 'Shacman', capacity: 25, capacity_unit: 't', driver: 'Ali Valiyev' });
+    await page.reload();
+    await expect(page.locator('table.veh-edit')).toBeVisible();
+    r = tr(page, FLEET.fuel);
+    await expect(r.locator('[name=capacity]')).toHaveValue('25');
+    await expect(r.locator('[name=capacityUnit]')).toHaveValue('t');
+    await expect(r.locator('[name=driver]')).toHaveValue('Ali Valiyev');
+    await r.locator('[name=capacity]').fill('0');
+    await r.locator('[data-save]').click();
+    await expect(page.locator('.toast.bad')).toContainText("Sig'im musbat");
     reset(server, FLEET.fuel);
   });
 
@@ -547,14 +570,6 @@ test.describe('settings: vehicles', () => {
     await expect(page.locator('.toast.bad')).toContainText('boshqa transportga');
     await expect(r.locator('[data-save]')).toBeEnabled();
     reset(server, FLEET.fuel2);
-  });
-
-  test('a negative norm is refused here', async ({ page, signIn }) => {
-    await open(page, signIn);
-    const r = tr(page, FLEET.fuel);
-    await r.locator('[name=fuelNorm]').fill('-5');
-    await r.locator('[data-save]').click();
-    await expect(page.locator('.toast.bad')).toContainText('musbat');
   });
 
   test('switch off: leaves the map; back on: returns', async ({ page, signIn, server }) => {

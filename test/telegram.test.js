@@ -813,7 +813,7 @@ const fakePlaces = () => ({
   unnamedStops: async () => ({ stops: 14, spots: 5, vehicles: 2, top: [] }),
 });
 
-test('daily report: one table, a truck per row and a place per column, with km; trucks that stood, no-reys places and unnamed stops under it', async (t) => {
+test('daily report: the totals and kinds, then one table, a truck per row with its reys, a place per column, km and driver; trucks that stood and unnamed stops under it', async (t) => {
   const api = await fakeTelegram(t);
   const r = rig(t, api, { places: fakePlaces(), miniApp: true });
   r.telegram.bot.me = { username: 'test_bot' };
@@ -821,6 +821,9 @@ test('daily report: one table, a truck per row and a place per column, with km; 
   r.h.run('INSERT INTO vehicles (id, name, camera_only, updated_at) VALUES (4, ?, 1, 0)', '01 A 777 AA');
   r.h.run('INSERT INTO vehicles (id, name, in_gps, updated_at) VALUES (5, ?, 0, 0)', '85 027 WAA');
   r.h.run('INSERT INTO vehicles (id, name, updated_at) VALUES (6, ?, 0), (7, ?, 0)', '85 274 YAA', '85 117 АА');
+  r.h.run("UPDATE vehicles SET type = 'mixer', capacity = 10, capacity_unit = 'm3', driver = 'Karimov Shavkat' WHERE id = 1");
+  r.h.run("UPDATE vehicles SET type = 'dump', capacity = 25, capacity_unit = 't' WHERE id = 2");
+  r.h.run("UPDATE vehicles SET type = 'mixer', capacity = 12, capacity_unit = 'm3', driver = 'Ali Valiyev' WHERE id = 3");
   const day = T.addDays(T.today(), -1);
   r.h.run(`INSERT INTO daily_stats (day, vehicle_id, km, fuel_used, refuel_l, drain_l, updated_at) VALUES
     (?, 1, 142.48, 112.9, 0, 0, 0), (?, 2, 63.1, NULL, 0, 21.5, 0), (?, 3, 0.3, 22, 0, 0, 0)`, day, day, day);
@@ -831,45 +834,54 @@ test('daily report: one table, a truck per row and a place per column, with km; 
   const before = T.addDays(day, -2);
   const { rich, text } = await r.telegram.reports.daily(day);
   for (const s of [rich, text]) {
-    assert.match(s, /<b>6 reys<\/b> · 206 km · 5 mashinadan 2 tasi yurdi/, 'the filling station is no reys; the fleet is what GPS follows');
+    assert.match(s, /<b>6 ta reys<\/b> · 5 mashinadan 2 tasi yurdi/, 'the filling station is no reys; the fleet is what GPS follows');
     assert.match(s, /Yurmadi: <a [^>]+>85 159 YAA<\/a>(<\/p>)?\n/, 'fuel used standing is no work');
     assert.match(s, new RegExp(`📵 Signal yo'q: <a [^>]+>85 117 АА</a> \\(${Number(before.slice(8))}-[a-z]+dan beri\\), <a [^>]+>85 274 YAA</a>(</p>)?\n`),
       'a truck GPS heard nothing from is not one that stood');
     assert.doesNotMatch(s, /Sarf|01 A 777|85 027/);
+    assert.doesNotMatch(s, /m³|beton|yuk/, 'no volume: the owner asked');
+    assert.match(s, /5 mashinadan 2 tasi yurdi(<br>|\n)🚛 Mikserlar: 2 tadan 1 tasi · 🚚 Samosvallar: 1 tadan 1 tasi · 🚙 Boshqalar: 2 tadan 0 tasi(<\/p>)?\n/, 'under the totals; kinds not set are "Boshqalar"');
     assert.match(s, /📊 \d+-[a-z]+, [a-z]+/);
     assert.doesNotMatch(s, /GPS'da/, 'no GPS name beside the plate');
     assert.match(s, /startapp=v1"/, 'a vehicle opens in the mini app');
     assert.match(s, /#\/joylar\?from=[\d-]+&amp;to=[\d-]+&amp;place=9/, 'a place opens the Joylar page for that day');
-    assert.match(s, /Reys hisoblanmaydi: <a [^>]+>Zapravka<\/a> — 5 marta/);
+    assert.doesNotMatch(s, /Zapravka|hisoblanmaydi/, 'a place that is no reys is left out altogether');
     assert.match(s, /❔ Nomsiz joylarda 14 marta to'xtashdi \(5 ta joy\) · <a [^>]+>nom berish<\/a>/);
   }
+  assert.doesNotMatch(rich, /\d km/, 'km only in the table');
   const cells = (row) => [...row.matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
   const rows = rich.split('\n').filter((l) => l.startsWith('<tr>')).map(cells);
   assert.deepEqual(rows, [
-    ['Mashina', 'Karyer', 'Sergeli', 'Km', "To'kildi, L"],
-    ['85 450 KBA', '1', '2', '142', '–'], // same reys as the next, more km
-    ['10 964 DDA', '3', '–', '63', '⚠️ 21.5'],
-    ['Jami', '4', '2', '206', '21.5'],
+    ['Mashina', 'Reys', 'Karyer', 'Sergeli', 'Km', "To'kildi, L", 'Haydovchi', 'Turi'],
+    ['85 450 KBA', '3', '1', '2', '142', '–', 'Shavkat', 'Mikser'], // same reys as the next, more km
+    ['10 964 DDA', '3', '3', '–', '63', '⚠️ 21.5', '–', 'Samosval'],
+    ['Jami', '6', '4', '2', '206', '21.5', '', ''],
   ]);
-  assert.match(text, /85 450 KBA<\/b><\/a> — Karyer: 1 · Sergeli: 2 · 142 km\n/);
-  assert.match(text, /10 964 DDA<\/b><\/a> — Karyer: 3 · 63 km · ⚠️ 21\.5 L to'kildi\n/);
-  assert.match(text, /Karyer<\/a> — 4\n.*Sergeli<\/a> — 2\n<b>Jami: 6 reys<\/b>/);
+  assert.match(text, /85 450 KBA<\/b><\/a> — Karyer: 1 · Sergeli: 2 · 142 km · Shavkat · Mikser\n/);
+  assert.match(text, /10 964 DDA<\/b><\/a> — Karyer: 3 · 63 km · ⚠️ 21\.5 L to'kildi · Samosval\n/);
+  assert.match(text, /Karyer<\/a> — 4\n.*Sergeli<\/a> — 2\n<b>Jami: 6 ta reys<\/b>/);
   assert.match(text, /\n⚠️ To'kildi: 21\.5 L\n/);
 });
 
-test('report of a day nobody drove; a truck that drove with no reys has a row, one that stood only its name', async (t) => {
+test('a day with no reys: no table, every truck on the Yurmadi line, km or not; a fuel drain keeps its row', async (t) => {
   const api = await fakeTelegram(t);
   const r = rig(t, api, { places: { ...fakePlaces(), tripsByVehicle: () => [], unnamedStops: async () => ({ stops: 0, spots: 0, vehicles: 0, top: [] }) } });
   const day = T.addDays(T.today(), -1);
-  assert.match((await r.telegram.reports.daily(day)).rich, /Harakat qayd etilmagan/);
-  r.h.run('INSERT INTO daily_stats (day, vehicle_id, km, fuel_used, updated_at) VALUES (?, 1, 12, NULL, 0), (?, 2, 0.8, 30.5, 0)', day, day);
-  const { rich, text } = await r.telegram.reports.daily(day);
-  assert.match(rich, /<b>0 reys<\/b> · 12 km · 2 mashinadan 1 tasi yurdi/);
-  assert.match(rich, /<tr><th>Mashina<\/th><th align="right">Km<\/th><\/tr>\n<tr><td>85 450 KBA<\/td><td align="right">12<\/td><\/tr>\n/);
-  for (const s of [rich, text]) assert.match(s, /Yurmadi: 10 964 DDA/);
-  assert.match(text, /85 450 KBA<\/b> — 12 km\nYurmadi: 10 964 DDA\n/);
+  let { rich, text } = await r.telegram.reports.daily(day);
+  for (const s of [rich, text]) {
+    assert.match(s, /<b>0 ta reys<\/b> · 2 mashinadan 0 tasi yurdi/);
+    assert.match(s, /Yurmadi: 10 964 DDA, 85 450 KBA/);
+  }
+  assert.doesNotMatch(rich, /<table/);
+  r.h.run('INSERT INTO daily_stats (day, vehicle_id, km, fuel_used, drain_l, updated_at) VALUES (?, 1, 12, NULL, 0, 0), (?, 2, 0.8, 30.5, 15, 0)', day, day);
+  r.h.run("UPDATE vehicles SET driver = 'Каримов Шавкат' WHERE id = 2");
+  ({ rich, text } = await r.telegram.reports.daily(day));
+  assert.match(rich, /<p><b>0 ta reys<\/b> · 2 mashinadan 1 tasi yurdi<\/p>/);
+  assert.match(rich, /<tr><th>Mashina<\/th><th align="right">Reys<\/th><th align="right">Km<\/th><th align="right">To'kildi, L<\/th><th>Haydovchi<\/th><\/tr>\n<tr><td>10 964 DDA<\/td><td align="right">–<\/td><td align="right">1<\/td><td align="right">⚠️ 15\.0<\/td><td>Шавкат<\/td><\/tr>\n/);
+  for (const s of [rich, text]) assert.match(s, /Yurmadi: 85 450 KBA/, '12 km and no reys: no row');
+  assert.match(text, /10 964 DDA<\/b> — 1 km · ⚠️ 15\.0 L to'kildi · Шавкат\nYurmadi: 85 450 KBA\n/);
+  assert.doesNotMatch(rich + text, /tadan/, 'no kind set: no line of kinds');
   assert.doesNotMatch(text, /Signal yo'q/, 'no positions kept for that day: nobody can tell a dead tracker');
-  assert.doesNotMatch(text, /To'kildi/);
 });
 
 test('scheduled report goes as a rich message; the camera check goes to the admins alone', async (t) => {

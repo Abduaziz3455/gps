@@ -4,9 +4,10 @@
  * Uzbek.
  *
  * The daily and monthly reports are short on purpose (the owner found a long one hard to read): one line of totals,
- * then one table with a truck per row and a place per column (no name written twice), km and fuel drained, and the
- * place totals; under it the trucks that didn't drive, the ones GPS heard nothing from, the places that are no reys
- * (second yard, filling station) and how often trucks stood at places with no name. Each is written twice: as a
+ * then one table with a truck per row (its reys, then a column per place: no name written twice), km, fuel drained and
+ * the driver's first name and the truck's kind, and the place totals. How many of each kind of truck drove goes under the totals; under the table the
+ * trucks that didn't drive, the ones GPS heard nothing from, and how often trucks stood at places with no name. Places
+ * that are no reys (second yard, filling station) are left out altogether: the owner asked (9 Dec 2026). Each is written twice: as a
  * Telegram rich message (Bot API 10.1) and as an ordinary HTML message, which goes out when Telegram refuses the rich
  * one.
  *
@@ -38,21 +39,43 @@ function shortAddress(a) {
   return a;
 }
 
-/** "Hovli-2 — 54 marta, Zapravka — 8 marta": the places whose visits are no reys. */
-const otherText = (r) => r.other.map((p) => `${link(p.href, escape(p.name))} — ${p.trips} marta`).join(', ');
-
 const km = (x) => (x >= 0.5 ? group3(String(Math.round(x))) : '–');
 
-/** "<b>19 reys</b> · 1 380 km · 19 mashinadan 16 tasi yurdi": every truck of the fleet is in the report. */
+/** "Каримов Шавкат" → "Шавкат": the first name alone, as the owner asked. Written surname first, as in their table. */
+function firstName(s) {
+  const [last, first] = s.trim().split(/\s+/);
+  return first || last;
+}
+
+/** A truck's kind, in its row. */
+const KIND = { mixer: 'Mikser', dump: 'Samosval', excavator: 'Ekskavator', car: 'Yengil', other: 'Boshqa' };
+const KINDS = { mixer: '🚛 Mikserlar', dump: '🚚 Samosvallar', excavator: '🚜 Ekskavatorlar', car: '🚗 Yengil mashinalar' };
+const OTHERS = '🚙 Boshqalar';
+/** "🚛 Mikserlar: 13 tadan 8 tasi · 🚚 Samosvallar: 4 tadan 2 tasi": how many of each kind drove. Nothing until a kind is set. */
+function kindsText(r) {
+  const all = [...r.cars.map((c) => [c, 1]), ...r.still.map((c) => [c, 0]), ...r.silent.map((c) => [c, 0])];
+  if (!all.some(([c]) => KINDS[c.type])) return null;
+  const by = new Map();
+  for (const [c, drove] of all) {
+    const k = KINDS[c.type] || OTHERS;
+    const g = by.get(k) || { n: 0, drove: 0 };
+    g.n++;
+    g.drove += drove;
+    by.set(k, g);
+  }
+  return [...by].sort((a, b) => (a[0] === OTHERS) - (b[0] === OTHERS) || b[1].n - a[1].n)
+    .map(([k, g]) => `${k}: ${g.n} tadan ${g.drove} tasi`).join(' · ');
+}
+
+/** "<b>19 ta reys</b> · 19 mashinadan 16 tasi yurdi": every truck of the fleet is in the report. km are in the table. */
 function totalsText(r) {
-  const out = [`<b>${r.trips} reys</b>`];
-  if (r.km >= 0.5) out.push(`${km(r.km)} km`);
+  const out = [`<b>${r.trips} ta reys</b>`];
   const rest = r.still.length + r.silent.length;
   out.push(rest ? `${r.cars.length + rest} mashinadan ${r.cars.length} tasi yurdi` : `${r.cars.length} mashina yurdi`);
   return out.join(' · ');
 }
 
-/** "Yurmadi: 85 159 YAA, …": the trucks of the fleet with no row (standing all day, maybe with the engine on). */
+/** "Yurmadi: 85 159 YAA, …": the trucks of the fleet with no row: no reys, whatever km they drove (the owner asked). */
 const stillText = (r) => (r.still.length ? `Yurmadi: ${r.still.map((c) => link(c.href, escape(c.label))).join(', ')}` : null);
 
 /** "📵 Signal yo'q: 85 117 АА (6-dekabrdan beri), …": GPS heard nothing from them, so nobody knows whether they drove. */
@@ -68,19 +91,20 @@ const unnamedText = (r) => (r.unnamed?.stops
  */
 function richReport(r) {
   const out = [`<h3>${escape(r.heading)}</h3>`];
-  if (!r.cars.length) return [...out, '<p>Harakat qayd etilmagan.</p>'].join('\n');
-  out.push(`<p>${totalsText(r)}</p>`);
-  const drain = r.drain > 0;
+  if (!r.cars.length && !r.still.length && !r.silent.length) return [...out, '<p>Harakat qayd etilmagan.</p>'].join('\n');
+  const fleet = kindsText(r);
+  out.push(`<p>${totalsText(r)}${fleet ? `<br>${fleet}` : ''}</p>`);
+  const drain = r.drain > 0, drivers = r.cars.some((c) => c.driver), kinds = r.cars.some((c) => KIND[c.type]);
   const n = (x) => `<td align="right">${x}</td>`;
-  const head = ['<th>Mashina</th>', ...r.places.map((p) => `<th align="right">${link(p.href, escape(p.name))}</th>`),
-    '<th align="right">Km</th>', drain ? '<th align="right">To\'kildi, L</th>' : ''];
-  const rows = r.cars.map((c) => ['<tr>', `<td>${link(c.href, escape(c.label))}</td>`, ...r.places.map((p) => n(c.byPlace.get(p.id) || '–')),
-    n(km(c.km)), drain ? n(c.drain ? `⚠️ ${num(c.drain)}` : '–') : '', '</tr>'].join(''));
+  const head = ['<th>Mashina</th>', '<th align="right">Reys</th>', ...r.places.map((p) => `<th align="right">${link(p.href, escape(p.name))}</th>`),
+    '<th align="right">Km</th>', drain ? '<th align="right">To\'kildi, L</th>' : '', drivers ? '<th>Haydovchi</th>' : '', kinds ? '<th>Turi</th>' : ''];
+  const rows = r.cars.map((c) => ['<tr>', `<td>${link(c.href, escape(c.label))}</td>`, n(c.trips || '–'), ...r.places.map((p) => n(c.byPlace.get(p.id) || '–')),
+    n(km(c.km)), drain ? n(c.drain ? `⚠️ ${num(c.drain)}` : '–') : '', drivers ? `<td>${c.driver ? escape(firstName(c.driver)) : '–'}</td>` : '',
+    kinds ? `<td>${KIND[c.type] || '–'}</td>` : '', '</tr>'].join(''));
   const b = (x) => `<td align="right"><b>${x}</b></td>`;
-  const total = ['<tr><td><b>Jami</b></td>', ...r.places.map((p) => b(p.trips)), b(km(r.km)), drain ? b(num(r.drain)) : '', '</tr>'].join('');
-  out.push('<table bordered striped compact>', `<tr>${head.join('')}</tr>`, ...rows, total, '</table>');
+  const total = ['<tr><td><b>Jami</b></td>', b(r.trips), ...r.places.map((p) => b(p.trips)), b(km(r.km)), drain ? b(num(r.drain)) : '', drivers ? '<td></td>' : '', kinds ? '<td></td>' : '', '</tr>'].join('');
+  if (rows.length) out.push('<table bordered striped compact>', `<tr>${head.join('')}</tr>`, ...rows, total, '</table>');
   for (const x of [stillText(r), silentText(r)]) if (x) out.push(`<p>${x}</p>`);
-  if (r.other.length) out.push(`<p>Reys hisoblanmaydi: ${otherText(r)}</p>`);
   const u = unnamedText(r);
   if (u) out.push(`<p>${u}</p>`);
   return out.filter(Boolean).join('\n');
@@ -89,17 +113,19 @@ function richReport(r) {
 /** The same report as an ordinary HTML message (no tables there), for when the rich one is refused. */
 function plainReport(r) {
   const out = [`<b>${escape(r.heading)}</b>`];
-  if (!r.cars.length) return [...out, 'Harakat qayd etilmagan.'].join('\n');
-  out.push(totalsText(r), '');
+  if (!r.cars.length && !r.still.length && !r.silent.length) return [...out, 'Harakat qayd etilmagan.'].join('\n');
+  out.push(totalsText(r));
+  const kinds = kindsText(r);
+  if (kinds) out.push(kinds);
+  out.push('');
   for (const c of r.cars) {
     const parts = [...r.places.filter((p) => c.byPlace.has(p.id)).map((p) => `${escape(p.name)}: ${c.byPlace.get(p.id)}`),
-      c.km >= 0.5 ? `${km(c.km)} km` : '', c.drain ? `⚠️ ${num(c.drain)} L to'kildi` : ''].filter(Boolean);
+      c.km >= 0.5 ? `${km(c.km)} km` : '', c.drain ? `⚠️ ${num(c.drain)} L to'kildi` : '', c.driver ? escape(firstName(c.driver)) : '', KIND[c.type] || ''].filter(Boolean);
     out.push(`${link(c.href, `<b>${escape(c.label)}</b>`)} — ${parts.join(' · ')}`);
   }
   for (const x of [stillText(r), silentText(r)]) if (x) out.push(x);
   out.push('');
-  if (r.places.length) out.push('📍 <b>Joylar</b>', ...r.places.map((p) => `${link(p.href, escape(p.name))} — ${p.trips}`), `<b>Jami: ${r.trips} reys</b>`);
-  if (r.other.length) out.push(`Reys hisoblanmaydi: ${otherText(r)}`);
+  if (r.places.length) out.push('📍 <b>Joylar</b>', ...r.places.map((p) => `${link(p.href, escape(p.name))} — ${p.trips}`), `<b>Jami: ${r.trips} ta reys</b>`);
   if (r.drain) out.push(`⚠️ To'kildi: ${num(r.drain)} L`);
   const u = unnamedText(r);
   if (u) out.push('', u);
@@ -129,8 +155,7 @@ class Reports {
   /**
    * The numbers of a report for [from, to]: every truck that drove, went to a named place or lost fuel, with its reys
    * per place, km and fuel drained; the rest of the fleet, which stood or sent nothing; the places that count as reys, in
-   * order of their reys; the ones that don't (the owner marks them on the Joylar page); the fleet's km; stops at unnamed
-   * places.
+   * order of their reys (the owner marks those that don't on the Joylar page); the fleet's km; stops at unnamed places.
    */
   async data(from, to) {
     const byPlace = new Map(), byCar = new Map();
@@ -153,9 +178,11 @@ class Reports {
       const v = stats.get(id) || fleet.get(id) || this.h.get('SELECT * FROM vehicles WHERE id = ?', id);
       const places = byCar.get(id) || new Map();
       const c = { id, label: vehicleLabel(v), href: this.links.vehicle?.(id) ?? null, km: v.km || 0, drain: v.drain_l || 0,
-        byPlace: places, trips: [...places.values()].reduce((a, x) => a + x, 0) };
-      // Under 1 km is standing: the fuel sensor's "used" for a truck idling at the yard is no work (22 L in an hour, 7 Dec).
-      if (c.trips > 0 || c.km >= 1 || c.drain > 0) cars.push(c);
+        byPlace: places, trips: [...places.values()].reduce((a, x) => a + x, 0),
+        type: v.type, driver: v.driver || null };
+      // A row is for a truck that made reys; the rest go on the Yurmadi line, km or not (the owner asked, 9 Dec 2026). A
+      // fuel drain keeps its row all the same: the warning would be lost.
+      if (c.trips > 0 || c.drain > 0) cars.push(c);
       else if (fleet.has(id)) still.push(c);
     }
     cars.sort((a, b) => b.trips - a.trips || b.km - a.km || a.label.localeCompare(b.label));
@@ -177,7 +204,7 @@ class Reports {
       if (this.places) unnamed = await this.places.unnamedStops(from, to, { top: 0 });
     } catch (e) { this.log.warn?.(`unnamed stops for the report: ${e.message}`); }
     const sum = (k) => cars.reduce((a, c) => a + (c[k] || 0), 0);
-    return { cars, still, silent, places: all.filter((p) => p.counts), other: all.filter((p) => !p.counts), unnamed, namePlacesHref: this.links.places?.(from, to) ?? null,
+    return { cars, still, silent, places: all.filter((p) => p.counts), unnamed, namePlacesHref: this.links.places?.(from, to) ?? null,
       trips: sum('trips'), km: sum('km'), drain: sum('drain') };
   }
 
