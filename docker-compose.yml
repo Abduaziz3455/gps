@@ -17,9 +17,11 @@ services:
     dns:                             # this machine's own resolver (Tailscale) takes 560 ms an answer, these 60 ms
       - 1.1.1.1
       - 8.8.8.8
-    mem_limit: 900m                  # includes up to 2 ffmpeg reading top views from recordings (167 MB together, 5 Nov 2026)
-                                     # and the overview cameras' live frames: 2 ffmpeg of 100 MB and 5 minutes of key frames,
-                                     # about 90 MB (18 Nov 2026). Usual use was 150 MB before the live frames
+    mem_limit: 1536m                 # measured 9 Dec 2026, cameras idle: node 213 MB (with 5 minutes of key frames) and the
+                                     # overview cameras' 2 live ffmpeg at 214 and 235 MB (100 MB each on 18 Nov), 568 MB peak.
+                                     # Top views from recordings add 2 ffmpeg of about 85 MB each (5 Nov 2026), photo resizing
+                                     # a little more: about 850 MB at the busiest, which 900m no longer covered
+    cpus: 4                          # usually a third of one core; the cap only keeps a runaway from starving the other projects
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/health"]
       interval: 30s
@@ -53,11 +55,13 @@ services:
     dns:
       - 1.1.1.1
       - 8.8.8.8
-    cpus: 2.5                        # one read at a time on 2 threads (350 ms a picture; 1 thread: 570 ms), plus decoding
-                                     # the cameras' video. Idle it uses about 8% of one core
-    mem_limit: 1536m                 # measured on production 7 Nov 2026: models 460 MB, a sub-stream decoder 72 MB per
+    cpus: 4                          # one read at a time on 2 threads (350 ms a picture; 1 thread: 570 ms), plus decoding
+                                     # the cameras' video. Idle it uses about 8% of one core. At 2.5 it was held back in 2% of
+                                     # time slices (200 s in 3 hours, 9 Dec 2026), which slows reads while a vehicle passes
+    mem_limit: 2560m                 # measured on production 7 Nov 2026: models 460 MB, a sub-stream decoder 72 MB per
                                      # camera, a full-resolution one 205 MB while a vehicle passes: both gates busy at once
-                                     # is about 1 GB. Usual use is about 600 MB
+                                     # is about 1 GB, plus one recording re-read. Usual use is about 600 MB, but it peaked at
+                                     # 1527 MB under the old 1536m cap on 9 Dec 2026 (and was killed 3 times at it on 17 Nov)
     logging:
       driver: json-file
       options:
