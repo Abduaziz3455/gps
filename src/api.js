@@ -52,17 +52,21 @@ function buildApi(ctx) {
     type: vehicleType(v), active: !!v.active, inGps: !!v.in_gps, cameraOnly: !!v.camera_only,
     lat: p?.lat ?? null, lng: p?.lng ?? null, speed: p?.speed ?? 0, course: p?.course ?? 0,
     status: p?.status ?? 'offline', recordTime: p?.recordTime ?? null, address: p?.address ?? '', inYard: !!p?.inYard,
+    // Any yard, the main one or a place marked as a yard (TBB Hovli-2): "Hovlida" on the map. Worked out here too, so a
+    // place just marked as a yard shows at once. inYard stays the main yard, where the gate cameras are.
+    yard: p ? (p.inYard ? config.yard.name : places.yardAt(p.lat, p.lng)?.name ?? null) : null,
   });
   const vehiclesLive = () => {
     const day = T.today();
-    const stats = new Map(h.all('SELECT vehicle_id, km, trips_out, trips_in, fuel_used, fuel_end FROM daily_stats WHERE day = ?', day).map((s) => [s.vehicle_id, s]));
+    const stats = new Map(h.all('SELECT vehicle_id, km, fuel_used, fuel_end FROM daily_stats WHERE day = ?', day).map((s) => [s.vehicle_id, s]));
+    const reys = analytics.reys(day, day); // by GPS, as on the Hisobot pages and in the Telegram reports
     const lastGate = new Map(h.all(`SELECT g.* FROM gate_events g JOIN (SELECT vehicle_id, MAX(t) t FROM gate_events
       WHERE vehicle_id IS NOT NULL AND status != 'vetoed' GROUP BY vehicle_id) x ON x.vehicle_id = g.vehicle_id AND x.t = g.t`).map((g) => [g.vehicle_id, g]));
     return vehicleRows().filter((v) => v.active).map((v) => {
       const s = stats.get(v.id), g = lastGate.get(v.id);
       return {
         ...liveView(v, poller?.live.get(v.id)),
-        today: { km: s ? Math.round(s.km * 10) / 10 : 0, trips: Math.max(s?.trips_out || 0, s?.trips_in || 0), fuel: s?.fuel_used ?? null, fuelLevel: s?.fuel_end ?? null },
+        today: { km: s ? Math.round(s.km * 10) / 10 : 0, trips: reys.get(v.id) || 0, fuel: s?.fuel_used ?? null, fuelLevel: s?.fuel_end ?? null },
         lastGate: g ? { id: g.id, t: g.t, direction: g.direction } : null,
       };
     });

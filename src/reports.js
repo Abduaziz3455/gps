@@ -245,20 +245,38 @@ class Reports {
     return this.report(heading, from, to);
   }
 
-  /** Where every fleet vehicle is now, by GPS. */
+  /**
+   * Where every fleet vehicle is now, by GPS. In a yard: the main one or a place marked as a yard (since 30 Nov 2026 the
+   * fleet stands at TBB Hovli-2), each yard under its own name once there is more than one.
+   */
   yard(now = Date.now()) {
-    const atYard = [], away = [], silent = [];
+    const main = this.cfg.yard.name;
+    const byYard = new Map([[main, []]]);
+    const away = [], silent = [];
     for (const v of this.h.all('SELECT * FROM vehicles WHERE active = 1 AND in_gps = 1 ORDER BY name')) {
       const p = this.poller?.live.get(v.id);
       if (!p || p.status === 'offline') { silent.push(vehicleLabel(v)); continue; }
-      if (p.inYard) {
-        const since = this.poller.openVisit.get(v.id)?.enter_t ?? p.recordTime;
-        atYard.push({ since, text: `• ${this.name(v)} — ${now - since > 24 * 3600e3 ? "24 soatdan ko'proq" : `${hmOn(since, now)} dan beri`}` });
+      const place = p.inYard ? null : this.places?.yardAt(p.lat, p.lng);
+      if (p.inYard || place) {
+        // Since when: the main yard's crossing; at a yard place, the visit going on there (5 min standing makes one).
+        const visit = place && this.h.get('SELECT enter_t, exit_t FROM place_visits WHERE place_id = ? AND vehicle_id = ? ORDER BY enter_t DESC LIMIT 1', place.id, v.id);
+        const since = p.inYard ? this.poller.openVisit.get(v.id)?.enter_t ?? p.recordTime
+          : visit && visit.exit_t >= p.recordTime - 15 * 60e3 ? visit.enter_t : p.recordTime;
+        const name = place ? place.name : main;
+        if (!byYard.has(name)) byYard.set(name, []);
+        byYard.get(name).push({ since, text: `• ${this.name(v)} — ${now - since > 24 * 3600e3 ? "24 soatdan ko'proq" : `${hmOn(since, now)} dan beri`}` });
       } else if (p.status === 'moving') away.push(`• ${this.name(v)} — yo'lda`);
       else away.push(`• ${this.name(v)} — turibdi: ${escape(this.places?.at(p.lat, p.lng)?.name || shortAddress(p.address || ''))}`);
     }
-    const out = [`🅿️ <b>Hovlida — ${atYard.length} ta</b> (GPS, ${hm(now)})`, ...atYard.sort((a, b) => a.since - b.since).map((x) => x.text),
-      '', `🛣 <b>Tashqarida — ${away.length} ta</b>`, ...away];
+    const yards = [...byYard].filter(([name, list]) => list.length || name === main);
+    const total = yards.reduce((a, [, list]) => a + list.length, 0);
+    const many = (this.places?.yards().length ?? 0) > 0;
+    const out = [`🅿️ <b>Hovlida — ${total} ta</b> (GPS, ${hm(now)})`];
+    for (const [name, list] of yards) {
+      if (many && list.length) out.push(`<i>${escape(name)}</i> — ${list.length} ta`);
+      out.push(...list.sort((a, b) => a.since - b.since).map((x) => x.text));
+    }
+    out.push('', `🛣 <b>Tashqarida — ${away.length} ta</b>`, ...away);
     if (silent.length) out.push('', `📵 <b>Signal yo'q</b> (${this.cfg.gps.offlineMinutes} daqiqadan ortiq): ${escape(silent.join(', '))}`);
     return out.join('\n');
   }

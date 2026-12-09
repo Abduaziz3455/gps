@@ -3,7 +3,7 @@
  * Alert rules. Each incident gets a stable `key`, so it is raised once however often the rule fires.
  *   fuel_drain  any drain GoGPS reports                                   critical
  *   no_signal   no GPS record for OFFLINE_MINUTES, vehicle active in 7 d   warning (once per outage)
- *   long_stop   parked outside the yard longer than LONG_STOP_MINUTES      info    (work hours only)
+ *   long_stop   parked outside the yards longer than LONG_STOP_MINUTES     info    (work hours only; a place marked as a yard is home too)
  * There is no speeding alert any more (the owner asked for none, 2026-11-09); old ones stay in the history.
  * System health (NVR, GPS, internet, cameras, our server) is src/health.js; it raises its alerts through raise().
  */
@@ -77,7 +77,8 @@ class Rules {
           silent: now - p.recordTime > T.DAY,
         });
       }
-      if ((p.status === 'stopped' || p.status === 'idle') && !p.inYard && workTime) {
+      const home = p.inYard || p.yard || this.places?.yardAt(p.lat, p.lng); // since 30 Nov 2026 the fleet stands at TBB Hovli-2
+      if ((p.status === 'stopped' || p.status === 'idle') && !home && workTime) {
         const lastMove = this.movingAt.get(p.id) ?? this.h.get("SELECT MAX(t) t FROM positions WHERE vehicle_id = ? AND status = 'moving'", p.id)?.t;
         if (lastMove) this.movingAt.set(p.id, lastMove);
         if (lastMove && now - lastMove > this.cfg.rules.longStopMin * 60e3 && now - lastMove < 12 * 3600e3) {

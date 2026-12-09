@@ -9,7 +9,14 @@
  *   fuel_events                 refuels and drains during the trip
  * The destination is decided when a trip is read, so naming a place changes past trips at once.
  *
- * A trip runs from leaving the GPS circle to reaching it again, as the Telegram alerts count it. The camera's time is
+ * A trip runs from leaving a yard to reaching a yard again, as the Telegram alerts count it. The yards: the main one
+ * (config, the GPS circle with the gate cameras, `yard_visits`) and the places the owner marks as yards: since 30 Nov 2026
+ * the fleet stands and loads at TBB Hovli-2, 3.8 km away, and drives through the main yard's circle on its way (95 visits
+ * under a minute in 9 days). So a stay of under 3 min in a yard is passing through, not coming back; a move from one
+ * yard to the other with no stop between is no trip either (`near` 2, "Hovlidan hovliga"). Stays at the yard places are
+ * worked out from `positions` when trips are, so marking a yard redoes the whole history.
+ *
+ * At the main yard the GPS crossing gives the time, the camera's is
  * used only when GPS has none (no tracker, or history older than the poller). The two aren't the same moment: real
  * trucks pass the exit camera and stand in the circle for up to 5 h (10 870 HAD, 5 Nov), and reach the circle and then
  * queue, overnight even, before the entry camera (10 873 HAD, 4-5 Nov). So a camera pass joins the GPS crossing that has
@@ -31,6 +38,8 @@ const MERGE_STOP_KM = 0.3; // GoGPS splits one stop with moves of a few metres (
 const LONG_TRIP_MS = 24 * 3600e3;
 const OPEN_MAX_MS = 24 * 3600e3; // out longer than this with no return seen: "not recorded" rather than "on the road"
 const NEAR_YARD_M = 500; // a stop this close is the plant's own street (same as the reports' camera check)
+const YARD_PLACE_MARGIN_M = 100; // a stop this close to a yard place's circle is at that yard
+const PASSING_YARD_MS = 3 * 60e3; // real stays in the main yard took 5 min or more; 672 of 1652 took under 1 (driving through)
 const NEAR_TRIP_M = 1000; // never got farther than this: waiting or shuffling near the plant, not a trip
 const NEAR_TRIP_KM = 2; // the same, for history with no positions to measure
 const NEAR_TRIP_FAR_KM = 5; // more than this on the clock can't have stayed within that distance
@@ -39,25 +48,32 @@ const TODAY_EVERY_MS = 15 * 60e3;
 const BACKFILL_DAYS = 45;
 const BACKFILL_GAP_MS = 60e3; // history goes slowly: GoGPS is shared with the live polling
 const FUEL_EVERY_MS = 60e3;
-const VERSION = 1; // bump when the rules change: everything is worked out again once
+const VERSION = 2; // bump when the rules change: everything is worked out again once (2: yards besides the main one, 9 Dec 2026)
 const LANE = { lane: 'bulk', retries: 2 };
 
 /**
- * Exits and entries GPS saw, without a truck wobbling at the edge of the circle.
- * @param {{enter_t:number, exit_t:number|null, approx:number}[]} visits oldest first
+ * Exits and entries GPS saw, without a truck wobbling at the edge of a yard's circle or driving through one.
+ * @param {{enter_t:number, exit_t:number|null, approx:number, yard?:string}[]} visits oldest first, of any yard
  * @param {number[]} cameraTimes this vehicle's camera passes
  */
 function gpsPasses(visits, cameraTimes = []) {
   const out = [];
   const seenByCamera = (a, b) => cameraTimes.some((t) => t >= a && t <= b);
+  const yardOf = (v) => v.yard ?? 'main';
+  const close = (a, b) => a && b && yardOf(a) === yardOf(b) && a.exit_t != null && b.enter_t - a.exit_t < JITTER_MS;
+  // Through a yard's circle in under 3 min, with no camera pass then and not wobbling at its edge: driving past, not back.
+  const passing = (v, i) => v.exit_t != null && v.exit_t - v.enter_t < PASSING_YARD_MS && !close(visits[i - 1], v) && !close(v, visits[i + 1])
+    && !seenByCamera(v.enter_t - JITTER_MS, v.exit_t + JITTER_MS);
+  const kept = visits.filter((v, i) => !passing(v, i));
+  const pass = (t, dir, v) => (v.yard ? { t, dir, src: 'gps', yard: v.yard } : { t, dir, src: 'gps' });
   let skipEnter = false;
-  for (let i = 0; i < visits.length; i++) {
-    const v = visits[i], next = visits[i + 1];
-    if (!v.approx && !skipEnter) out.push({ t: v.enter_t, dir: 'in', src: 'gps' });
+  for (let i = 0; i < kept.length; i++) {
+    const v = kept[i], next = kept[i + 1];
+    if (!v.approx && !skipEnter) out.push(pass(v.enter_t, 'in', v));
     skipEnter = false;
     if (v.exit_t == null) continue;
-    if (next && next.enter_t - v.exit_t < JITTER_MS && !seenByCamera(v.exit_t, next.enter_t)) skipEnter = true;
-    else out.push({ t: v.exit_t, dir: 'out', src: 'gps' });
+    if (close(v, next) && !seenByCamera(v.exit_t, next.enter_t)) skipEnter = true;
+    else out.push(pass(v.exit_t, 'out', v));
   }
   return out;
 }
@@ -73,16 +89,17 @@ function pairPasses(passes) {
   const sorted = [...passes].sort((a, b) => a.t - b.t || (a.src === 'camera' ? -1 : 1));
   const trips = [];
   let cur = null, last = null;
-  const blank = () => ({ startT: null, endT: null, startSrc: null, endSrc: null, outEvent: null, inEvent: null, lastOut: null, lastIn: null });
+  const blank = () => ({ startT: null, endT: null, startSrc: null, endSrc: null, outEvent: null, inEvent: null, lastOut: null, lastIn: null, startYard: null, endYard: null });
+  // The cameras are at the main yard's gate.
   const setStart = (trip, p) => {
     if (p.src === 'camera') trip.outEvent = p.eventId ?? null;
-    if (p.src === 'gps' || trip.startSrc !== 'gps') Object.assign(trip, { startT: p.t, startSrc: p.src });
+    if (p.src === 'gps' || trip.startSrc !== 'gps') Object.assign(trip, { startT: p.t, startSrc: p.src, startYard: p.yard ?? 'main' });
     trip.lastOut = p.t;
   };
   const setEnd = (trip, p) => {
     if (p.src === 'camera') trip.inEvent = p.eventId ?? null;
     // The first sign of being back: the truck is home from then on, whatever the queue does.
-    if (trip.endT == null || (p.src === 'gps' && trip.endSrc !== 'gps')) Object.assign(trip, { endT: p.t, endSrc: p.src });
+    if (trip.endT == null || (p.src === 'gps' && trip.endSrc !== 'gps')) Object.assign(trip, { endT: p.t, endSrc: p.src, endYard: p.yard ?? 'main' });
     trip.lastIn = p.t;
   };
   for (const p of sorted) {
@@ -155,6 +172,7 @@ class Trips {
     this.timers = [];
     this.pending = null;
     this.onGate = () => this.soon();
+    this.onYards = () => this.rebuild(0); // a yard marked or unmarked: every trip may start or end elsewhere
   }
 
   // --- GoGPS's moves and stops -------------------------------------------------------------------
@@ -204,6 +222,42 @@ class Trips {
 
   // --- working trips out -------------------------------------------------------------------------
 
+  /** The places marked as yards (src/places.js). */
+  yardPlaces() { return this.places?.yards?.() || []; }
+
+  /** How far from home: from the main yard's centre (as before there were more), or from a yard place's circle. */
+  yardDistance(lat, lng, yards = this.yardPlaces()) {
+    const y = this.cfg.yard;
+    let d = haversineM(lat, lng, y.lat, y.lng);
+    for (const p of yards) d = Math.min(d, Math.max(0, haversineM(lat, lng, p.lat, p.lng) - p.radius_m));
+    return d;
+  }
+
+  /** A stop at a yard: the main yard's street, or at (or just by) a yard place. */
+  atYard(lat, lng, yards = this.yardPlaces()) {
+    const y = this.cfg.yard;
+    return haversineM(lat, lng, y.lat, y.lng) <= NEAR_YARD_M || yards.some((p) => haversineM(lat, lng, p.lat, p.lng) <= p.radius_m + YARD_PLACE_MARGIN_M);
+  }
+
+  /**
+   * One vehicle's stays in the yard places from `from`, from its positions: in at the first sample inside, out at the
+   * first one outside (as the poller does for the main yard). Inside at the first sample: when it came is unknown.
+   */
+  yardStays(vehicleId, from) {
+    const yards = this.yardPlaces();
+    if (!yards.length) return [];
+    const out = [];
+    let cur = null, first = true;
+    for (const pt of this.h.all('SELECT t, lat, lng FROM positions WHERE vehicle_id = ? AND t >= ? ORDER BY t', vehicleId, from)) {
+      const y = yards.find((p) => haversineM(pt.lat, pt.lng, p.lat, p.lng) <= p.radius_m);
+      if (cur && cur.yard !== `p${y?.id}`) { cur.exit_t = pt.t; out.push(cur); cur = null; }
+      if (y && !cur) cur = { enter_t: pt.t, exit_t: null, approx: first ? 1 : 0, yard: `p${y.id}` };
+      first = false;
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+
   /** Street names around the yard, from stops whose coordinates are known: tells the yard's stops in older history. */
   yardAddresses(now = Date.now()) {
     const y = this.cfg.yard;
@@ -221,7 +275,7 @@ class Trips {
 
   /** Everything known about one pair of passes, ready to store. */
   describe(vehicleId, trip, yardAddrs) {
-    const y = this.cfg.yard;
+    const yards = this.yardPlaces();
     const { startT, endT } = trip;
     const row = { ...trip, km: null, kmSrc: null, farM: null, near: 0, stops: [], refuel: 0, drain: 0 };
     if (startT == null || endT == null) return row;
@@ -234,12 +288,12 @@ class Trips {
       row.km = m / 1000;
       row.kmSrc = 'positions';
     }
-    if (pts.length) row.farM = Math.round(Math.max(...pts.map((p) => haversineM(p.lat, p.lng, y.lat, y.lng))));
+    if (pts.length) row.farM = Math.round(Math.max(...pts.map((p) => this.yardDistance(p.lat, p.lng, yards))));
     row.stops = stopsWithin(segs, startT, endT).map((s) => {
       const p = pts.find((x) => x.t >= s.s && x.t <= s.e);
       const out = { s: s.s, e: s.e, a: s.a };
       if (p) { out.lat = p.lat; out.lng = p.lng; }
-      const atYard = p ? haversineM(p.lat, p.lng, y.lat, y.lng) <= NEAR_YARD_M : yardAddrs.includes(s.a);
+      const atYard = p ? this.atYard(p.lat, p.lng, yards) : yardAddrs.includes(s.a);
       if (atYard) out.y = 1;
       return out;
     });
@@ -247,6 +301,8 @@ class Trips {
     const away = row.stops.some((s) => !s.y);
     const stayed = row.farM != null && row.farM <= NEAR_TRIP_M && (row.km == null || row.km < NEAR_TRIP_FAR_KM);
     row.near = stayed || (row.km != null && row.km < NEAR_TRIP_KM && !away) ? 1 : 0;
+    // From one yard to the other with no stop between: moving trucks between yards, not a delivery.
+    if (!row.near && !away && trip.startYard && trip.endYard && trip.startYard !== trip.endYard) row.near = 2;
     const f = this.h.get("SELECT COALESCE(SUM(CASE kind WHEN 'refuel' THEN litres END), 0) r, COALESCE(SUM(CASE kind WHEN 'drain' THEN litres END), 0) d FROM fuel_events WHERE vehicle_id = ? AND t BETWEEN ? AND ?", vehicleId, startT, endT);
     row.refuel = f.r;
     row.drain = f.d;
@@ -279,7 +335,8 @@ class Trips {
     // Passes from further back only set the walk's state: anything anchored before `from` stays as stored.
     const back = from - MERGE_IN_MS - MERGE_OUT_MS;
     const events = h.all(`SELECT id, t, direction FROM gate_events WHERE vehicle_id = ? AND t >= ? AND status IN ${COUNTED} ORDER BY t`, vehicleId, back);
-    const visits = h.all('SELECT enter_t, exit_t, approx FROM yard_visits WHERE vehicle_id = ? AND COALESCE(exit_t, enter_t) >= ? ORDER BY enter_t', vehicleId, back);
+    const visits = [...h.all('SELECT enter_t, exit_t, approx FROM yard_visits WHERE vehicle_id = ? AND COALESCE(exit_t, enter_t) >= ? ORDER BY enter_t', vehicleId, back),
+      ...this.yardStays(vehicleId, back)].sort((a, b) => a.enter_t - b.enter_t);
     const passes = [...events.map((e) => ({ t: e.t, dir: e.direction, src: 'camera', eventId: e.id })), ...gpsPasses(visits, events.map((e) => e.t))];
     const fresh = pairPasses(passes).filter((t) => (t.startT ?? t.endT) >= from).flatMap((t) => this.whole(vehicleId, t, yardAddrs));
     const stored = h.all(`SELECT * FROM trips WHERE vehicle_id = ? AND ${anchor} >= ? ORDER BY ${anchor}`, vehicleId, from);
@@ -352,15 +409,17 @@ class Trips {
   view(t, v, now = Date.now()) {
     const stops = JSON.parse(t.stops || '[]').map((s) => {
       const place = s.lat != null ? this.places?.at(s.lat, s.lng) : null;
-      return { startT: s.s, endT: s.e, seconds: Math.round((s.e - s.s) / 1000), address: s.a, lat: s.lat ?? null, lng: s.lng ?? null, atYard: !!s.y, place: place ? { id: place.id, name: place.name } : null };
+      return { startT: s.s, endT: s.e, seconds: Math.round((s.e - s.s) / 1000), address: s.a, lat: s.lat ?? null, lng: s.lng ?? null, atYard: !!s.y,
+        place: place ? { id: place.id, name: place.name, countsTrip: place.counts_trip !== 0 } : null };
     });
     const away = stops.filter((s) => !s.atYard);
     const longest = (list) => list.reduce((a, b) => (b.seconds > (a?.seconds ?? -1) ? b : a), null);
-    const main = longest(away.filter((s) => s.place)) || longest(away);
+    // Where it went: a place that is a reys before one that isn't (a mixer delivers, then waits hours at the filling station).
+    const main = longest(away.filter((s) => s.place?.countsTrip)) || longest(away.filter((s) => s.place)) || longest(away);
     const state = t.start_t == null ? 'no_exit' : t.end_t != null ? 'done' : now - t.start_t > OPEN_MAX_MS ? 'no_return' : 'open';
     return {
       id: t.id, vehicleId: t.vehicle_id, label: vehicleLabel(v), type: vehicleType(v), gpsName: v.name, day: t.day,
-      startT: t.start_t, endT: t.end_t, startSrc: t.start_src, endSrc: t.end_src, state, near: !!t.near,
+      startT: t.start_t, endT: t.end_t, startSrc: t.start_src, endSrc: t.end_src, state, near: !!t.near, betweenYards: t.near === 2,
       durationS: t.start_t != null && t.end_t != null ? Math.round((t.end_t - t.start_t) / 1000) : null,
       km: r1(t.km), kmSrc: t.km_src, farM: t.far_m, fuelUsed: r1(t.fuel_used), refuelL: r1(t.refuel_l), drainL: r1(t.drain_l),
       outEventId: t.out_event, inEventId: t.in_event, stops,
@@ -417,6 +476,7 @@ class Trips {
   start() {
     bus.on('gate', this.onGate);
     bus.on('gate:update', this.onGate);
+    bus.on('yards', this.onYards);
     const later = (fn, ms) => { const t = setTimeout(fn, ms); this.timers.push(t); };
     const first = async () => {
       if (this.h.kvGet('trips_version') !== VERSION) {
@@ -459,6 +519,7 @@ class Trips {
     for (const t of this.timers) clearTimeout(t);
     bus.off('gate', this.onGate);
     bus.off('gate:update', this.onGate);
+    bus.off('yards', this.onYards);
   }
 }
 

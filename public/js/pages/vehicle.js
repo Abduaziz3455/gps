@@ -128,7 +128,7 @@ export default {
         <div class="card-body"><dl class="kv">
           <dt>GPS nomi</dt><dd>${v.gpsName}</dd>
           ${v.plate ? html`<dt>Raqam</dt><dd><span class="plate-chip">${v.plate}</span></dd>` : ''}
-          <dt>Holat</dt><dd>${statusHtml(v.status)}${v.status === 'moving' ? ` · ${Math.round(v.speed)} km/soat` : ''}${v.inYard ? ' · hovlida' : ''}</dd>
+          <dt>Holat</dt><dd>${statusHtml(v.status)}${v.status === 'moving' ? ` · ${Math.round(v.speed)} km/soat` : ''}${v.yard ? ' · hovlida' : ''}</dd>
           ${place ? html`<dt>Joy</dt><dd><b>${place.name}</b></dd>` : ''}
           <dt>Manzil</dt><dd>${v.address || '—'}</dd>
           <dt>Oxirgi signal</dt><dd>${when(v.recordTime)}</dd>

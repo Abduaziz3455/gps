@@ -193,7 +193,8 @@ Checked on 3 Nov 2026 against `getlastdata` for all 20 vehicles:
 
 Rule: no record for `OFFLINE_MINUTES` (30) → no signal, whatever the state; otherwise GoGPS's state decides
 (it reported state 2 at 9 km/h, so speed does not override it); speed is used only when a row has no state
-(> 5 km/h moving, > 0 idling, else parked). Inside the yard circle the card also says *Hovlida* (in the yard).
+(> 5 km/h moving, > 0 idling, else parked). Inside the yard circle, or in a place marked as a yard (section 6a), the
+card also says *Hovlida* (in the yard).
 
 ## 6. Analytics (owner)
 
@@ -201,9 +202,9 @@ Per day, per vehicle and for the fleet; ranges: today, yesterday, 7 / 30 days, t
 
 | Metric | Source | Why it matters |
 |---|---|---|
-| Trips (reys) = confirmed exits | cameras + GPS | the plant's output: deliveries made |
+| Reys = visits to named places (section 6a) | GPS positions | the plant's output: deliveries made |
 | Km driven, engine hours | GPS `mileageAndMotohours` | work done; maintenance planning |
-| Utilization | vehicles with ≥ 1 trip or ≥ 5 km / vehicles with signal | idle fleet = unused capital |
+| Utilization | vehicles with ≥ 1 reys or ≥ 5 km / vehicles with signal | idle fleet = unused capital |
 | Idling share | `idlingTime / motohours` | fuel burned standing still |
 | Fuel used, L/100 km, refuels | GPS `fuelConsumption`, `fuelInOut` (trucks with sensors) | cost; anomalies vs the vehicle's norm |
 | **Fuel drains** | GPS `fuelInOut` | theft suspicion — always alerted |
@@ -233,15 +234,39 @@ opens that place instead.
 | A longer gap: a new visit if the vehicle reported from elsewhere meanwhile; the same visit if it reported nothing | A quiet tracker is not a trip |
 | A visit belongs to the day it began | A stay over midnight is one trip |
 
-This counts arrivals at a place, from GPS. It is separate from the plant's trips (gate exits), which stay as they were
-on the site and in the mini app. The Telegram reports count reys this way (section 7b), leaving out places the owner
-marks "Reys hisoblanmaydi".
+This counts arrivals at a place, from GPS, and **it is the reys count everywhere**: the Tahlil and Hisobot pages, the
+vehicle page, "Bugun reys" on the live map, the mini app and the Telegram reports (section 7b), leaving out places the
+owner marks "Reys hisoblanmaydi". Until 9 Dec 2026 the site counted max(exits, entries) from the gate cameras; they were
+down for weeks after the move to the home server (0 reys from 26 Nov while GPS had 20-40 a day), and the owner asked for
+the Telegram report's count on the site too. The cameras' exits and entries stay in `daily_stats` (`trips_out`,
+`trips_in`) for turnaround and time in the yard. Reys are counted from `place_visits` when a page asks, not stored by
+the rollup: naming or resizing a place rebuilds its past visits, and past days are rolled up only once. So a place named
+today counts as reys at once on every page, back to the oldest stored position (positions are kept; real data: 36 days
+in 0.2 s), and a report asked for afterwards has it too (a daily report already sent stays as sent). A truck with no
+tracker (section 6c) still counts by the cameras, having nothing else. When the refresh finds a visit begun or gone, it
+sends `stats`, so open maps load today's reys again.
 
 `place_visits` is worked out from `positions` by bounding box, one day of samples at a time, giving way to other
 requests in between. A new or resized place gets its whole history once; every 5 min the last 24 h are worked out again,
 since records can arrive late. So today's counts can lag by up to 5 min. Nothing here writes to `positions` or runs in
 the poller. Names appear in the live list and card, the vehicle's stops and timeline, and new alert texts; the GPS
-address stays in the cards. On maps, places have their own layer under the trucks, in a passive grey.
+address stays in the cards. On maps, places have their own layer under the trucks, in a passive grey. A name goes above
+its place, else below, right or left, whichever covers no other name and not the middle of another place's or the yard's
+mark. Zoomed out, places whose marks would sit on each other (a ring inside a ring: the filling station 1 km from the
+yard, a site on the edge of a quarry's 2 km circle) fold into one mark with "+N" by its name, and a tap zooms in until they
+come apart; a ring with no room for its name on another place's circle folds the same way. The yards never fold away,
+and the yard's name is always shown. A mark smaller than its ring shows a dot in the middle, not a circle inside a
+circle. Real places on 9 Dec, whole city in view: before, 7 of 12 names hidden and names on marks; now every mark drawn
+has its name (two of them with "+3" and "+1"), nothing on anything.
+
+**A second yard.** Since 30 Nov 2026 the fleet stands and loads at TBB Hovli-2, 3.8 km from the main yard (TBB-1, with the
+gate cameras): main-yard stays of 5+ min fell from 25-70 a day to 0-7, while Hovli-2 had 30-54 visits a day, and 174 of
+196 long-stop alerts from 30 Nov to 9 Dec were trucks standing there. So a place can be marked **"Hovli"** in its form
+(`places.yard` = 1; the owner chose this, 9 Dec 2026). A yard is home everywhere: never a reys (`counts_trip` forced to 0),
+trips start and end there (section 6b), no long-stop alert there (section 7), *Hovlida* on the live map and the vehicle
+pages, its own group in the Telegram `/hovli` list, and a house icon on maps. `yard_visits`, the gate check and `/api/yard`
+stay the main yard's: the cameras are there. Marking, unmarking, resizing or deleting a yard sends `yards`, and the trip
+record is worked out again (0.5 s on the real month).
 
 **Suggested places.** Hourly, a background search goes through the last 30 days of visits and groups those within 150 m
 of each other. A spot with ≥ 3 visits by ≥ 2 vehicles is suggested to the owner (one truck parked at its driver's home
@@ -273,7 +298,9 @@ measuring again once there are some weeks of data.
 `src/trips.js`, the Reyslar page. One row per trip: left the yard, where it went, when it came back, km, fuel, photos of both
 passes. Rows are worked out, never edited, so they can be deleted and rebuilt (`trips_version` in `kv` does that when the rules change).
 
-**When it left and came back.** A trip runs from leaving the GPS circle to reaching it again, as the Telegram alerts count it. The camera's
+**When it left and came back.** A trip runs from leaving a yard to reaching one again: the main yard's GPS circle, or a place
+marked as a yard (section 6a), whose stays are worked out from `positions` when the trips are. With the main yard alone,
+7 Dec 2026 had 0 trips; with Hovli-2 too, 26 (and 22 reys). At the main yard it is as the Telegram alerts count it. The camera's
 time is used only when GPS has none. The circle and the gate are different moments: on 5 Nov 2026 a truck passed the exit camera and stood in
 the circle for 5 h, and another reached the circle at 17:49 and the entry camera at 14:57 next day. So a camera pass joins the GPS crossing the
 same way with no crossing the opposite way between them, however long ago (up to 12 h out, 24 h in), rather than one within a short window. Two
@@ -283,7 +310,9 @@ Left out, or marked, because of what the real month showed:
 
 | Case | Rule | Real example |
 |---|---|---|
-| Wobbling at the circle's edge | Out and back within 10 min with no camera pass: not a trip | out for 14 s |
+| Wobbling at the circle's edge | Out and back within 10 min with no camera pass, at the same yard: not a trip | out for 14 s |
+| Driving through a yard | In a yard's circle under 3 min with no camera pass: passing, not back (main-yard stays were under 1 min or 5+ min, nothing between) | 95 drive-throughs of the main yard, 30 Nov - 9 Dec |
+| From one yard to the other | No stop away between them: flagged "Hovlidan hovliga", left out of counts like "Hovli yonida" | moving trucks to Hovli-2 |
 | Stayed by the plant | Never farther than 1 km, or under 2 km with no stop away: flagged "Hovli yonida", left out of counts unless asked for | 0.2 km in 2 h |
 | Days with no recordings | Over 24 h with 2+ stops on the plant's street: shown as an exit and a return, not one trip | 10-29 to 11-03, 491 km |
 | Real long trip | Stays one trip | 49 h, 13 km, 1 stop there |
@@ -293,13 +322,15 @@ Left out, or marked, because of what the real month showed:
 it never delays an alert's report. Pages only read SQLite. Until the answer is in, km comes from positions and is shown with ≈. GoGPS has no coordinates in stops, so
 a stop's point comes from `positions` (since 3 Nov 2026); older stops are told apart by address, with the plant's street learned from stops whose point is known.
 
-**Where it went** is decided when a trip is read: the named place it stood at longest, else its longest stop away from the plant. So naming a place changes past
+**Where it went** is decided when a trip is read: the reys place it stood at longest, then any named place, else its longest stop away
+from the plant (a mixer delivers, then waits hours at the methane station: the delivery is where it went). So naming a place changes past
 trips at once. Many trackers give only "Ташкент" as the address, so naming places is what makes this column useful.
 
 **Fuel** is asked once per finished trip, only for a truck whose sensor reported that day (14 of 60 vehicle-days when written).
 
-**The count differs from "Reys" on the other pages on purpose.** That one is max(exits, entries) from the cameras alone. On the real month: 747 trips against 694, and within 15% on 21 of the 22 days
-the cameras recorded much. On days they recorded little it differs most: 33 trips against 0 on 4 Nov 2026. The page says so. Of the 747, 493 have both ends; the rest are mostly history from before the poller, when an unread exit left no trace.
+**The count differs from "Reys" on the other pages on purpose.** Since 9 Dec 2026 that one is visits to named places (section 6a): a dump truck going back and forth
+between the quarry and a site makes many reys and no trip from the yard (7 Dec 2026: 22 reys, 8 trips). The page says so. Before, it was max(exits, entries) from the
+cameras alone: on the real month 747 trips against 694, within 15% on 21 of the 22 days the cameras recorded much, and 33 trips against 0 on 4 Nov 2026. Of the 747, 493 have both ends; the rest are mostly history from before the poller, when an unread exit left no trace.
 
 ## 6c. Unknown plates
 
@@ -322,7 +353,7 @@ Some trackers only ever report "Ташкент", so "may have no tracker" is nev
 | Fuel drain | any drain reported by GPS | always |
 | Speeding | > 80 km/h in 2 consecutive samples | yes |
 | No GPS signal | > 30 min for a vehicle active in the last 7 days | once per outage |
-| Long stop outside the yard | parked > 90 min outside the yard, 06:00–22:00 | yes |
+| Long stop outside the yard | parked > 90 min outside the yards (the main one and places marked as yards), 06:00–22:00 | yes |
 | System health (section 7a) | a problem lasting ~3 min; recovery with the period | everyone |
 
 Delivery is **Web Push** (VAPID): Chrome / Edge / Firefox on desktop and Android, and iPhone (iOS 16.4+) once

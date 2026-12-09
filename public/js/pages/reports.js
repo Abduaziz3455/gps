@@ -119,14 +119,15 @@ export function vehicleTotals(rows) {
   const fuelRows = rows.filter((r) => r.fuelUsed != null);
   const fuelKm = sum(fuelRows.filter((r) => r.km), 'km');
   const fuel = sum(fuelRows.filter((r) => r.km), 'fuelUsed');
-  const ta = rows.filter((r) => r.turnaroundMin != null && r.trips);
-  const taN = sum(ta, 'trips');
+  // Turnaround is the cameras' (exit to next entry): weighted by the exits it was measured on, not by GPS reys.
+  const ta = rows.filter((r) => r.turnaroundMin != null && r.turnaroundN);
+  const taN = sum(ta, 'turnaroundN');
   const speeds = rows.map((r) => r.maxSpeed).filter((x) => x != null);
   return {
     trips: sum(rows, 'trips'), km: r1(sum(rows, 'km')), engineHours: r1(eh), idleShare: eh ? Math.round(idleW / eh) : null,
     fuelUsed: fuelRows.length ? r1(sum(fuelRows, 'fuelUsed')) : null, fuelPer100: fuelKm ? r1((fuel / fuelKm) * 100) : null,
     refuelL: r1(sum(rows, 'refuelL')), drainL: r1(sum(rows, 'drainL')), maxSpeed: speeds.length ? Math.max(...speeds) : null,
-    turnaroundMin: taN ? Math.round(ta.reduce((a, r) => a + r.turnaroundMin * r.trips, 0) / taN) : null,
+    turnaroundMin: taN ? Math.round(ta.reduce((a, r) => a + r.turnaroundMin * r.turnaroundN, 0) / taN) : null,
     activeDays: sum(rows, 'activeDays'), days: rows.length ? (rows[0].days || 0) * rows.length : 0,
   };
 }

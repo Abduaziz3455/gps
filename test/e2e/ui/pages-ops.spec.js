@@ -1,7 +1,7 @@
 'use strict';
 // The pages dispatchers live in: map, gate, alerts, vehicle.
 const { uiTest: test, expect } = require('../support/fixtures');
-const { uid, alert, gateEvent, FLEET, tashkentDay, addDays, dayStart } = require('../support/seed');
+const { uid, alert, gateEvent, reys, FLEET, tashkentDay, addDays, dayStart } = require('../support/seed');
 
 const today = () => tashkentDay();
 
@@ -126,26 +126,39 @@ test.describe('live map', () => {
     await expect(page).toHaveURL(/#\/xarita$/);
   });
 
-  test("an open card's trips today go up when a trip is counted, without reloading the page", async ({ page, signIn, server, owner }) => {
-    // The silent tracker never goes through the gate in the simulator, so only this test's pass counts for it.
+  /** An hour ago, or just after midnight when the day is younger than that. */
+  const earlierToday = () => Math.max(dayStart(tashkentDay()) + 60e3, Date.now() - 3600e3);
+
+  test("an open card's reys today go up when a visit is counted, without reloading the page; a gate pass is no reys", async ({ page, signIn, server, owner }) => {
+    // Reys are GPS visits to named places. The silent tracker has none in the simulator, so only this test's count for it.
     const id = gateEvent(server, { direction: 'out', plate: '10999ZZA', vehicleId: null, status: 'outside' });
     const trips = page.locator('#drawer .mini-stats div', { hasText: 'Bugun reys' }).locator('b');
+    let visit = null;
     try {
       await signIn('dispatcher', `xarita?v=${FLEET.dead}`);
       await expect(page.locator('#drawer h2')).toBeVisible();
       const before = Number(await trips.textContent());
-      // A dispatcher says whose pass it was: the day's totals are worked out again and the open card follows.
+      // A dispatcher says whose pass it was: the day's totals are worked out again, and the card stays as it was.
+      const reload = page.waitForResponse((r) => r.url().endsWith('/api/vehicles') && r.ok(), { timeout: 15_000 });
       await owner.patch(`/api/gate-events/${id}`, { vehicleId: FLEET.dead });
+      await reload;
+      await expect(trips).toHaveText(String(before));
+      // A visit to a named place, then the day's totals worked out again: the open card follows.
+      visit = reys(server, FLEET.dead, earlierToday());
+      await owner.post('/api/analytics/recompute', {});
       await expect(trips).toHaveText(String(before + 1), { timeout: 15_000 });
-      await owner.patch(`/api/gate-events/${id}`, { hidden: true });
+      visit.done();
+      visit = null;
+      await owner.post('/api/analytics/recompute', {});
       await expect(trips).toHaveText(String(before), { timeout: 15_000 });
     } finally {
+      visit?.done();
       server.run('DELETE FROM gate_events WHERE id = ?', id);
     }
   });
 
-  test("a trip counted while the live stream was down is on the card once it's back", async ({ page, signIn, server, owner }) => {
-    const id = gateEvent(server, { direction: 'out', plate: '10998ZZA', vehicleId: null, status: 'outside' });
+  test("a reys counted while the live stream was down is on the card once it's back", async ({ page, signIn, server, owner }) => {
+    let visit = null;
     const trips = page.locator('#drawer .mini-stats div', { hasText: 'Bugun reys' }).locator('b');
     // Chromium keeps a stream to localhost open even "offline": keep the page's streams within reach to cut one.
     await page.addInitScript(() => {
@@ -160,18 +173,21 @@ test.describe('live map', () => {
       // The connection drops, as it does when a phone sleeps, and can't come back for now.
       await page.route('**/api/stream', (r) => r.abort());
       await page.evaluate(() => { const es = window.__streams.at(-1); es.close(); es.onerror(); });
-      await owner.patch(`/api/gate-events/${id}`, { vehicleId: FLEET.dead });
-      await page.waitForTimeout(7000); // the totals are worked out again 5 s after the change, and the page can't hear it
+      visit = reys(server, FLEET.dead, earlierToday());
+      await owner.post('/api/analytics/recompute', {});
+      await page.waitForTimeout(2000); // the totals were told, and the page can't hear it
       await expect(trips).toHaveText(String(before));
       // Back: the list comes again at once. (Any later change would bring it too, so wait for it right after the stream.)
       const back = page.waitForResponse((r) => r.url().endsWith('/api/stream') && r.ok(), { timeout: 40_000 });
       await page.unroute('**/api/stream');
       await back;
       await expect(trips).toHaveText(String(before + 1), { timeout: 3000 });
-      await owner.patch(`/api/gate-events/${id}`, { hidden: true });
+      visit.done();
+      visit = null;
+      await owner.post('/api/analytics/recompute', {});
       await expect(trips).toHaveText(String(before), { timeout: 15_000 });
     } finally {
-      server.run('DELETE FROM gate_events WHERE id = ?', id);
+      visit?.done();
     }
   });
 

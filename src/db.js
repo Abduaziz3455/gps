@@ -255,6 +255,7 @@ CREATE TABLE IF NOT EXISTS tg_alerts (         -- what was sent for a gate event
 const ADDED_COLUMNS = {
   places: {
     counts_trip: 'INTEGER NOT NULL DEFAULT 1', // 0: a visit there is no reys (the second yard, a filling station); still listed in the reports
+    yard: 'INTEGER NOT NULL DEFAULT 0',        // 1: a yard of the fleet besides the main one (TBB Hovli-2): never a reys; trips start and end there
   },
   users: {
     telegram_id: 'TEXT',     // the Telegram account linked to this user in the mini app (src/telegram/webapp.js)

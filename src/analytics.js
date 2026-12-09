@@ -1,8 +1,11 @@
 'use strict';
 /**
- * Trips: a vehicle-day's trips are max(identified exits, identified entries). The exit camera reads fewer
- * plates (42% vs 97% at the entry, docs/site-survey.md) and history has no GPS to identify unread exits,
- * so counting exits alone would undercount.
+ * Reys: visits to the places the owner named, from GPS (src/places.js), leaving out places marked "Reys hisoblanmaydi".
+ * The same count as the Telegram reports. The gate cameras used to count them (max of exits and entries a day), but
+ * they were down for weeks after the move to the home server (0 reys from 26 Nov 2026 while GPS had 20-40 a day), so
+ * the owner asked for GPS everywhere (9 Dec 2026). The cameras' exits and entries stay in daily_stats (trips_out,
+ * trips_in) for turnaround and time in the yard. Reys are counted when a page asks, not in the rollup: naming a place
+ * or changing its radius rebuilds its past visits, and past days are rolled up only once.
  *
  * Analytics: per-vehicle daily totals (rollups) and the queries behind the dashboards.
  *
@@ -18,6 +21,20 @@ const COUNTED = "('confirmed','unconfirmed','history')"; // real passes (vetoed 
 const TURNAROUND_MAX_MS = 12 * 3600e3;
 
 const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
+
+/**
+ * `d`: daily_stats for [from, to] with each vehicle-day's GPS reys, for a query to start with. A day with reys but no
+ * row there yet (a rollup still to come) is in it all the same, so the totals are always the Telegram report's. A truck
+ * with no tracker (`camera_only`, section 6c of docs/ARCHITECTURE.md) has nothing but the cameras: max(exits, entries).
+ */
+const DAYS = `WITH r AS (SELECT x.vehicle_id, date((x.enter_t + ?) / 1000, 'unixepoch') day, COUNT(*) reys FROM place_visits x
+    JOIN places p ON p.id = x.place_id AND p.counts_trip = 1 WHERE x.enter_t >= ? AND x.enter_t < ? GROUP BY 1, 2),
+  d AS (SELECT COALESCE(s.day, r.day) day, COALESCE(s.vehicle_id, r.vehicle_id) vehicle_id, COALESCE(s.km, 0) km,
+    COALESCE(s.engine_s, 0) engine_s, COALESCE(s.idle_s, 0) idle_s, s.fuel_used, COALESCE(s.refuel_l, 0) refuel_l,
+    COALESCE(s.drain_l, 0) drain_l, s.odometer, COALESCE(s.trips_out, 0) trips_out, COALESCE(s.trips_in, 0) trips_in,
+    s.turnaround_s, s.yard_s, s.max_speed, s.first_out, s.last_in,
+    COALESCE(r.reys, 0) + CASE WHEN s.vehicle_id IN (SELECT id FROM vehicles WHERE camera_only = 1) THEN MAX(s.trips_out, s.trips_in) ELSE 0 END reys
+    FROM (SELECT * FROM daily_stats WHERE day BETWEEN ? AND ?) s FULL JOIN r ON r.vehicle_id = s.vehicle_id AND r.day = s.day)`;
 
 class Analytics {
   constructor({ h, gps, config, log = console }) {
@@ -190,14 +207,23 @@ class Analytics {
     return { from, to, days: n, current: cur, previous: prev, previousRange: { from: prevFrom, to: prevTo } };
   }
 
+  /** The parameters of DAYS. */
+  _days(from, to) {
+    return [this.cfg.tzOffsetMin * 60e3, T.dayStart(from), T.dayStart(to) + T.DAY, from, to];
+  }
+
+  /** GPS reys of each vehicle over [from, to]: vehicle id -> count. */
+  reys(from, to) {
+    return new Map(this.h.all(`${DAYS} SELECT vehicle_id, SUM(reys) n FROM d GROUP BY vehicle_id`, ...this._days(from, to)).map((r) => [r.vehicle_id, r.n]));
+  }
+
   _totals(from, to) {
-    const s = this.h.get(`SELECT COALESCE(SUM(km),0) km, COALESCE(SUM(engine_s),0) engine_s, COALESCE(SUM(idle_s),0) idle_s,
+    const s = this.h.get(`${DAYS} SELECT COALESCE(SUM(km),0) km, COALESCE(SUM(engine_s),0) engine_s, COALESCE(SUM(idle_s),0) idle_s,
       SUM(fuel_used) fuel_used, COALESCE(SUM(refuel_l),0) refuel_l, COALESCE(SUM(drain_l),0) drain_l,
-      COALESCE(SUM(MAX(trips_out, trips_in)),0) trips, COALESCE(SUM(trips_in),0) trips_in,
+      COALESCE(SUM(reys),0) trips, COALESCE(SUM(trips_in),0) trips_in,
       SUM(CASE WHEN fuel_used IS NOT NULL THEN km END) km_fuel,
-      COUNT(DISTINCT CASE WHEN MAX(trips_out, trips_in) > 0 OR km >= 5 THEN day || ':' || vehicle_id END) active_days,
-      COUNT(DISTINCT CASE WHEN km > 0 OR engine_s > 0 OR trips_out > 0 THEN day || ':' || vehicle_id END) reporting_days
-      FROM daily_stats d JOIN vehicles v ON v.id = d.vehicle_id AND v.active = 1 WHERE day BETWEEN ? AND ?`, from, to);
+      COUNT(DISTINCT CASE WHEN reys > 0 OR km >= 5 THEN day || ':' || d.vehicle_id END) active_days
+      FROM d JOIN vehicles v ON v.id = d.vehicle_id AND v.active = 1`, ...this._days(from, to));
     const vehiclesTotal = this.h.get('SELECT COUNT(*) n FROM vehicles WHERE active = 1 AND in_gps = 1').n;
     const days = T.daysBetween(from, to).length;
     const ta = this.h.get(`SELECT SUM(turnaround_s * trips_out) w, SUM(CASE WHEN turnaround_s IS NOT NULL THEN trips_out END) n
@@ -231,9 +257,9 @@ class Analytics {
 
   /** One row per day. */
   series(from, to) {
-    const rows = new Map(this.h.all(`SELECT day, SUM(km) km, SUM(MAX(trips_out, trips_in)) trips, SUM(fuel_used) fuel, SUM(engine_s) engine_s,
-      SUM(idle_s) idle_s, COUNT(CASE WHEN MAX(trips_out, trips_in) > 0 OR km >= 5 THEN 1 END) active
-      FROM daily_stats d JOIN vehicles v ON v.id = d.vehicle_id AND v.active = 1 WHERE day BETWEEN ? AND ? GROUP BY day`, from, to).map((r) => [r.day, r]));
+    const rows = new Map(this.h.all(`${DAYS} SELECT day, SUM(km) km, SUM(reys) trips, SUM(fuel_used) fuel, SUM(engine_s) engine_s,
+      SUM(idle_s) idle_s, COUNT(CASE WHEN reys > 0 OR km >= 5 THEN 1 END) active
+      FROM d JOIN vehicles v ON v.id = d.vehicle_id AND v.active = 1 GROUP BY day`, ...this._days(from, to)).map((r) => [r.day, r]));
     return T.daysBetween(from, to).map((day) => {
       const r = rows.get(day) || {};
       return { day, km: r1(r.km || 0), trips: r.trips || 0, fuel: r1(r.fuel), engineHours: r1((r.engine_s || 0) / 3600), idleHours: r1((r.idle_s || 0) / 3600), active: r.active || 0 };
@@ -242,13 +268,13 @@ class Analytics {
 
   /** Per-vehicle totals for the ranking table. */
   byVehicle(from, to) {
-    const rows = this.h.all(`SELECT v.*, COALESCE(SUM(km),0) km, COALESCE(SUM(MAX(trips_out, trips_in)),0) trips, COALESCE(SUM(engine_s),0) engine_s,
+    const rows = this.h.all(`${DAYS} SELECT v.*, COALESCE(SUM(km),0) km, COALESCE(SUM(reys),0) trips, COALESCE(SUM(engine_s),0) engine_s,
       COALESCE(SUM(idle_s),0) idle_s, SUM(fuel_used) fuel_used, COALESCE(SUM(refuel_l),0) refuel_l, COALESCE(SUM(drain_l),0) drain_l,
       MAX(max_speed) max_speed, SUM(turnaround_s * trips_out) ta_w, SUM(CASE WHEN turnaround_s IS NOT NULL THEN trips_out END) ta_n,
-      SUM(yard_s) yard_s, COUNT(CASE WHEN MAX(trips_out, trips_in) > 0 OR km >= 5 THEN 1 END) active_days, MAX(odometer) odometer,
+      SUM(yard_s) yard_s, COUNT(CASE WHEN reys > 0 OR km >= 5 THEN 1 END) active_days, MAX(odometer) odometer,
       SUM(CASE WHEN fuel_used IS NOT NULL THEN km END) km_fuel
-      FROM vehicles v LEFT JOIN daily_stats d ON d.vehicle_id = v.id AND d.day BETWEEN ? AND ?
-      WHERE v.active = 1 GROUP BY v.id ORDER BY trips DESC, km DESC`, from, to);
+      FROM vehicles v LEFT JOIN d ON d.vehicle_id = v.id
+      WHERE v.active = 1 GROUP BY v.id ORDER BY trips DESC, km DESC`, ...this._days(from, to));
     const days = T.daysBetween(from, to).length;
     return rows.map((r) => ({
       id: r.id, label: vehicleLabel(r), gpsName: r.name, type: r.type,
@@ -256,7 +282,7 @@ class Analytics {
       idleShare: r.engine_s ? Math.round((r.idle_s / r.engine_s) * 100) : null,
       fuelUsed: r1(r.fuel_used), fuelPer100: r.fuel_used && r.km_fuel ? r1((r.fuel_used / r.km_fuel) * 100) : null, fuelNorm: r.fuel_norm,
       refuelL: r1(r.refuel_l), drainL: r1(r.drain_l), maxSpeed: r1(r.max_speed),
-      turnaroundMin: r.ta_n ? Math.round(r.ta_w / r.ta_n / 60) : null,
+      turnaroundMin: r.ta_n ? Math.round(r.ta_w / r.ta_n / 60) : null, turnaroundN: r.ta_n || 0,
       yardHours: r1((r.yard_s || 0) / 3600), activeDays: r.active_days, days, odometer: r1(r.odometer),
     }));
   }
@@ -278,11 +304,11 @@ class Analytics {
 
   /** Per-day rows for one vehicle. */
   vehicleDays(id, from, to) {
-    const rows = new Map(this.h.all('SELECT * FROM daily_stats WHERE vehicle_id = ? AND day BETWEEN ? AND ?', id, from, to).map((r) => [r.day, r]));
+    const rows = new Map(this.h.all(`${DAYS} SELECT * FROM d WHERE vehicle_id = ?`, ...this._days(from, to), id).map((r) => [r.day, r]));
     return T.daysBetween(from, to).map((day) => {
       const r = rows.get(day) || {};
       return {
-        day, km: r1(r.km || 0), trips: Math.max(r.trips_out || 0, r.trips_in || 0), tripsOut: r.trips_out || 0, tripsIn: r.trips_in || 0, engineHours: r1((r.engine_s || 0) / 3600), idleHours: r1((r.idle_s || 0) / 3600),
+        day, km: r1(r.km || 0), trips: r.reys || 0, tripsOut: r.trips_out || 0, tripsIn: r.trips_in || 0, engineHours: r1((r.engine_s || 0) / 3600), idleHours: r1((r.idle_s || 0) / 3600),
         fuelUsed: r1(r.fuel_used), refuelL: r1(r.refuel_l || 0), drainL: r1(r.drain_l || 0), maxSpeed: r1(r.max_speed),
         turnaroundMin: r.turnaround_s ? Math.round(r.turnaround_s / 60) : null, odometer: r1(r.odometer), firstOut: r.first_out, lastIn: r.last_in,
       };

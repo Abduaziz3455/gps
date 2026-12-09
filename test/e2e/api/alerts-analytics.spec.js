@@ -1,6 +1,6 @@
 'use strict';
 const { test, expect } = require('../support/fixtures');
-const { alert, stats, gateEvent, FLEET, tashkentDay, addDays, dayStart, uid } = require('../support/seed');
+const { alert, stats, reys, gateEvent, FLEET, tashkentDay, addDays, dayStart, uid } = require('../support/seed');
 
 test.describe('alerts', () => {
   test('each type and severity reads back in full', async ({ dispatcher, server }) => {
@@ -94,13 +94,19 @@ test.describe('alerts', () => {
 test.describe('analytics, with exact numbers', () => {
   const DAY = '2020-03-10';
   const PREV = '2020-03-09';
+  let visits = [];
   test.beforeEach(({ server }) => {
     server.run('DELETE FROM daily_stats WHERE day IN (?, ?)', DAY, PREV);
-    stats(server, DAY, FLEET.fuel, { km: 100, engine_s: 36000, idle_s: 3600, fuel_used: 40, refuel_l: 100, drain_l: 10, trips_out: 2, trips_in: 3, turnaround_s: 1800, max_speed: 90, odometer: 5000 });
+    // The cameras' passes (trips_out, trips_in) are no reys any more: reys are GPS visits to named places.
+    stats(server, DAY, FLEET.fuel, { km: 100, engine_s: 36000, idle_s: 3600, fuel_used: 40, refuel_l: 100, drain_l: 10, trips_out: 2, trips_in: 7, turnaround_s: 1800, max_speed: 90, odometer: 5000 });
     stats(server, DAY, FLEET.fuel2, { km: 50, engine_s: 18000, idle_s: 9000, trips_out: 1, trips_in: 1 });
     stats(server, DAY, FLEET.mixer, { km: 2, engine_s: 600, idle_s: 0 });
-    stats(server, PREV, FLEET.fuel, { km: 200, engine_s: 3600, trips_out: 8, trips_in: 8 });
+    stats(server, PREV, FLEET.fuel, { km: 200, engine_s: 3600, trips_out: 2, trips_in: 2 });
+    const at = (day, hour) => dayStart(day) + hour * 3600e3;
+    visits = [reys(server, FLEET.fuel, at(DAY, 8), 3), reys(server, FLEET.fuel2, at(DAY, 9), 1), reys(server, FLEET.fuel, at(PREV, 6), 8),
+      reys(server, FLEET.mixer, at(DAY, 12), 2, { countsTrip: 0 })]; // a filling station: no reys
   });
+  test.afterEach(() => { for (const v of visits) v.done(); });
 
   test('overview: totals, shares and the previous period', async ({ owner }) => {
     const { data } = await owner.get(`/api/analytics/overview?from=${DAY}&to=${DAY}`);
@@ -108,8 +114,8 @@ test.describe('analytics, with exact numbers', () => {
     expect(data.previousRange).toEqual({ from: PREV, to: PREV });
     const c = data.current;
     expect(c.km).toBe(152);
-    expect(c.trips, 'max(exits, entries) per vehicle-day: 3 + 1').toBe(4);
-    expect(c.tripsIn).toBe(4);
+    expect(c.trips, 'GPS visits to places that count: 3 + 1').toBe(4);
+    expect(c.tripsIn, "the cameras' entries, apart").toBe(8);
     expect(c.engineHours).toBe(15.2);
     expect(c.idleShare).toBe(Math.round((12600 / 54600) * 100));
     expect(c.fuelUsed).toBe(40);
@@ -117,7 +123,7 @@ test.describe('analytics, with exact numbers', () => {
     expect(c.refuelL).toBe(100);
     expect(c.drainL).toBe(10);
     expect(c.vehiclesTotal).toBe(FLEET.total);
-    expect(c.activeVehicleDays, 'a trip or at least 5 km: the 2 km vehicle doesn\'t count').toBe(2);
+    expect(c.activeVehicleDays, 'a reys or at least 5 km: the 2 km vehicle at the filling station doesn\'t count').toBe(2);
     expect(c.utilization).toBe(Math.round((2 / (FLEET.total * 1)) * 100));
     expect(c.turnaroundMin).toBe(30);
     expect(data.previous.km).toBe(200);
@@ -142,7 +148,7 @@ test.describe('analytics, with exact numbers', () => {
     try {
       const { data } = await owner.get(`/api/analytics/vehicles?from=${DAY}&to=${DAY}`);
       expect(data.length).toBe(FLEET.total);
-      expect(data[0]).toMatchObject({ id: FLEET.fuel, trips: 3, km: 100, engineHours: 10, idleShare: 10, fuelUsed: 40, fuelPer100: 40, fuelNorm: 35, drainL: 10, maxSpeed: 90, turnaroundMin: 30, activeDays: 1, days: 1, odometer: 5000 });
+      expect(data[0]).toMatchObject({ id: FLEET.fuel, trips: 3, km: 100, engineHours: 10, idleShare: 10, fuelUsed: 40, fuelPer100: 40, fuelNorm: 35, drainL: 10, maxSpeed: 90, turnaroundMin: 30, turnaroundN: 2, activeDays: 1, days: 1, odometer: 5000 });
       expect(data[1].id).toBe(FLEET.fuel2);
       expect(data[1]).toMatchObject({ fuelUsed: null, fuelPer100: null });
     } finally { server.run('UPDATE vehicles SET fuel_norm = NULL WHERE id = ?', FLEET.fuel); }
@@ -163,10 +169,16 @@ test.describe('analytics, with exact numbers', () => {
 
   test('analytics matches the database, on simulated data', async ({ owner, server }) => {
     const y = addDays(tashkentDay(), -1);
-    const row = server.get('SELECT SUM(km) km, SUM(MAX(trips_out, trips_in)) trips FROM daily_stats WHERE day = ?', y);
-    const { data } = await owner.get(`/api/analytics/overview?from=${y}&to=${y}`);
-    expect(data.current.km).toBeCloseTo(row.km, 0);
-    expect(data.current.trips).toBe(row.trips);
+    const v = reys(server, FLEET.fuel2, dayStart(y) + 10 * 3600e3, 2);
+    try {
+      const row = server.get('SELECT SUM(km) km FROM daily_stats WHERE day = ?', y);
+      const visits = server.get(`SELECT COUNT(*) n FROM place_visits x JOIN places p ON p.id = x.place_id AND p.counts_trip = 1
+        JOIN vehicles v ON v.id = x.vehicle_id AND v.active = 1 WHERE x.enter_t >= ? AND x.enter_t < ?`, dayStart(y), dayStart(y) + 86400e3).n;
+      const { data } = await owner.get(`/api/analytics/overview?from=${y}&to=${y}`);
+      expect(data.current.km).toBeCloseTo(row.km, 0);
+      expect(visits).toBeGreaterThanOrEqual(2);
+      expect(data.current.trips, "reys: the day's visits to places that count").toBe(visits);
+    } finally { v.done(); }
   });
 
   test('turnaround uses exit-to-next-entry, across midnight', async ({ owner, server }) => {

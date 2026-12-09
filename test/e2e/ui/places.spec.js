@@ -305,6 +305,80 @@ test.describe('names instead of addresses', () => {
     await expect(page.locator('#timeline', { hasText: p.name })).toBeVisible();
   });
 
+  /** Places 0.5-1.5 km from the yard and from each other: apart when zoomed in, on top of each other when zoomed out. */
+  async function crowd(owner) {
+    const { yard } = (await owner.get('/api/me')).data;
+    for (const p of (await owner.get('/api/places')).data) await owner.del(`/api/places/${p.id}`);
+    const near = [[0.006, 0], [0.012, 0], [0.009, 0.006], [-0.006, 0.004]];
+    for (const [dLat, dLng] of near) expect((await owner.post('/api/places', { name: `Yaqin ${uid()}`, lat: yard.lat + dLat, lng: yard.lng + dLng })).status).toBe(200);
+    return near.length;
+  }
+  /** What a map shows: names, the marks drawn (a folded one is not), the "+N", and anything sitting on something else. */
+  const layoutOf = (page, sel) => page.evaluate((sel) => {
+    const rect = (e) => e.getBoundingClientRect();
+    const hit = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+    const labels = [...document.querySelectorAll(`${sel} .place-label, ${sel} .yard-label`)].filter((e) => !e.hidden);
+    const marks = [...document.querySelectorAll(`${sel} .place-mark:not(.is-folded), ${sel} .yard-mark`)].map((m) => {
+      const c = rect(m), k = m.classList.contains('yard-mark') ? 24 : 12;
+      return { x: c.left, y: c.top, k, home: m.classList.contains('yard-mark') || m.classList.contains('is-yard'), box: { left: c.left - k + 1, right: c.left + k - 1, top: c.top - k + 1, bottom: c.top + k - 1 } };
+    });
+    const problems = [];
+    for (const [i, a] of labels.entries()) {
+      for (const b of labels.slice(i + 1)) if (hit(rect(a), rect(b))) problems.push(`${a.textContent.trim()} / ${b.textContent.trim()}`);
+      const own = rect(a.parentElement);
+      for (const m of marks) if (Math.hypot(m.x - own.left, m.y - own.top) > 1 && hit(rect(a), m.box)) problems.push(`${a.textContent.trim()} on a mark`);
+    }
+    for (const [i, a] of marks.entries()) for (const b of marks.slice(i + 1)) {
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (d > 1 && d < a.k + b.k - 1 && !(a.home && b.home)) problems.push('a ring on a ring');
+    }
+    const more = [...document.querySelectorAll(`${sel} .mark-more`)].filter((e) => !e.hidden).reduce((n, e) => n + Number(e.textContent.slice(1)), 0);
+    const folded = [...document.querySelectorAll(`${sel} .place-mark.is-folded`)].map((e) => e.textContent.trim());
+    return { shown: labels.length, sides: labels.map((e) => e.dataset.side), problems, more, folded };
+  }, sel);
+
+  test('names and marks never sit on each other: a crowded name goes below or beside it, crowded marks fold into one "+N"', async ({ page, signIn, owner }) => {
+    const n = await crowd(owner);
+    await signIn('dispatcher', 'xarita');
+    await expect(page.locator('#map .place-label.named')).toHaveCount(n);
+    const zoom = (dir) => page.locator(`#map .leaflet-control-zoom-${dir}`).click().then(() => page.waitForTimeout(450));
+    await zoom('out');
+    await zoom('out');
+    const sides = new Set();
+    let r, folds = 0;
+    for (let i = 0; i < 8; i++) {
+      r = await layoutOf(page, '#map');
+      expect(r.problems, `zoom step ${i}`).toEqual([]);
+      expect(r.more, `zoom step ${i}: "+N" counts every folded place`).toBe(r.folded.length);
+      folds = Math.max(folds, r.folded.length);
+      r.sides.forEach((s) => sides.add(s));
+      if (r.shown === n + 1 && i >= 2) break;
+      await zoom('in');
+    }
+    expect(folds, 'zoomed out, places on top of each other fold').toBeGreaterThan(0);
+    expect(r.shown, 'close enough: every name, the yard\'s too').toBe(n + 1);
+    expect([...sides].some((s) => ['below', 'right', 'left'].includes(s)), 'a name with no room above went elsewhere').toBe(true);
+  });
+
+  for (const role of ['owner', 'dispatcher']) {
+    test(`${role}: tapping "+N" zooms in until its places come apart`, async ({ page, signIn, owner }) => {
+      await crowd(owner);
+      await signIn(role, 'joylar');
+      await expect(page.locator('#plMap .place-label.named').first()).toBeVisible();
+      for (let i = 0; i < 3; i++) { await page.locator('#plMap .leaflet-control-zoom-out').click(); await page.waitForTimeout(450); }
+      const before = await layoutOf(page, '#plMap');
+      expect(before.folded.length, 'zoomed out: folded').toBeGreaterThan(0);
+      const group = page.locator('#plMap .is-group .place-label, #plMap .is-group .yard-label').first();
+      const count = Number((await group.locator('.mark-more').textContent()).slice(1));
+      await group.click();
+      await expect.poll(async () => (await layoutOf(page, '#plMap')).folded.length, { timeout: 5000 }).toBeLessThan(before.folded.length);
+      const after = await layoutOf(page, '#plMap');
+      expect(after.problems).toEqual([]);
+      expect(before.folded.length - after.folded.length, 'the tapped group came apart').toBeGreaterThanOrEqual(count);
+      await expect(page.locator('.place-panel'), 'a tap on a group zooms; it does not open a place').toHaveCount(0);
+    });
+  }
+
   test('names never cover a truck: their layer is under the markers', async ({ page, signIn, owner }) => {
     await sitePlace(owner);
     await signIn('dispatcher', 'xarita');
@@ -352,6 +426,41 @@ test.describe('Joylar page', () => {
 
     await v.click();
     await expect(page).toHaveURL(new RegExp(`#/transport/${FLEET.parked}`));
+  });
+
+  test('owner marks a place as a yard (TBB Hovli-2): never a reys, "hovli" in the list, a truck standing there is "Hovlida"', async ({ page, signIn, owner }) => {
+    const p = await sitePlace(owner);
+    const y = yesterday();
+    await signIn('owner', `joylar?from=${y}&to=${y}&place=${p.id}`);
+    await page.click('#plEdit');
+    const panel = page.locator('.place-panel');
+    await expect(panel.locator('[name=yard]'), 'a place is not a yard unless the owner says so').not.toBeChecked();
+    await panel.locator('[name=yard]').check();
+    await expect(panel.locator('[name=noTrip]'), 'a yard is never a reys').toBeChecked();
+    await expect(panel.locator('[name=noTrip]')).toBeDisabled();
+    await panel.locator('[type=submit]').click();
+    await expect(page.locator(`#plTable tr[data-id="${p.id}"]`)).toContainText('150 m radius · hovli');
+    const saved = (await owner.get('/api/places')).data.find((x) => x.id === p.id);
+    expect([saved.yard, saved.countsTrip]).toEqual([true, false]);
+    expect((await owner.get('/api/vehicles')).data.find((v) => v.id === FLEET.parked).yard, 'the excavator stands there').toBe(p.name);
+
+    await page.goto('/#/');
+    const row = page.locator(`.vrow[data-id="${FLEET.parked}"]`);
+    await expect(row.locator('.yard-tag')).toHaveText('Hovlida');
+    await expect(row.locator('.vmeta')).toContainText(p.name);
+    const label = page.locator('.place-mark.is-yard .place-label', { hasText: p.name });
+    await expect(label, 'drawn in the main yard\'s colour').toHaveCount(1);
+    expect(await label.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(await page.locator('.yard-label').evaluate((e) => getComputedStyle(e).backgroundColor));
+
+    await page.goto(`/#/joylar?from=${y}&to=${y}&place=${p.id}`);
+    await page.click('#plEdit');
+    await expect(panel.locator('[name=yard]')).toBeChecked();
+    await panel.locator('[name=yard]').uncheck();
+    await expect(panel.locator('[name=noTrip]'), 'no longer a yard: the owner says whether it is a reys').toBeEnabled();
+    await panel.locator('[name=noTrip]').uncheck();
+    await panel.locator('[type=submit]').click();
+    await expect(page.locator(`#plTable tr[data-id="${p.id}"]`)).not.toContainText('hovli');
+    expect((await owner.get('/api/vehicles')).data.find((v) => v.id === FLEET.parked).yard).toBe(null);
   });
 
   test('dispatcher: reads, no edit button', async ({ page, signIn, owner }) => {

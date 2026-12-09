@@ -413,10 +413,24 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 @media (prefers-reduced-motion: reduce) { .vm.moving .vm-pulse { animation: none; opacity: 0; } }
 /* the yard: its true area on the map, plus a marker that keeps it findable when that area is only a few pixels */
 .yard-area { stroke: var(--yard); stroke-width: 3; fill: var(--yard); fill-opacity: .2; }
+/* Zoomed out, a mark stands for the area: a dot in its middle instead of a tiny circle inside it (drawYard, drawPlaces). */
+.yard-area.is-tiny, .place-area.is-tiny, .place-area.is-folded { display: none; }
+.yard-halo::after, .place-halo::after { content: ''; position: absolute; left: 50%; top: 50%; border-radius: 50%; transform: translate(-50%, -50%); }
+.yard-halo::after { width: 8px; height: 8px; background: var(--yard); }
+.place-halo::after { width: 5px; height: 5px; background: var(--place); }
+.place-mark.is-yard .place-halo::after { width: 6px; height: 6px; background: var(--yard); }
+/* Places folded into this mark when zoomed out: "+2"; a tap zooms in. */
+.mark-more { margin-left: 2px; padding: 0 5px; border-radius: 999px; background: rgba(255,255,255,.28); font-size: 10.5px; font-weight: 750; line-height: 1.45; }
+.yard-mark.is-group .yard-label, .place-mark.is-group .place-label { pointer-events: auto; cursor: zoom-in; }
 .yard-mark { position: relative; width: 0; height: 0; pointer-events: none; }
 .yard-halo { position: absolute; left: -24px; top: -24px; width: 48px; height: 48px; border-radius: 50%; background: color-mix(in srgb, var(--yard) 20%, transparent); border: 2.5px solid var(--yard); }
 .yard-label { position: absolute; left: 0; bottom: calc(var(--yard-r, 24px) + 5px); transform: translateX(-50%); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; padding: 3px 8px 3px 5px; border-radius: 999px; background: var(--yard); color: #fff; font-size: 12px; font-weight: 700; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
 .yard-label .i { width: 14px; height: 14px; }
+/* Beside or under the mark when another name or mark is above it (drawPlaces in map.js). */
+.yard-label[data-side="below"] { bottom: auto; top: calc(var(--yard-r, 24px) + 5px); }
+.yard-label[data-side="right"], .yard-label[data-side="left"] { bottom: auto; top: 0; transform: translateY(-50%); }
+.yard-label[data-side="right"] { left: calc(var(--yard-r, 24px) + 5px); }
+.yard-label[data-side="left"] { left: auto; right: calc(var(--yard-r, 24px) + 5px); }
 :root[data-theme="dark"] .yard-label { color: #17102b; }
 @media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) .yard-label { color: #17102b; } }
 /* places: drawn like the yard, in a passive colour (drawPlaces in map.js) */
@@ -426,11 +440,22 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .place-mark { position: relative; width: 0; height: 0; pointer-events: none; }
 .place-halo { position: absolute; left: -12px; top: -12px; width: 24px; height: 24px; border-radius: 50%; background: color-mix(in srgb, var(--place) 14%, transparent); border: 1.5px solid var(--place); }
 .place-label { position: absolute; left: 0; bottom: calc(var(--place-r, 12px) + 4px); transform: translateX(-50%); display: inline-flex; align-items: center; gap: 3px; max-width: 220px; white-space: nowrap; padding: 2px 8px 2px 5px; border-radius: 999px; background: var(--place); color: #fff; font-size: 11px; font-weight: 650; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
-.place-label span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.place-label .place-name { overflow: hidden; text-overflow: ellipsis; }
 .place-label .i { width: 12px; height: 12px; }
+.place-label[data-side="below"] { bottom: auto; top: calc(var(--place-r, 12px) + 4px); }
+.place-label[data-side="right"], .place-label[data-side="left"] { bottom: auto; top: 0; transform: translateY(-50%); }
+.place-label[data-side="right"] { left: calc(var(--place-r, 12px) + 4px); }
+.place-label[data-side="left"] { left: auto; right: calc(var(--place-r, 12px) + 4px); }
 :root[data-theme="dark"] .place-label.named { color: #10161b; }
 @media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) .place-label.named { color: #10161b; } }
 .place-mark.can-edit .place-label, .place-mark.can-edit .place-halo { pointer-events: auto; cursor: pointer; }
+/* A place marked as a yard (TBB Hovli-2) looks like the main yard. */
+.place-area.is-yard { stroke: var(--yard); stroke-width: 3; fill: var(--yard); fill-opacity: .2; }
+.place-mark.is-yard .place-halo { background: color-mix(in srgb, var(--yard) 20%, transparent); border: 2.5px solid var(--yard); }
+.place-mark.is-yard .place-label { background: var(--yard); font-size: 12px; font-weight: 700; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.place-mark.is-yard .place-label .i { width: 14px; height: 14px; }
+:root[data-theme="dark"] .place-mark.is-yard .place-label { color: #17102b; }
+@media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) .place-mark.is-yard .place-label { color: #17102b; } }
 .cluster { width: 40px; height: 40px; border-radius: 50%; background: var(--accent-2); color: #fff; display: grid; place-items: center; font-weight: 800; border: 3px solid var(--surface); box-shadow: 0 2px 6px rgba(0,0,0,.35); }
 .leaflet-container { font: inherit; background: var(--surface-2); }
 .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--surface); color: var(--text); }

@@ -32,7 +32,7 @@ export default {
       if (!v) return;
       setHtml($('[data-now]'), html`
         <div class="tg-sheet-head"><span class="tg-veh-icon ${v.status}">${typeIcon(v.type)}</span><div><b class="plate">${v.label}</b>
-          <div class="small"><span class="status ${v.status}">${STATUS[v.status]}</span>${v.status === 'moving' ? ` · ${num(v.speed)} km/soat` : ''}${v.inYard ? ' · hovlida' : ''}</div></div></div>
+          <div class="small"><span class="status ${v.status}">${STATUS[v.status]}</span>${v.status === 'moving' ? ` · ${num(v.speed)} km/soat` : ''}${v.yard ? ' · hovlida' : ''}</div></div></div>
         <div class="small">${icon('pin')} ${whereText(v) || "Joy noma'lum"}</div>
         <div class="small muted">Signal: ${ago(v.recordTime)}${v.gpsName && v.gpsName !== v.label ? ` · GPS'da: ${v.gpsName}` : ''}${v.cameraOnly ? ' · GPS trekeri yo\'q' : ''}</div>
         ${v.lat != null ? html`<div class="tg-actions row"><button class="btn tg-big" type="button" data-nav="y">Yandex</button><button class="btn tg-big" type="button" data-nav="g">Google</button></div>` : ''}`);

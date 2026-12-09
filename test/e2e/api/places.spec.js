@@ -2,7 +2,7 @@
 // Places over HTTP: who may do what, inputs, numbers from the simulator's real track.
 const { test, expect } = require('../support/fixtures');
 const { openStream } = require('../support/api');
-const { FLEET, tashkentDay, addDays, uid } = require('../support/seed');
+const { FLEET, tashkentDay, addDays, dayStart, uid } = require('../support/seed');
 
 const today = () => tashkentDay();
 const name = () => `Joy ${uid()}`;
@@ -58,20 +58,50 @@ test.describe('places', () => {
     expect(server.get('SELECT COUNT(*) n FROM place_visits WHERE place_id = ?', r.data.id).n).toBe(0);
   });
 
-  test('a working truck: its stop at a site, marked with the default size, counts as its trip', async ({ owner, server }) => {
-    const y = addDays(today(), -1);
-    const me = (await owner.get('/api/me')).data;
-    const { stops } = (await owner.get(`/api/vehicles/${FLEET.fuel}/track?day=${y}`)).data;
-    const away = stops.filter((s) => Math.hypot((s.lat - me.yard.lat) * 111320, (s.lng - me.yard.lng) * 83000) > 500);
-    expect(away.length, 'the simulated truck stops at sites').toBeGreaterThan(0);
-    const s = away[0];
-    const made = (await owner.post('/api/places', { name: name(), lat: s.lat, lng: s.lng })).data;
+  test('a newly named site: its past and today\'s visits are reys everywhere at once, and go when it does', async ({ owner, dispatcher, server }) => {
+    // A truck of the test's own with fixed positions: the simulator stores positions only from when its server started.
+    const id = 950000 + Math.floor(Math.random() * 40000);
+    const SITE = { lat: 41.47, lng: 69.47 };
+    const past = addDays(today(), -3);
+    const todayStart = dayStart(today());
+    const withToday = Date.now() - todayStart > 40 * 60e3; // just after midnight there's no room for a stop today yet
+    server.run('INSERT INTO vehicles (id, name, active, in_gps, updated_at) VALUES (?, ?, 1, 0, ?)', id, `E2E ${uid()}`, Date.now());
+    const pos = (t, status, at = SITE) => server.run("INSERT OR REPLACE INTO positions (vehicle_id, t, lat, lng, speed, course, status) VALUES (?, ?, ?, ?, 0, 0, ?)", id, t, at.lat, at.lng, status);
+    const stop = (t) => { for (let m = 0; m < 20; m += 2) pos(t + m * 60e3, 'stopped'); pos(t + 20 * 60e3, 'moving', { lat: 41.30, lng: 69.30 }); };
+    stop(dayStart(past) + 9 * 3600e3);
+    if (withToday) stop(Math.max(todayStart + 60e3, Date.now() - 2 * 3600e3));
+    const n = withToday ? 2 : 1;
+    const q = `from=${past}&to=${today()}`;
+    const reysOf = async () => (await owner.get(`/api/analytics/vehicles?${q}`)).data.find((v) => v.id === id).trips;
+    const st = openStream(server.url, owner.cookie);
+    await st.ready;
+    let made = null;
     try {
-      const q = `from=${y}&to=${y}`;
-      await expect.poll(async () => (await owner.get(`/api/vehicles/${FLEET.fuel}/places?${q}`)).data.find((p) => p.id === made.id)?.trips ?? 0, { timeout: 20_000 }).toBeGreaterThan(0);
-      const v = server.all('SELECT * FROM place_visits WHERE place_id = ? AND vehicle_id = ?', made.id, FLEET.fuel);
-      expect(v.some((x) => x.enter_t <= s.start + 60e3 && x.exit_t >= s.start), 'the visit is the stop that was marked').toBe(true);
-    } finally { await owner.del(`/api/places/${made.id}`); }
+      const before = (await owner.get(`/api/analytics/overview?${q}`)).data.current.trips;
+      expect(await reysOf(), 'no name yet: no reys').toBe(0);
+      await st.next('hello', { past: true });
+      const t0 = Date.now();
+      made = (await owner.post('/api/places', { name: name(), ...SITE })).data;
+      expect(made.countsTrip, 'a reys unless the owner says not').toBe(true);
+      await expect.poll(async () => (await owner.get('/api/places')).data.find((p) => p.id === made.id).computing, { timeout: 20_000 }).toBe(false);
+      await expect.poll(() => st.events.some((e) => e.event === 'stats' && e.at >= t0), { message: 'open maps and pages are told to load their numbers again' }).toBe(true);
+      expect(await reysOf()).toBe(n);
+      expect((await owner.get(`/api/analytics/overview?${q}`)).data.current.trips).toBe(before + n);
+      expect((await dispatcher.get(`/api/reports/vehicles?from=${past}&to=${past}`)).data.find((v) => v.id === id).trips, 'the Hisobot table, 3 days ago').toBe(1);
+      const days = (await dispatcher.get(`/api/vehicles/${id}/days?${q}`)).data;
+      expect(days.map((d) => d.trips)).toEqual(days.map((d) => (d.day === past || (withToday && d.day === today()) ? 1 : 0)));
+      expect((await dispatcher.get('/api/vehicles')).data.find((v) => v.id === id).today.trips, "the map's reys today").toBe(withToday ? 1 : 0);
+      expect((await owner.get(`/api/vehicles/${id}/places?${q}`)).data.find((p) => p.id === made.id).trips).toBe(n);
+      await owner.del(`/api/places/${made.id}`);
+      made = null;
+      expect(await reysOf(), 'removed: no reys').toBe(0);
+    } finally {
+      st.close();
+      if (made) await owner.del(`/api/places/${made.id}`);
+      server.run('DELETE FROM positions WHERE vehicle_id = ?', id);
+      server.run('DELETE FROM daily_stats WHERE vehicle_id = ?', id);
+      server.run('DELETE FROM vehicles WHERE id = ?', id);
+    }
   });
 
   test('bad input is refused; the error says why', async ({ owner }) => {

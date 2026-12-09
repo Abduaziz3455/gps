@@ -49,7 +49,7 @@ export default {
       setHtml($('#plTable', main), rows.length ? html`<div class="table-wrap"><table class="table">
         <thead><tr><th>Joy</th><th class="num">Reys</th><th class="num">Transport</th><th class="num">O'rtacha turish</th><th>Oxirgi</th></tr></thead>
         <tbody>${rows.map((p) => html`<tr class="clickable${p.id === selected ? ' pl-selected' : ''}" data-id="${p.id}" tabindex="0">
-          <td><b>${p.name}</b><div class="small muted">${num(p.radiusM)} m radius${p.countsTrip === false ? " · reys hisoblanmaydi" : ''}</div></td>
+          <td><b>${p.name}</b><div class="small muted">${num(p.radiusM)} m radius${p.yard ? ' · hovli' : p.countsTrip === false ? ' · reys hisoblanmaydi' : ''}</div></td>
           <td class="num">${p.computing ? html`<span class="muted small">hisoblanmoqda…</span>` : p.trips}</td>
           <td class="num">${p.computing ? '' : p.vehicles}</td>
           <td class="num">${p.computing ? '' : stay(p.avgStayMin)}</td>

@@ -163,7 +163,7 @@ class Places {
   _load() { this.rows = this.h.all('SELECT * FROM places ORDER BY name'); }
 
   view(p) {
-    return { id: p.id, name: p.name, lat: p.lat, lng: p.lng, radiusM: p.radius_m, countsTrip: p.counts_trip !== 0, computing: this.computing.has(p.id) };
+    return { id: p.id, name: p.name, lat: p.lat, lng: p.lng, radiusM: p.radius_m, countsTrip: p.counts_trip !== 0, yard: p.yard === 1, computing: this.computing.has(p.id) };
   }
 
   list() { return this.rows.map((p) => this.view(p)); }
@@ -178,6 +178,19 @@ class Places {
     }
     return best;
   }
+
+  /**
+   * The yard place containing this point, or null. Besides the main yard (config, with the gate cameras) the owner can
+   * mark places as yards: since 30 Nov 2026 the fleet stands and loads at TBB Hovli-2. A truck there is at home: no
+   * long-stop alert, "Hovlida" on the map, and its trips start and end there.
+   */
+  yardAt(lat, lng) {
+    const p = this.at(lat, lng);
+    return p?.yard ? p : null;
+  }
+
+  /** The places marked as yards. */
+  yards() { return this.rows.filter((p) => p.yard); }
 
   /** Spots to suggest: not the yard, not already named, not ignored. Worked out here, so naming one removes it at once. */
   common() {
@@ -284,14 +297,17 @@ class Places {
     return Math.round(r);
   }
 
-  _countsTrip(v) {
-    if (typeof v !== 'boolean') throw httpError(400, "countsTrip true yoki false bo'lishi kerak");
+  _countsTrip(v) { return this._flag(v, 'countsTrip'); }
+
+  _flag(v, name) {
+    if (typeof v !== 'boolean') throw httpError(400, `${name} true yoki false bo'lishi kerak`);
     return v ? 1 : 0;
   }
 
   create(b, user) {
     const name = this._name(b.name);
-    const counts = 'countsTrip' in b ? this._countsTrip(b.countsTrip) : 1;
+    const yard = 'yard' in b ? this._flag(b.yard, 'yard') : 0;
+    const counts = yard ? 0 : 'countsTrip' in b ? this._countsTrip(b.countsTrip) : 1; // a yard is never a reys
     const radius = this._radius(b.radiusM ?? RADIUS.def);
     const lat = Number(b.lat), lng = Number(b.lng);
     if (typeof b.lat !== 'number' || typeof b.lng !== 'number' || !(Math.abs(lat) <= 90) || !(Math.abs(lng) <= 180)) throw httpError(400, 'Nuqta noto\'g\'ri');
@@ -300,33 +316,40 @@ class Places {
     const inside = this.at(lat, lng);
     if (inside) throw httpError(409, `Bu nuqta "${inside.name}" joyi ichida`);
     const now = Date.now();
-    const id = Number(this.h.run('INSERT INTO places (name, lat, lng, radius_m, counts_trip, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      name, lat, lng, radius, counts, user?.id ?? null, now, now).lastInsertRowid);
+    const id = Number(this.h.run('INSERT INTO places (name, lat, lng, radius_m, counts_trip, yard, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      name, lat, lng, radius, counts, yard, user?.id ?? null, now, now).lastInsertRowid);
     this._load();
     this.rebuild(id);
     bus.emit('places');
+    if (yard) bus.emit('yards'); // trips start and end there: they are worked out again
     return this.view(this.rows.find((p) => p.id === id));
   }
 
-  /** Name, radius and whether a visit is a reys: the point itself stays where the truck stopped. */
+  /** Name, radius, whether a visit is a reys and whether it is a yard: the point itself stays where the truck stopped. */
   update(id, b) {
     const p = this.rows.find((x) => x.id === id);
     if (!p) throw httpError(404, 'Joy topilmadi');
     const name = 'name' in b ? this._name(b.name, id) : p.name;
     const radius = 'radiusM' in b ? this._radius(b.radiusM) : p.radius_m;
-    const counts = 'countsTrip' in b ? this._countsTrip(b.countsTrip) : p.counts_trip;
-    this.h.run('UPDATE places SET name = ?, radius_m = ?, counts_trip = ?, updated_at = ? WHERE id = ?', name, radius, counts, Date.now(), id);
+    const yard = 'yard' in b ? this._flag(b.yard, 'yard') : p.yard;
+    const counts = yard ? 0 : 'countsTrip' in b ? this._countsTrip(b.countsTrip) : p.counts_trip;
+    this.h.run('UPDATE places SET name = ?, radius_m = ?, counts_trip = ?, yard = ?, updated_at = ? WHERE id = ?', name, radius, counts, yard, Date.now(), id);
     this._load();
     if (radius !== p.radius_m) this.rebuild(id);
     bus.emit('places');
+    if (counts !== p.counts_trip) bus.emit('stats', { day: T.today() }); // its visits are reys now, or no longer
+    if (yard !== p.yard || (yard && radius !== p.radius_m)) bus.emit('yards');
     return this.view(this.rows.find((x) => x.id === id));
   }
 
   remove(id) {
-    if (!this.rows.some((x) => x.id === id)) throw httpError(404, 'Joy topilmadi');
+    const p = this.rows.find((x) => x.id === id);
+    if (!p) throw httpError(404, 'Joy topilmadi');
     this.h.run('DELETE FROM places WHERE id = ?', id); // its visits go with it (ON DELETE CASCADE)
     this._load();
     bus.emit('places');
+    bus.emit('stats', { day: T.today() });
+    if (p.yard) bus.emit('yards');
   }
 
   // --- visits ----------------------------------------------------------------------------------
@@ -345,26 +368,31 @@ class Places {
         if (oldest != null) await this._scan(id, oldest);
       } finally {
         this.computing.delete(id);
-        if (!this.stopped) bus.emit('places');
+        if (!this.stopped) { bus.emit('places'); bus.emit('stats', { day: T.today() }); }
       }
     });
   }
 
-  /** The recent samples of every place. */
+  /** The recent samples of every place. A visit begun or gone: today's reys changed, so open maps load them again. */
   refresh(now = Date.now()) {
     return this._enqueue(async () => {
+      let changed = false;
       for (const { id } of this.rows) {
         if (this.stopped) return;
-        await this._scan(id, now - REFRESH_WINDOW_MS);
+        if (await this._scan(id, now - REFRESH_WINDOW_MS)) changed = true;
         await yieldNow();
       }
+      if (changed) bus.emit('stats', { day: T.today(now) });
     });
   }
 
-  /** Work out one place's visits again from `since`; a stored visit reaching into that time is redone whole. */
+  /**
+   * Work out one place's visits again from `since`; a stored visit reaching into that time is redone whole. Returns
+   * whether a visit began or went (a visit going on longer is no news).
+   */
   async _scan(id, since) {
     const place = this.rows.find((p) => p.id === id);
-    if (!place) return;
+    if (!place) return false;
     const h = this.h;
     const starts = new Map(h.all('SELECT vehicle_id, MIN(enter_t) t FROM place_visits WHERE place_id = ? AND exit_t >= ? GROUP BY vehicle_id', id, since - MERGE_GAP_MS).map((r) => [r.vehicle_id, r.t]));
     const dLat = (place.radius_m / M_PER_DEG) * 1.01;
@@ -383,7 +411,10 @@ class Places {
       }
       await yieldNow(); // about 30k rows a day: other requests go first
     }
-    if (this.stopped || !this.rows.some((p) => p.id === id)) return; // deleted meanwhile
+    if (this.stopped || !this.rows.some((p) => p.id === id)) return false; // deleted meanwhile
+    const visits = () => h.all('SELECT vehicle_id, enter_t FROM place_visits WHERE place_id = ? AND enter_t >= ? ORDER BY vehicle_id, enter_t',
+      id, since - MERGE_GAP_MS).map((r) => `${r.vehicle_id}:${r.enter_t}`).join();
+    const before = visits();
     h.tx(() => {
       h.run('DELETE FROM place_visits WHERE place_id = ? AND exit_t >= ?', id, since - MERGE_GAP_MS);
       for (const [vid, samples] of byVehicle) {
@@ -399,6 +430,7 @@ class Places {
         }
       }
     });
+    return visits() !== before;
   }
 
   start() {

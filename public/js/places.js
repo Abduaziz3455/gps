@@ -27,7 +27,7 @@ export function inYard(lat, lng) {
   return !!y && lat != null && distanceM(lat, lng, y.lat, y.lng) <= y.radiusM;
 }
 
-/** The name people use for this point: the yard's, a place's, or null when it only has an address. */
+/** The name people use for this point: the yard's, a place's (a second yard too), or null when it only has an address. */
 export function nameAt(lat, lng) {
   if (inYard(lat, lng)) return state.me.yard.name;
   return placeAt(lat, lng)?.name || null;
@@ -64,8 +64,8 @@ let openPanel = null; // one at a time, on any map
 export function closePanelOf(map) { if (openPanel?.map === map) openPanel.close(); }
 
 /**
- * The panel over a map for naming a spot, or changing a place: name, size (the circle drawn live), and whether a visit
- * there is a reys in the Telegram reports.
+ * The panel over a map for naming a spot, or changing a place: name, size (the circle drawn live), whether a visit
+ * there is a reys, and whether it is a yard (TBB Hovli-2: trips start and end there, never a reys).
  * `host` is the positioned box around the map. `common`: a suggested spot, which can also be ignored.
  * Saving tells every open page through `places`.
  */
@@ -86,7 +86,8 @@ export function placePanel({ host, map, lat, lng, place = null, common = null, n
         <input type="number" id="placeRadius" data-num min="${RADIUS.min}" max="${RADIUS.max}" step="10" value="${radius0}" />
       </div>
     </div>
-    <label class="check small"><input type="checkbox" name="noTrip" ${place && !place.countsTrip ? 'checked' : ''} /> Reys hisoblanmaydi (hovli, zapravka)</label>
+    <label class="check small"><input type="checkbox" name="noTrip" ${place && !place.countsTrip ? 'checked' : ''} ${place?.yard ? 'disabled' : ''} /> Reys hisoblanmaydi (zapravka, ustaxona)</label>
+    <label class="check small"><input type="checkbox" name="yard" ${place?.yard ? 'checked' : ''} /> Hovli: reyslar shu yerdan boshlanib, shu yerda tugaydi</label>
     <p class="form-error" data-error hidden></p>
     <div class="place-panel-foot">
       ${place ? html`<button type="button" class="btn btn-sm btn-danger" data-delete>O'chirish</button>` : ''}
@@ -120,6 +121,8 @@ export function placePanel({ host, map, lat, lng, place = null, common = null, n
   const fail = (e) => { errEl.textContent = e.message; errEl.hidden = false; };
   const setRadius = (v) => { if (v >= RADIUS.min && v <= RADIUS.max) circle.setRadius(v); }; // half-typed numbers are ignored
 
+  const yardEl = box.elements.yard, noTripEl = box.elements.noTrip;
+  yardEl.addEventListener('change', () => { noTripEl.disabled = yardEl.checked; if (yardEl.checked) noTripEl.checked = true; });
   rangeEl.addEventListener('input', () => { numEl.value = rangeEl.value; setRadius(Number(rangeEl.value)); fitSoon(); });
   numEl.addEventListener('input', () => { rangeEl.value = numEl.value; setRadius(Number(numEl.value)); fitSoon(); });
   box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
@@ -133,7 +136,7 @@ export function placePanel({ host, map, lat, lng, place = null, common = null, n
   box.addEventListener('submit', async (e) => {
     e.preventDefault();
     errEl.hidden = true;
-    const body = { name: nameEl.value, radiusM: Number(numEl.value), countsTrip: !box.elements.noTrip.checked };
+    const body = { name: nameEl.value, radiusM: Number(numEl.value), countsTrip: !noTripEl.checked && !yardEl.checked, yard: yardEl.checked };
     const btn = box.querySelector('[type=submit]');
     btn.disabled = true;
     try {

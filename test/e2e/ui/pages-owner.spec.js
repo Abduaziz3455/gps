@@ -3,18 +3,22 @@
 const fs = require('node:fs');
 const { uiTest: test, expect } = require('../support/fixtures');
 const { Api } = require('../support/api');
-const { uid, stats, FLEET, tashkentDay, addDays } = require('../support/seed');
+const { uid, stats, reys, FLEET, tashkentDay, addDays, dayStart } = require('../support/seed');
 
 const today = () => tashkentDay();
 
 test.describe('analytics', () => {
-  test('headline numbers, chart, attention list and ranking load', async ({ page, signIn }) => {
-    await signIn('owner', 'tahlil');
-    await expect(page.locator('#anKpis .tile')).toHaveCount(4);
-    await expect(page.locator('#anChart svg')).toBeVisible();
-    await expect(page.locator('#anTable tbody tr').first()).toBeVisible();
-    await expect(page.locator('#anRange')).toContainText('oldingi 7 kunga nisbatan');
-    await expect(page.locator('#anPreset [data-p=d7]')).toHaveAttribute('aria-pressed', 'true');
+  test('headline numbers, chart, attention list and ranking load', async ({ page, signIn, server }) => {
+    // The simulator's sites have no names, so it makes no reys of its own: the chart of reys would be empty.
+    const v = reys(server, FLEET.fuel, dayStart(addDays(today(), -1)) + 9 * 3600e3, 2);
+    try {
+      await signIn('owner', 'tahlil');
+      await expect(page.locator('#anKpis .tile')).toHaveCount(4);
+      await expect(page.locator('#anChart svg')).toBeVisible();
+      await expect(page.locator('#anTable tbody tr').first()).toBeVisible();
+      await expect(page.locator('#anRange')).toContainText('oldingi 7 kunga nisbatan');
+      await expect(page.locator('#anPreset [data-p=d7]')).toHaveAttribute('aria-pressed', 'true');
+    } finally { v.done(); }
   });
 
   test('presets: range, URL and pressed button all follow', async ({ page, signIn }) => {
@@ -36,24 +40,30 @@ test.describe('analytics', () => {
     await expect(page.locator('#anPreset [aria-pressed=true]')).toHaveCount(0);
   });
 
-  test('numbers on the tiles match the API', async ({ page, signIn, owner }) => {
+  test('numbers on the tiles match the API', async ({ page, signIn, owner, server }) => {
     const from = addDays(today(), -7), to = addDays(today(), -1);
-    await signIn('owner', `tahlil?from=${from}&to=${to}`);
-    const ov = (await owner.get(`/api/analytics/overview?from=${from}&to=${to}`)).data.current;
-    await expect(page.locator('#anKpis .tile').nth(0).locator('.tile-value')).toHaveText(ov.trips.toLocaleString('ru-RU').replace(/,/g, '.'));
-    expect(ov.trips).toBeGreaterThan(0);
+    const v = reys(server, FLEET.fuel, dayStart(addDays(today(), -2)) + 9 * 3600e3, 3);
+    try {
+      await signIn('owner', `tahlil?from=${from}&to=${to}`);
+      const ov = (await owner.get(`/api/analytics/overview?from=${from}&to=${to}`)).data.current;
+      await expect(page.locator('#anKpis .tile').nth(0).locator('.tile-value')).toHaveText(ov.trips.toLocaleString('ru-RU').replace(/,/g, '.'));
+      expect(ov.trips).toBeGreaterThanOrEqual(3);
+    } finally { v.done(); }
   });
 
   test('change against the previous period: arrow and percent, right colour for fuel', async ({ page, signIn, server }) => {
     const a = '2020-07-02', b = '2020-07-01';
-    stats(server, a, FLEET.fuel, { km: 200, fuel_used: 100, trips_out: 10, trips_in: 10 });
-    stats(server, b, FLEET.fuel, { km: 100, fuel_used: 50, trips_out: 5, trips_in: 5 });
-    await signIn('owner', `tahlil?from=${a}&to=${a}`);
-    const tiles = page.locator('#anKpis .tile');
-    await expect(tiles.nth(0).locator('.delta')).toHaveText('▲ 100%');
-    await expect(tiles.nth(0).locator('.delta')).toHaveClass(/up/);
-    await expect(tiles.nth(2).locator('.delta'), 'more fuel is worse').toHaveClass(/down/);
-    await expect(tiles.nth(2)).toContainText('50.0 L/100 km');
+    stats(server, a, FLEET.fuel, { km: 200, fuel_used: 100 });
+    stats(server, b, FLEET.fuel, { km: 100, fuel_used: 50 });
+    const v = [reys(server, FLEET.fuel, dayStart(a) + 6 * 3600e3, 10), reys(server, FLEET.fuel, dayStart(b) + 6 * 3600e3, 5)];
+    try {
+      await signIn('owner', `tahlil?from=${a}&to=${a}`);
+      const tiles = page.locator('#anKpis .tile');
+      await expect(tiles.nth(0).locator('.delta')).toHaveText('▲ 100%');
+      await expect(tiles.nth(0).locator('.delta')).toHaveClass(/up/);
+      await expect(tiles.nth(2).locator('.delta'), 'more fuel is worse').toHaveClass(/down/);
+      await expect(tiles.nth(2)).toContainText('50.0 L/100 km');
+    } finally { for (const x of v) x.done(); }
   });
 
   test('metric switch: chart title and bars change', async ({ page, signIn }) => {
@@ -147,11 +157,16 @@ test.describe('analytics', () => {
 
 test.describe('reports', () => {
   const FROM = '2020-08-10', TO = '2020-08-11';
+  let seeded = [];
+  // Reys are GPS visits to named places (4 + 2 and 1); the cameras' passes in daily_stats are not reys.
   const seedRange = (server) => {
     stats(server, FROM, FLEET.fuel, { km: 100.5, engine_s: 36000, idle_s: 3600, fuel_used: 40, refuel_l: 100, drain_l: 12, trips_out: 2, trips_in: 3, turnaround_s: 1800, max_speed: 90 });
     stats(server, TO, FLEET.fuel, { km: 50, engine_s: 18000, idle_s: 1800, fuel_used: 20, trips_out: 1, trips_in: 1, max_speed: 70 });
     stats(server, FROM, FLEET.fuel2, { km: 200, engine_s: 7200, trips_out: 1, trips_in: 1 });
+    seeded = [reys(server, FLEET.fuel, dayStart(FROM) + 6 * 3600e3, 4), reys(server, FLEET.fuel, dayStart(TO) + 6 * 3600e3, 2),
+      reys(server, FLEET.fuel2, dayStart(FROM) + 8 * 3600e3, 1)];
   };
+  test.afterEach(() => { for (const v of seeded) v.done(); seeded = []; });
   const open = async (page, signIn, role = 'dispatcher') => {
     await signIn(role, `hisobot?from=${FROM}&to=${TO}`);
     await expect(page.locator('#repTable table')).toBeVisible();
@@ -172,7 +187,7 @@ test.describe('reports', () => {
   test('cells show the exact figures', async ({ page, signIn, server }) => {
     seedRange(server);
     await open(page, signIn);
-    await expect(cell(page, FLEET.fuel, 'trips')).toHaveText('4');
+    await expect(cell(page, FLEET.fuel, 'trips')).toHaveText('6');
     await expect(cell(page, FLEET.fuel, 'km')).toHaveText('150.5');
     await expect(cell(page, FLEET.fuel, 'engineHours')).toHaveText('15.0');
     await expect(cell(page, FLEET.fuel, 'fuelUsed')).toHaveText('60.0');
@@ -186,7 +201,7 @@ test.describe('reports', () => {
     seedRange(server);
     await open(page, signIn);
     const foot = page.locator('#repTable tfoot td');
-    await expect(foot.nth(1)).toHaveText('5');
+    await expect(foot.nth(1)).toHaveText('7');
     await expect(foot.nth(2)).toHaveText('350.5');
     await expect(foot.nth(3)).toHaveText('17.0');
     await expect(foot.nth(5)).toHaveText('60.0');

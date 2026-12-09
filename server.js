@@ -94,6 +94,7 @@ function build() {
   }
   const analytics = new Analytics({ h, gps, config, log });
   const places = new Places({ h, config, log });
+  if (poller) poller.yardAt = (lat, lng) => places.yardAt(lat, lng);
   const trips = new Trips({ h, gps, places, config, log });
   const plateLinks = new PlateLinks({ h, analytics, trips, log });
   // Past passes of a plate a truck now has in GPS go to it (cars get added to GoGPS, or renamed to their real plates).

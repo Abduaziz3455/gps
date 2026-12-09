@@ -6,6 +6,7 @@ const config = require('../src/config');
 const { open, helpers } = require('../src/db');
 const { Places, findCommon } = require('../src/places');
 const { Analytics } = require('../src/analytics');
+const bus = require('../src/bus');
 const T = require('../src/time');
 
 const MIN = 60e3;
@@ -101,23 +102,31 @@ test('the rolling refresh is idempotent and follows a visit still going on', asy
   const p = await add();
   assert.equal(visits(p.id).length, 1);
 
-  const start = now - 40 * MIN;
-  for (let m = 0; m <= 10; m += 2) put(2, start + m * MIN, 'stopped');
-  await places.refresh(now);
-  let v = visits(p.id).filter((x) => x.vehicle_id === 2);
-  assert.equal(v.length, 1);
-  assert.equal(v[0].stopped_s, 10 * 60);
-  const before = visits(p.id);
-  await places.refresh(now);
-  assert.deepEqual(visits(p.id), before, 'running it again changes nothing');
+  // Open maps load today's reys again when a visit begins, not every time one goes on.
+  const told = [];
+  const hear = (x) => told.push(x.day);
+  bus.on('stats', hear);
+  try {
+    const start = now - 40 * MIN;
+    for (let m = 0; m <= 10; m += 2) put(2, start + m * MIN, 'stopped');
+    await places.refresh(now);
+    let v = visits(p.id).filter((x) => x.vehicle_id === 2);
+    assert.equal(v.length, 1);
+    assert.equal(v[0].stopped_s, 10 * 60);
+    assert.deepEqual(told, [T.today(now)], 'a new visit');
+    const before = visits(p.id);
+    await places.refresh(now);
+    assert.deepEqual(visits(p.id), before, 'running it again changes nothing');
 
-  for (let m = 12; m <= 30; m += 2) put(2, start + m * MIN, 'stopped');
-  await places.refresh(now);
-  v = visits(p.id).filter((x) => x.vehicle_id === 2);
-  assert.equal(v.length, 1, 'the same visit, longer');
-  assert.equal(v[0].enter_t, start);
-  assert.equal(v[0].stopped_s, 30 * 60);
-  assert.equal(visits(p.id).filter((x) => x.vehicle_id === 1).length, 1);
+    for (let m = 12; m <= 30; m += 2) put(2, start + m * MIN, 'stopped');
+    await places.refresh(now);
+    v = visits(p.id).filter((x) => x.vehicle_id === 2);
+    assert.equal(v.length, 1, 'the same visit, longer');
+    assert.equal(v[0].enter_t, start);
+    assert.equal(v[0].stopped_s, 30 * 60);
+    assert.equal(visits(p.id).filter((x) => x.vehicle_id === 1).length, 1);
+    assert.equal(told.length, 1, 'nothing new to tell');
+  } finally { bus.off('stats', hear); }
 });
 
 test('a visit reaching back past the refresh window stays whole', async () => {
@@ -430,6 +439,66 @@ test('reys for a report: visits to named places, per vehicle and place, on the d
   void h;
 });
 
+test('the site counts reys as the Telegram report does: GPS visits, not the cameras', async () => {
+  const { h, stay, put, places, add } = setup();
+  const day = T.addDays(T.today(), -3), next = T.addDays(day, 1);
+  const t0 = T.dayStart(day) + 8 * 3600e3;
+  const trip = (vid, t, at = SITE) => { stay(vid, t, 20, at); put(vid, t + 40 * MIN, 'moving', FAR); };
+  trip(1, t0); trip(1, t0 + 2 * 3600e3); trip(2, t0 + 3600e3);
+  trip(1, T.dayStart(next) - 10 * MIN); // began at 23:50: that day's, though it ends after midnight
+  trip(2, t0 + T.DAY);
+  trip(3, t0); // hidden from the fleet
+  trip(1, t0 + 4 * 3600e3, FAR); // the filling station: no reys
+  await add();
+  places.create({ name: 'Zapravka', ...FAR, countsTrip: false }, { id: 1 });
+  await places.queue;
+  // The cameras saw 5 exits that day; truck 2 has no rolled-up row at all yet.
+  h.run('INSERT INTO daily_stats (day, vehicle_id, km, trips_out, trips_in, updated_at) VALUES (?, 1, 80, 5, 4, 0)', day);
+  const a = new Analytics({ h, gps: null, config });
+  const { Reports } = require('../src/reports');
+  const report = await new Reports({ h, analytics: a, places, config, log: {} }).data(day, day);
+  assert.equal(report.trips, 4);
+  assert.equal(a.overview(day, day).current.trips, report.trips);
+  assert.deepEqual(a.byVehicle(day, day).map((v) => [v.id, v.trips]), report.cars.map((c) => [c.id, c.trips]));
+  assert.deepEqual(a.series(day, next).map((d) => d.trips), [4, 1]);
+  assert.deepEqual(a.vehicleDays(1, day, next).map((d) => [d.trips, d.tripsOut]), [[3, 5], [0, 0]], 'the camera passes stay apart');
+  assert.deepEqual([...a.reys(day, next)].sort(), [[1, 3], [2, 2], [3, 1]]);
+  assert.equal(a.overview(day, day).current.activeVehicleDays, 2, 'a day with reys is a working day, rolled up or not');
+});
+
+test('a place named today counts its past visits as reys at once, and stops when removed or marked no reys', async () => {
+  const { stay, put, places } = setup();
+  const a = new Analytics({ h: places.h, gps: null, config });
+  const days = [T.addDays(T.today(), -20), T.addDays(T.today(), -2)];
+  for (const d of days) {
+    stay(1, T.dayStart(d) + 9 * 3600e3, 30);
+    put(1, T.dayStart(d) + 10 * 3600e3, 'moving', FAR);
+  }
+  const range = [days[0], T.today()];
+  assert.equal(a.overview(...range).current.trips, 0, 'no name yet: no reys');
+  const told = [];
+  const hear = (x) => told.push(x.day);
+  bus.on('stats', hear);
+  try {
+    const p = places.create({ name: 'Yangi obyekt', ...SITE }, { id: 1 });
+    assert.equal(p.countsTrip, true, 'a reys unless the owner says not');
+    await places.queue;
+    assert.equal(a.overview(...range).current.trips, 2, 'both past visits, the one 20 days ago too');
+    assert.deepEqual(a.series(...range).filter((d) => d.trips).map((d) => d.day), days);
+    assert.equal(a.byVehicle(...range).find((v) => v.id === 1).trips, 2);
+    assert.ok(told.length >= 1, 'open pages hear about it');
+    places.update(p.id, { radiusM: 300 });
+    await places.queue;
+    assert.equal(a.overview(...range).current.trips, 2, 'resized: worked out again, still counted');
+    places.update(p.id, { countsTrip: false });
+    assert.equal(a.overview(...range).current.trips, 0, 'marked no reys');
+    places.update(p.id, { countsTrip: true });
+    assert.equal(a.overview(...range).current.trips, 2);
+    places.remove(p.id);
+    assert.equal(a.overview(...range).current.trips, 0, 'removed: its visits go with it');
+  } finally { bus.off('stats', hear); }
+});
+
 test('unnamed stops: 5+ min outside the yard street and every named place, begun that day', async () => {
   const { stay, put, places, add } = setup();
   const day = T.addDays(T.today(), -2);
@@ -455,4 +524,72 @@ test('unnamed stops: 5+ min outside the yard street and every named place, begun
   assert.equal(u.vehicles, 2);
   assert.deepEqual(u.top.map((s) => [s.stops, s.vehicles]), [[2, 2], [1, 1]]);
   assert.equal(u.top[0].address, null, 'no GoGPS stops stored');
+});
+
+test('a place marked as a yard (TBB Hovli-2): never a reys, found by yardAt, and each change is told to the trip record', async () => {
+  const { places, stay, visits } = setup();
+  const told = [];
+  const on = () => told.push('yards');
+  bus.on('yards', on);
+  try {
+    stay(1, DAY_AGO(2), 30, FAR);
+    const y = places.create({ name: 'TBB Hovli-2', ...FAR, yard: true, countsTrip: true }, { id: 1 });
+    await places.queue;
+    assert.equal(y.yard, true);
+    assert.equal(y.countsTrip, false, 'a yard is never a reys, whatever was sent');
+    assert.equal(visits(y.id).length, 1, 'its visits are kept, as for a filling station');
+    assert.equal(told.length, 1, 'trips start and end there now');
+    assert.equal(places.yardAt(FAR.lat, FAR.lng)?.id, y.id);
+    assert.equal(places.yardAt(SITE.lat, SITE.lng), null);
+    assert.deepEqual(places.yards().map((p) => p.id), [y.id]);
+
+    const s = places.create({ name: 'Sergeli', ...SITE }, { id: 1 });
+    await places.queue;
+    assert.equal(s.yard, false, 'a place is not a yard unless the owner says so');
+    assert.equal(places.yardAt(SITE.lat, SITE.lng), null, 'a named place is not a yard');
+    assert.throws(() => places.update(s.id, { yard: 'yes' }), /yard/);
+    places.update(s.id, { name: 'Sergeli 2' });
+    assert.equal(told.length, 1, 'not told when no yard changed');
+
+    places.update(y.id, { radiusM: 300 });
+    await places.queue;
+    assert.equal(told.length, 2, 'a yard grown: trips are worked out again');
+    const back = places.update(y.id, { yard: false });
+    await places.queue;
+    assert.equal(told.length, 3);
+    assert.deepEqual([back.yard, back.countsTrip], [false, false], 'no longer a yard, still no reys until the owner says');
+    assert.equal(places.yardAt(FAR.lat, FAR.lng), null);
+    places.update(y.id, { yard: true });
+    await places.queue;
+    places.remove(y.id);
+    assert.equal(told.length, 5, 'and when a yard is removed');
+    assert.deepEqual(places.yards(), []);
+  } finally { bus.off('yards', on); }
+});
+
+test('/hovli: trucks at each yard, the main one and a place marked as a yard, each since it came', async () => {
+  const { Reports } = require('../src/reports');
+  const { h, places, stay } = setup();
+  const now = Date.now(), came = now - 40 * MIN;
+  stay(1, came, 40, FAR);
+  const y = places.create({ name: 'TBB Hovli-2', ...FAR, yard: true }, { id: 1 });
+  await places.queue;
+  const live = new Map([
+    [1, { id: 1, status: 'stopped', recordTime: now, ...FAR }],
+    [2, { id: 2, status: 'stopped', recordTime: now, inYard: true, lat: config.yard.lat, lng: config.yard.lng }],
+  ]);
+  const poller = { live, openVisit: new Map([[2, { enter_t: now - 2 * 3600e3 }]]) };
+  const yard = () => new Reports({ h, poller, places, config, log: {} }).yard(now).split('\n');
+  const lines = yard();
+  assert.match(lines[0], /Hovlida — 2 ta/);
+  const at = (s) => lines.findIndex((l) => l.includes(s));
+  assert.equal(lines[at('<i>TBB Hovli-2</i>') + 1], `• <b>A</b> — ${T.hmOn(came, now)} dan beri`, 'since its visit there began');
+  assert.equal(lines[at(`<i>${config.yard.name}</i>`) + 1], `• <b>B</b> — ${T.hmOn(now - 2 * 3600e3, now)} dan beri`);
+  assert.match(lines.join('\n'), /Tashqarida — 0 ta/);
+
+  places.remove(y.id);
+  const one = yard();
+  assert.match(one[0], /Hovlida — 1 ta/, 'not a yard any more: A is out');
+  assert.equal(one.filter((l) => l.startsWith('<i>')).length, 0, 'one yard: no headings, as before');
+  assert.ok(one.some((l) => l.startsWith('• <b>A</b> — turibdi')));
 });

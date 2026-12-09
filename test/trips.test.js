@@ -101,6 +101,21 @@ test('the visit it was already in when first seen has no real entry time', () =>
   assert.deepEqual(passes, [{ t: T0 + HOUR, dir: 'out', src: 'gps' }]);
 });
 
+test('real, since 30 Nov: driving through the main yard\'s circle in under 3 min is not coming back', () => {
+  const visits = [
+    { enter_t: T0 - HOUR, exit_t: T0, approx: 1, yard: 'p9' }, // TBB Hovli-2
+    { enter_t: T0 + 5 * MIN, exit_t: T0 + 6 * MIN, approx: 0 }, // through the main yard on the way out
+    { enter_t: T0 + 3 * HOUR, exit_t: null, approx: 0, yard: 'p9' },
+  ];
+  assert.deepEqual(gpsPasses(visits), [{ t: T0, dir: 'out', src: 'gps', yard: 'p9' }, { t: T0 + 3 * HOUR, dir: 'in', src: 'gps', yard: 'p9' }]);
+  assert.equal(gpsPasses(visits, [T0 + 5.5 * MIN]).length, 4, 'a camera saw it at the gate: it did come in');
+});
+
+test('leaving one yard and reaching the other within minutes is not a wobble at the edge', () => {
+  const visits = [{ enter_t: T0 - HOUR, exit_t: T0, approx: 1 }, { enter_t: T0 + 6 * MIN, exit_t: null, approx: 0, yard: 'p9' }];
+  assert.deepEqual(gpsPasses(visits), [{ t: T0, dir: 'out', src: 'gps' }, { t: T0 + 6 * MIN, dir: 'in', src: 'gps', yard: 'p9' }]);
+});
+
 // --- km and stops --------------------------------------------------------------------------------------
 
 test('km: a move partly inside counts for its share; none known is null, not zero', () => {
@@ -140,7 +155,8 @@ function setup({ gpsImpl = null } = {}) {
   const visit = (vid, enter, exit = null, approx = 0) => h.run('INSERT INTO yard_visits (vehicle_id, enter_t, exit_t, approx) VALUES (?, ?, ?, ?)', vid, enter, exit, approx);
   const pos = (vid, t, p, status = 'stopped') => h.run('INSERT OR IGNORE INTO positions (vehicle_id, t, lat, lng, speed, course, status) VALUES (?, ?, ?, ?, 0, 0, ?)', vid, t, p.lat, p.lng, status);
   const seg = (vid, kind, s, e, km, address = null) => h.run('INSERT INTO gps_segments (vehicle_id, start_t, kind, end_t, km, address) VALUES (?, ?, ?, ?, ?, ?)', vid, s, kind, e, km, address);
-  const places = { rows: [], at(lat, lng) { return this.rows.find((p) => Math.abs(p.lat - lat) < 0.002 && Math.abs(p.lng - lng) < 0.002) || null; } };
+  const places = { rows: [], at(lat, lng) { return this.rows.find((p) => Math.abs(p.lat - lat) < 0.002 && Math.abs(p.lng - lng) < 0.002) || null; },
+    yards() { return this.rows.filter((p) => p.yard); } };
   const trips = new Trips({ h, gps: gpsImpl, places, config: { yard: YARD }, log: {} });
   return { db, h, trips, places, event, visit, pos, seg };
 }
@@ -477,4 +493,46 @@ test('totals and the list of destinations', async () => {
   assert.equal(r.totals.avgDurationS, 3600);
   assert.equal(r.totals.fuelUsed, null, 'no sensor: unknown, not zero');
   assert.deepEqual(r.destinations, [{ name: null, placeId: null, address: 'Site', trips: 3, vehicles: 2, avgKm: 10, avgStayMin: 30 }]);
+});
+
+test('real, since 30 Nov: the fleet works from TBB Hovli-2, a place marked as a yard', async () => {
+  const s = setup();
+  const HOVLI2 = { lat: YARD.lat + 0.034, lng: YARD.lng }; // 3.8 km from the main yard
+  const MID = { lat: YARD.lat + 0.017, lng: YARD.lng };
+  const FUEL = { lat: YARD.lat + 0.06, lng: YARD.lng + 0.05 };
+  for (let t = T0 - 2 * HOUR; t <= T0; t += 20 * MIN) s.pos(1, t, HOVLI2);
+  s.pos(1, T0 + 5 * MIN, MID, 'moving');
+  s.visit(1, T0 + 10 * MIN, T0 + 11 * MIN); // through the main yard's circle on the way
+  s.seg(1, 'move', T0 + 5 * MIN, T0 + 30 * MIN, 8);
+  s.seg(1, 'stop', T0 + 30 * MIN, T0 + 90 * MIN, null, 'Site street');
+  s.pos(1, T0 + 31 * MIN, SITE);
+  s.seg(1, 'move', T0 + 90 * MIN, T0 + 100 * MIN, 2);
+  s.seg(1, 'stop', T0 + 100 * MIN, T0 + 4 * HOUR, null, 'Filling station street'); // waited longer at the filling station
+  s.pos(1, T0 + 101 * MIN, FUEL);
+  s.seg(1, 'move', T0 + 4 * HOUR, T0 + 5 * HOUR, 9);
+  s.pos(1, T0 + 5 * HOUR, HOVLI2);
+  s.pos(1, T0 + 6 * HOUR, HOVLI2);
+  // Then over to the main yard, with no stop between.
+  s.pos(1, T0 + 6 * HOUR + 5 * MIN, MID, 'moving');
+  s.seg(1, 'move', T0 + 6 * HOUR + 5 * MIN, T0 + 6 * HOUR + 10 * MIN, 4.1);
+  s.visit(1, T0 + 6 * HOUR + 10 * MIN);
+  s.places.rows = [
+    { id: 7, name: 'Sergeli', ...SITE, counts_trip: 1 },
+    { id: 8, name: 'Zapravka', ...FUEL, counts_trip: 0 },
+  ];
+  await s.trips.rebuild(0);
+  assert.equal(byDay(s).trips.filter((t) => t.startT != null).length, 0, 'with the main yard only, no trip starts');
+
+  s.places.rows.push({ id: 9, name: 'TBB Hovli-2', ...HOVLI2, radius_m: 150, counts_trip: 0, yard: 1 });
+  await s.trips.rebuild(0);
+  const all = byDay(s).trips;
+  assert.equal(all.length, 2);
+  const [move, trip] = all;
+  assert.deepEqual([trip.startT, trip.endT, trip.state, trip.near], [T0 + 5 * MIN, T0 + 5 * HOUR, 'done', false], 'one trip, from TBB Hovli-2 and back');
+  assert.equal(trip.destination.name, 'Sergeli', 'where it delivered, not the filling station it waited at longer');
+  assert.equal(trip.stops.find((x) => x.place?.id === 8).place.countsTrip, false);
+  assert.deepEqual([move.startT, move.endT, move.near, move.betweenYards], [T0 + 6 * HOUR + 5 * MIN, T0 + 6 * HOUR + 10 * MIN, true, true], 'from one yard to the other');
+  const day = T.dayOf(T0);
+  const shown = s.trips.list({ from: day, to: day });
+  assert.deepEqual([shown.trips.length, shown.nearCount, shown.totals.trips], [1, 1, 1], 'left out of the count unless asked for');
 });

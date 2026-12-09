@@ -45,8 +45,8 @@ export default {
       <div class="tiles" id="trTiles"></div>
       <section class="card"><div id="trTable"><div class="empty"><div class="spinner" style="margin:auto"></div></div></div></section>
       <section class="card no-print" id="trDest" hidden></section>
-      <p class="small muted no-print" style="margin:0">Reys hovlidan chiqqandan qaytib kelgangacha hisoblanadi: GPS bor bo'lsa uning vaqti, bo'lmasa kamera vaqti.
-        Shu sababli "Transportlar" bo'limidagi reys soni (faqat kameralar bo'yicha) bundan farq qilishi mumkin. ≈ — taxminiy masofa: GPS hisoboti hali kelmagan.</p>
+      <p class="small muted no-print" style="margin:0">Reys hovlilardan biridan chiqqandan hovliga qaytib kelgangacha hisoblanadi: GPS bor bo'lsa uning vaqti, bo'lmasa kamera vaqti.
+        Boshqa bo'limlarda reys — nomi berilgan joyga borish (GPS bo'yicha, Telegram hisobotidagidek), shu sababli soni bundan farq qilishi mumkin. ≈ — taxminiy masofa: GPS hisoboti hali kelmagan.</p>
     </div>`);
 
     const table = $('#trTable', main);
@@ -68,7 +68,7 @@ export default {
       return t.state === 'open' ? html`<span class="pill info">Yo'lda</span>` : html`<span class="muted">qayd etilmagan</span>`;
     };
     const destCell = (t) => {
-      if (t.near) return html`<span class="pill">Hovli yonida</span>`;
+      if (t.near) return html`<span class="pill">${t.betweenYards ? 'Hovlidan hovliga' : 'Hovli yonida'}</span>`;
       if (!t.destination) return t.state === 'done' ? html`<span class="muted">to'xtamagan</span>` : html`<span class="muted">—</span>`;
       const d = t.destination;
       return html`${d.name ? html`<b>${d.name}</b>` : html`<span>${destText(d)}</span>`} <span class="muted small nowrap">${dur(d.seconds)}</span>`;
@@ -81,7 +81,7 @@ export default {
         <div class="tile"><span class="tile-label">Masofa</span><span class="tile-value">${num(x.km, 0)}</span><span class="tile-sub">km</span></div>
         <div class="tile"><span class="tile-label">O'rtacha reys</span><span class="tile-value">${x.avgDurationS != null ? dur(x.avgDurationS) : '—'}</span><span class="tile-sub">${x.complete ?? 0} ta to'liq reys</span></div>
         <div class="tile"><span class="tile-label">Yoqilg'i</span><span class="tile-value">${x.fuelUsed != null ? num(x.fuelUsed, 0) : '—'}</span><span class="tile-sub">L, datchigi borlar</span></div>`);
-      $('#trNearText', main).textContent = `Hovli yonidagilar ham (${nearCount})`;
+      $('#trNearText', main).textContent = `Hovli yonidagi va hovlidan hovliga ham (${nearCount})`;
       setHtml(table, trips.length ? html`<div class="table-wrap"><table class="table" id="trRows">
         <thead><tr><th>Transport</th>${manyDays() ? html`<th>Kun</th>` : ''}<th>Chiqdi</th><th>Qaytdi</th><th class="num tr-m-hide">Vaqt</th><th class="num">Km</th><th class="num tr-m-hide">Yoqilg'i, L</th><th>Qayerga</th></tr></thead>
         <tbody>${trips.map((t) => html`<tr class="clickable${t.near ? ' muted' : ''}" data-id="${t.id}" data-state="${t.state}" tabindex="0">
@@ -140,7 +140,7 @@ export default {
             ${t.fuelUsed != null ? html`<dt>Yoqilg'i</dt><dd>${num(t.fuelUsed, 1)} L</dd>` : ''}
             ${t.refuelL > 0 ? html`<dt>Quyildi</dt><dd>${num(t.refuelL, 1)} L</dd>` : ''}
             ${t.drainL > 0 ? html`<dt>To'kildi</dt><dd class="warn-cell">${num(t.drainL, 1)} L</dd>` : ''}
-            ${t.near ? html`<dt>Eslatma</dt><dd>Hovli yonida qolgan: yetkazib berish emas</dd>` : ''}
+            ${t.near ? html`<dt>Eslatma</dt><dd>${t.betweenYards ? "Bir hovlidan ikkinchisiga o'tgan" : 'Hovli yonida qolgan'}: yetkazib berish emas</dd>` : ''}
           </dl>
           ${stops.length ? html`<h4 class="tr-side">To'xtashlar</h4><div class="table-wrap"><table class="table" id="trStops"><tbody>${stops.map((s) => html`<tr><td class="nowrap">${hm(s.startT)}–${hm(s.endT)}</td><td class="num nowrap">${dur(s.seconds)}</td><td>${s.place ? html`<b>${s.place.name}</b>` : shortAddress(s.address) || "Manzil noma'lum"}</td></tr>`)}</tbody></table></div>` : ''}
           <div class="grid grid-2 tr-photos">${side('Chiqish kamerasi', evOut)}${side('Kirish kamerasi', evIn)}</div>`,
@@ -165,7 +165,7 @@ export default {
       return downloadCsv(`reyslar_${range.from}_${range.to}.csv`,
         ['Kun', 'Transport', 'GPS nomi', 'Chiqdi', 'Qaytdi', 'Vaqt, daq', 'Km', "Yoqilg'i, L", 'Quyildi, L', "To'kildi, L", 'Qayerga', 'Turish, daq', 'Holat'],
         data.trips.map((t) => [t.day, t.label, t.gpsName, t.startT ? when(t.startT) : '', t.endT ? when(t.endT) : '', t.durationS != null ? Math.round(t.durationS / 60) : '', dec(t.km), dec(t.fuelUsed), dec(t.refuelL), dec(t.drainL),
-          destText(t.destination), t.destination ? Math.round(t.destination.seconds / 60) : '', t.near ? 'Hovli yonida' : { done: "To'liq", open: "Yo'lda", no_exit: 'Chiqishi qayd etilmagan', no_return: 'Qaytishi qayd etilmagan' }[t.state]]));
+          destText(t.destination), t.destination ? Math.round(t.destination.seconds / 60) : '', t.near ? (t.betweenYards ? 'Hovlidan hovliga' : 'Hovli yonida') : { done: "To'liq", open: "Yo'lda", no_exit: 'Chiqishi qayd etilmagan', no_return: 'Qaytishi qayd etilmagan' }[t.state]]));
     });
     const onRow = (e) => { const r = e.target.closest('tr[data-id]'); if (r) openTrip(Number(r.dataset.id)).catch(toastError); };
     table.addEventListener('click', onRow);

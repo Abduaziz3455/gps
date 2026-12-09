@@ -40,7 +40,7 @@ export default {
           <span class="tg-rep-nums"><span><b>${x.trips}</b> reys</span><span><b>${num(x.km)}</b> km</span>${x.fuelUsed != null ? html`<span><b>${num(x.fuelUsed)}</b> L</span>` : ''}</span>
           ${x.refuelL || x.drainL ? html`<span class="small">${x.refuelL ? `⛽ +${num(x.refuelL)} L ` : ''}${x.drainL ? html`<b class="bad-text">⚠️ −${num(x.drainL)} L to'kildi</b>` : ''}</span>` : ''}
         </a>`)}</div>` : html`<div class="tg-empty">Harakat qayd etilmagan</div>`}
-        <p class="small muted tg-note">km va yoqilg'i GPS bo'yicha, reyslar kamera bo'yicha.</p>`);
+        <p class="small muted tg-note">Hammasi GPS bo'yicha. Reys — nomi berilgan joyga borish.</p>`);
     };
     await load();
     wireSeg(host, (v) => { period = v; history.replaceState(null, '', `#/hisobot${v === 'bugun' ? '' : `?p=${v}`}`); load().catch(toastError); });

@@ -69,13 +69,13 @@ export default {
     }
 
     function rowHtml(v) {
-      const meta = v.status === 'offline' ? `Oxirgi signal: ${ago(v.recordTime)}` : (v.inYard ? 'Hovlida' : placeAt(v.lat, v.lng)?.name || (v.address || '').split(',').slice(0, 2).join(','));
+      const meta = v.status === 'offline' ? `Oxirgi signal: ${ago(v.recordTime)}` : (v.inYard ? 'Hovlida' : v.yard || placeAt(v.lat, v.lng)?.name || (v.address || '').split(',').slice(0, 2).join(','));
       return html`<button class="vrow ${v.status}" role="option" data-id="${v.id}" aria-selected="${selected === v.id}">
         <span class="vicon">${typeIcon(v.type)}</span>
         <span class="vname">${v.label}</span>
         <span class="vmeta">${statusHtml(v.status)} · ${meta}</span>
         <span class="vright">
-          ${v.status === 'moving' ? html`<span class="speed">${Math.round(v.speed)} km/s</span>` : v.inYard ? html`<span class="yard-tag">Hovlida</span>` : ''}
+          ${v.status === 'moving' ? html`<span class="speed">${Math.round(v.speed)} km/s</span>` : v.yard ? html`<span class="yard-tag">Hovlida</span>` : ''}
           <span>${v.today.trips} reys · ${num(v.today.km)} km</span>
         </span></button>`;
     }
@@ -101,7 +101,7 @@ export default {
           <button class="icon-btn" id="dClose" aria-label="Yopish">${icon('close')}</button>
         </div>
         <div class="drawer-body">
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${statusHtml(v.status)}${v.inYard ? html`<span class="yard-tag">Hovlida</span>` : ''}
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${statusHtml(v.status)}${v.yard ? html`<span class="yard-tag">Hovlida</span>` : ''}
             ${v.status === 'moving' ? html`<span class="pill info">${Math.round(v.speed)} km/soat</span>` : ''}</div>
           <dl class="kv">
             ${place ? html`<dt>Joy</dt><dd><b>${place.name}</b></dd>` : ''}

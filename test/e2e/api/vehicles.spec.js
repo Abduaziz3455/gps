@@ -1,6 +1,6 @@
 'use strict';
 const { test, expect } = require('../support/fixtures');
-const { FLEET, tashkentDay, addDays, dayStart } = require('../support/seed');
+const { FLEET, reys, tashkentDay, addDays, dayStart } = require('../support/seed');
 
 const V = FLEET.fuel;
 const live = async (c, id) => (await c.get('/api/vehicles')).data.find((v) => v.id === id);
@@ -241,9 +241,16 @@ test.describe('track, days, events, stops', () => {
     expect([...data.map((d) => d.day)].sort()).toEqual(data.map((d) => d.day));
   });
 
-  test('days: a trip count is the larger of exits and entries (the exit camera misses plates)', async ({ dispatcher }) => {
-    const { data } = await dispatcher.get(`/api/vehicles/${V}/days?from=${addDays(tashkentDay(), -13)}&to=${YESTERDAY()}`);
-    for (const d of data) expect(d.trips).toBe(Math.max(d.tripsOut, d.tripsIn));
+  test("days: reys are GPS visits to named places, the camera's passes apart", async ({ dispatcher, server }) => {
+    const day = addDays(tashkentDay(), -3);
+    const before = (await dispatcher.get(`/api/vehicles/${V}/days?from=${day}&to=${day}`)).data[0];
+    const v = reys(server, V, dayStart(day) + 9 * 3600e3, 2);
+    const no = reys(server, V, dayStart(day) + 15 * 3600e3, 1, { countsTrip: 0 });
+    try {
+      const d = (await dispatcher.get(`/api/vehicles/${V}/days?from=${day}&to=${day}`)).data[0];
+      expect(d.trips, 'two more, and a place that is no reys left out').toBe(before.trips + 2);
+      expect([d.tripsOut, d.tripsIn]).toEqual([before.tripsOut, before.tripsIn]);
+    } finally { v.done(); no.done(); }
   });
 
   test('events: gate passes, fuel and alerts of that vehicle only', async ({ dispatcher }) => {

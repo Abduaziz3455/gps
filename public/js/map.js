@@ -19,68 +19,176 @@ const WORK_AREA_M = 120_000; // trucks further from the yard than this don't set
 const NEAR_ZOOM = 16; // from here parked trucks are far enough apart to show their labels
 const YARD_MIN_RADIUS_PX = 24; // the marker keeps the yard this big on screen; 150 m is about 5 px at city zoom
 
-/** The yard's true area, plus a marker that keeps it findable, and its name over the trucks, at any zoom. */
+/** The yard's true area, plus a marker that keeps it findable, and its name over the trucks, at any zoom. Where the name
+ * goes, above its mark or beside it, is worked out with the places' names (drawPlaces). */
 function drawYard(map, yard) {
   const at = [yard.lat, yard.lng];
-  L.circle(at, { radius: yard.radiusM, className: 'yard-area', interactive: false }).addTo(map);
+  const area = L.circle(at, { radius: yard.radiusM, className: 'yard-area', interactive: false }).addTo(map);
   const pin = (html, zIndexOffset) => L.marker(at, { icon: L.divIcon({ className: '', iconSize: [0, 0], html }), interactive: false, keyboard: false, zIndexOffset }).addTo(map);
   const halo = pin('<div class="yard-mark"><div class="yard-halo"></div></div>', -1000);
-  const label = pin(`<div class="yard-mark"><div class="yard-label">${icon('home')}<span>${esc(yard.name)}</span></div></div>`, 900);
+  const label = pin(`<div class="yard-mark"><div class="yard-label">${icon('home')}<span>${esc(yard.name)}</span><span class="mark-more" hidden></span></div></div>`, 900);
   const update = () => {
     const centre = map.latLngToContainerPoint(at);
     const edge = map.latLngToContainerPoint([yard.lat + yard.radiusM / 111320, yard.lng]);
     const r = Math.abs(centre.y - edge.y);
+    // Smaller than its mark: the mark alone, with a dot in the middle, not a circle inside a circle.
     halo.getElement().querySelector('.yard-halo').hidden = r >= YARD_MIN_RADIUS_PX;
+    area.getElement()?.classList.toggle('is-tiny', r < YARD_MIN_RADIUS_PX);
     label.getElement().querySelector('.yard-label').style.setProperty('--yard-r', `${Math.max(r, YARD_MIN_RADIUS_PX)}px`);
   };
   map.on('zoomend', update);
   update();
+  return { lat: yard.lat, lng: yard.lng, radiusM: yard.radiusM, label: () => label.getElement()?.querySelector('.yard-label') };
 }
 
 const PLACE_MIN_RADIUS_PX = 12; // like the yard: a small mark keeps a place findable when its true area is a few pixels
+const SIDES = ['above', 'below', 'right', 'left']; // where a name may go around its mark, in this order
+const GROUP_MAX_ZOOM = 18;
+
+/** The box of a name w × h on one side of a mark of radius m at point c, `gap` from the mark. */
+function sideBox(side, c, m, w, h, gap) {
+  const g = m + gap;
+  if (side === 'above') return { l: c.x - w / 2, r: c.x + w / 2, t: c.y - g - h, b: c.y - g };
+  if (side === 'below') return { l: c.x - w / 2, r: c.x + w / 2, t: c.y + g, b: c.y + g + h };
+  if (side === 'right') return { l: c.x + g, r: c.x + g + w, t: c.y - h / 2, b: c.y + h / 2 };
+  return { l: c.x - g - w, r: c.x - g, t: c.y - h / 2, b: c.y + h / 2 };
+}
+const boxesHit = (a, b) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
 
 /**
- * Named places, drawn like the yard in a passive colour, in their own layer under every truck. A name that would land on
- * another name or on the yard's steps aside until zoomed in. The owner taps a name to change the place.
+ * Named places, drawn like the yard in a passive colour, in their own layer under every truck. A place marked as a yard
+ * (TBB Hovli-2) is in the yard's colour. The owner taps a name to change the place.
+ *
+ * Zoomed out, places whose marks would sit on each other (a ring inside a ring) fold into one: the first of them, with
+ * "+N" by its name; tapping it zooms in until they come apart. So does a ring with no room for its name on another
+ * place's circle. The yards never fold away. Order: the yard, the yards,
+ * places that count as reys, the rest; the larger first.
+ *
+ * Names never cover each other or the middle of another mark: each goes above its mark, else below, right or left,
+ * whichever is free; only with no side free does it wait until zoomed in. The yard's name is always shown. Worked out
+ * in layer points on each zoom, so a pan moves nothing; the yard's name's box is left on the map for the trucks' labels
+ * (`map.yardLabelBox`).
  */
-function drawPlaces(map, host, editable = true) {
+function drawPlaces(map, host, editable = true, yardMark = null) {
   map.createPane('places');
   const group = L.layerGroup().addTo(map);
   let items = [];
+  const yardSize = {};
+  let yardFolded = [];
+  const pxRadius = (lat, lng, metres) => {
+    const c = map.latLngToLayerPoint([lat, lng]);
+    return { c, r: Math.abs(c.y - map.latLngToLayerPoint([lat + metres / 111320, lng]).y) };
+  };
+  /** Sizes as drawn, read once without a "+N" (a hidden name has none: the last one known, or a guess, is used). */
+  const measure = (size, el, guessW, guessH) => {
+    if (!size.w && el && !el.hidden && el.offsetWidth) { size.w = el.offsetWidth; size.h = el.offsetHeight; }
+    return size.w ? size : { w: guessW, h: guessH };
+  };
+  /** Close enough that the places folded here come apart. */
+  const zoomInto = (lead, folded) => {
+    const pts = [lead, ...folded].map((x) => L.latLng(x.lat, x.lng));
+    const b = L.latLngBounds(pts);
+    const z = Math.min(GROUP_MAX_ZOOM, Math.max(map.getZoom() + 1, map.getBoundsZoom(b, false, L.point(120, 120))));
+    map.setView(b.getCenter(), z);
+  };
+  const yardEl0 = yardMark?.label();
+  if (yardEl0) {
+    L.DomEvent.on(yardEl0, 'click', (ev) => {
+      if (!yardFolded.length) return;
+      L.DomEvent.stop(ev);
+      zoomInto(yardMark, yardFolded);
+    });
+  }
   const update = () => {
-    const placed = [];
-    const yard = state.me?.yard;
-    if (yard) {
-      const y = map.latLngToContainerPoint([yard.lat, yard.lng]);
-      const w = yard.name.length * 7 + 34;
-      placed.push({ l: y.x - w / 2, r: y.x + w / 2, t: y.y - YARD_MIN_RADIUS_PX - 30, b: y.y - YARD_MIN_RADIUS_PX - 3 });
+    // Read: where each mark is, and its name's size.
+    const entries = [];
+    const yardEl = yardMark?.label();
+    if (yardEl) {
+      const { c, r } = pxRadius(yardMark.lat, yardMark.lng, yardMark.radiusM);
+      const { w, h } = measure(yardSize, yardEl, (state.me?.yard?.name || '').length * 7 + 34, 24);
+      entries.push({ el: yardEl, place: yardMark, c, m: Math.max(r, YARD_MIN_RADIUS_PX), keep: YARD_MIN_RADIUS_PX, w, h, gap: 5, always: true, home: true });
     }
-    for (const { p, marker } of items) {
-      const root = marker.getElement();
+    for (const it of items) {
+      const root = it.marker.getElement();
       const label = root?.querySelector('.place-label');
       if (!label) continue;
-      const c = map.latLngToContainerPoint([p.lat, p.lng]);
-      const edge = map.latLngToContainerPoint([p.lat + p.radiusM / 111320, p.lng]);
-      const r = Math.abs(c.y - edge.y);
-      const shown = Math.max(r, PLACE_MIN_RADIUS_PX);
-      const w = p.name.length * 6.6 + 34;
-      const box = { l: c.x - w / 2, r: c.x + w / 2, t: c.y - shown - 27, b: c.y - shown - 3 };
-      const hide = placed.some((o) => box.l < o.r && o.l < box.r && box.t < o.b && o.t < box.b);
-      label.hidden = hide;
-      label.style.setProperty('--place-r', `${shown}px`);
-      root.querySelector('.place-halo').hidden = r >= PLACE_MIN_RADIUS_PX;
-      if (!hide) placed.push(box);
+      const { c, r } = pxRadius(it.p.lat, it.p.lng, it.p.radiusM);
+      const { w, h } = measure(it.size, label, it.p.name.length * 6.6 + 34, it.p.yard ? 24 : 22);
+      entries.push({ it, el: label, root, place: it.p, c, r, m: Math.max(r, PLACE_MIN_RADIUS_PX), keep: PLACE_MIN_RADIUS_PX, w, h, gap: 4, home: !!it.p.yard });
+    }
+    const dist = (a, b) => Math.hypot(a.c.x - b.c.x, a.c.y - b.c.y);
+    const mid = (e) => Math.min(e.m, e.keep);
+    const fold = (e, into) => { for (const f of [e, ...e.folded]) { f.into = into; into.folded.push(f); } e.folded = []; };
+    // Fold: a mark whose middle would touch an earlier one's goes into it.
+    let leads = [];
+    for (const e of entries) {
+      e.folded = [];
+      const into = e.home ? null : leads.find((l) => dist(l, e) < mid(l) + mid(e));
+      if (into) fold(e, into); else leads.push(e);
+    }
+    // Names: a free side for each, the middles of the marks shown kept clear.
+    const layout = () => {
+      const marks = leads.map((e) => { const k = mid(e); return { e, box: { l: e.c.x - k, r: e.c.x + k, t: e.c.y - k, b: e.c.y + k } }; });
+      const placed = [];
+      map.yardLabelBox = null;
+      for (const e of leads) {
+        const w = e.w + (e.folded.length ? 14 + 7 * String(e.folded.length).length : 0);
+        const free = (box) => !placed.some((o) => boxesHit(box, o)) && !marks.some((k) => k.e !== e && boxesHit(box, k.box));
+        e.side = SIDES.find((s) => free(sideBox(s, e.c, e.m, w, e.h, e.gap))) || (e.always ? 'above' : null);
+        if (!e.side) continue;
+        const box = sideBox(e.side, e.c, e.m, w, e.h, e.gap);
+        placed.push(box);
+        if (e.always) map.yardLabelBox = box;
+      }
+    };
+    // A mark left with no room for its name, on the circle of a place whose name is shown, goes into that place too
+    // (a site on the edge of a quarry's 2 km circle): "+1" says something is there. Then the names again, the "+N" taking room.
+    for (let pass = 0; pass < 3; pass++) {
+      layout();
+      let moved = false;
+      for (const e of leads.filter((x) => !x.side && !x.home)) {
+        const host = leads.filter((l) => l !== e && l.side && !l.into && dist(l, e) < l.m + mid(e)).sort((a, b) => dist(a, e) - dist(b, e))[0];
+        if (host) { fold(e, host); moved = true; }
+      }
+      if (!moved) break;
+      leads = leads.filter((e) => !e.into);
+    }
+    // Write.
+    for (const e of entries) {
+      const shown = !e.into && !!e.side;
+      e.el.hidden = !shown;
+      if (shown) e.el.dataset.side = e.side;
+      const more = e.el.querySelector('.mark-more');
+      const n = e.into ? 0 : e.folded.length;
+      more.hidden = !n;
+      more.textContent = n ? `+${n}` : '';
+      e.el.parentElement.classList.toggle('is-group', n > 0);
+      if (e.always) { yardFolded = e.folded.map((f) => f.place); continue; }
+      e.it.folded = n ? e.folded.map((f) => f.place) : null;
+      e.el.parentElement.classList.toggle('is-folded', !!e.into);
+      e.el.style.setProperty('--place-r', `${e.m}px`);
+      e.root.querySelector('.place-halo').hidden = !!e.into || e.r >= PLACE_MIN_RADIUS_PX;
+      const area = e.it.circle.getElement();
+      area?.classList.toggle('is-tiny', e.r < PLACE_MIN_RADIUS_PX);
+      area?.classList.toggle('is-folded', !!e.into);
     }
   };
+  const order = (a, b) => Number(!!b.yard) - Number(!!a.yard) || Number(b.countsTrip !== false) - Number(a.countsTrip !== false) || b.radiusM - a.radiusM || a.id - b.id;
   const redraw = () => {
     group.clearLayers();
     const owner = state.isOwner && editable;
-    items = state.places.map((p) => {
-      L.circle([p.lat, p.lng], { radius: p.radiusM, className: 'place-area named', interactive: false }).addTo(group);
-      const marker = L.marker([p.lat, p.lng], { pane: 'places', interactive: owner, keyboard: false, icon: L.divIcon({ className: '', iconSize: [0, 0],
-        html: `<div class="place-mark${owner ? ' can-edit' : ''}"><div class="place-halo"></div><div class="place-label named">${icon('pin')}<span>${esc(p.name)}</span></div></div>` }) }).addTo(group);
-      if (owner) marker.on('click', () => placePanel({ host, map, lat: p.lat, lng: p.lng, place: p }));
-      return { p, marker };
+    items = [...state.places].sort(order).map((p) => {
+      const yard = p.yard ? ' is-yard' : '';
+      const circle = L.circle([p.lat, p.lng], { radius: p.radiusM, className: `place-area named${yard}`, interactive: false }).addTo(group);
+      // Interactive for everyone: a folded group zooms in for anyone; only the owner's taps on a single place edit it.
+      const marker = L.marker([p.lat, p.lng], { pane: 'places', interactive: true, keyboard: false, icon: L.divIcon({ className: '', iconSize: [0, 0],
+        html: `<div class="place-mark${yard}${owner ? ' can-edit' : ''}"><div class="place-halo"></div><div class="place-label named">${icon(p.yard ? 'home' : 'pin')}<span class="place-name">${esc(p.name)}</span><span class="mark-more" hidden></span></div></div>` }) }).addTo(group);
+      const it = { p, marker, circle, size: {}, folded: null };
+      marker.on('click', () => {
+        if (it.folded) zoomInto(p, it.folded);
+        else if (owner) placePanel({ host, map, lat: p.lat, lng: p.lng, place: p });
+      });
+      return it;
     });
     update();
   };
@@ -107,8 +215,8 @@ export function createMap(node, { center, zoom = 12, editPlaces = true } = {}) {
   });
   const setTiles = () => node.classList.toggle('map-dark', isDark());
   setTiles();
-  if (yard) drawYard(map, yard);
-  const offPlaces = drawPlaces(map, node.parentElement, editPlaces);
+  const yardMark = yard ? drawYard(map, yard) : null;
+  const offPlaces = drawPlaces(map, node.parentElement, editPlaces, yardMark);
   const setZoom = () => node.classList.toggle('map-near', map.getZoom() >= NEAR_ZOOM);
   map.on('zoomend', setZoom);
   setZoom();
@@ -206,11 +314,10 @@ export class VehicleLayer {
     }
     items.sort((a, b) => a.rank - b.rank);
     const placed = [];
-    const yard = state.me?.yard;
-    if (yard) {
-      const y = this.map.latLngToContainerPoint([yard.lat, yard.lng]);
-      const w = yard.name.length * 7 + 34;
-      placed.push({ l: y.x - w / 2, r: y.x + w / 2, t: y.y - YARD_MIN_RADIUS_PX - 30, b: y.y - YARD_MIN_RADIUS_PX - 3 });
+    const yb = this.map.yardLabelBox; // in layer points, wherever drawPlaces put the yard's name
+    if (yb) {
+      const o = this.map.layerPointToContainerPoint([0, 0]);
+      placed.push({ l: yb.l + o.x, r: yb.r + o.x, t: yb.t + o.y, b: yb.b + o.y });
     }
     const body = (i) => BODY_R[i.v.status] || 10;
     for (const i of items) {

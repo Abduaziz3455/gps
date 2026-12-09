@@ -18,7 +18,9 @@ class Poller {
     this.gps = gps;
     this.cfg = config;
     this.log = log;
-    this.live = new Map(); // vehicleId -> normalized last data (+ inYard)
+    this.live = new Map(); // vehicleId -> normalized last data (+ inYard, yard)
+    // The yard places (src/places.js): (lat, lng) -> the yard place there or null. `inYard` stays the main yard alone, where the
+    // gate cameras are (yard_visits, matching a camera pass); `yard` is the name of any yard the truck is in, for people.
     this.lastSample = new Map(); // vehicleId -> {t, lat, lng, status}
     this.openVisit = new Map(); // vehicleId -> {id, enter_t}
     this.vehiclesLoadedAt = 0;
@@ -70,6 +72,12 @@ class Poller {
     return haversineM(p.lat, p.lng, y.lat, y.lng) <= y.radiusM;
   }
 
+  /** The name of the yard the truck is in (the main one or a place marked as a yard), or null. */
+  yardName(p) {
+    if (p.inYard) return this.cfg.yard.name;
+    return this.yardAt?.(p.lat, p.lng)?.name ?? null;
+  }
+
   async tick() {
     const now = Date.now();
     if (now - this.vehiclesLoadedAt >= VEHICLES_EVERY_MS || !this.vehicleIds().length) {
@@ -94,6 +102,7 @@ class Poller {
       const p = normalizeLast(row, Date.now(), offlineMs);
       if (!p) continue;
       p.inYard = this.inYard(p);
+      p.yard = this.yardName(p);
       const prev = this.live.get(p.id);
       this.live.set(p.id, p);
       if (!prev || prev.recordTime !== p.recordTime || prev.status !== p.status) changed.push(p);
