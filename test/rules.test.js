@@ -24,6 +24,7 @@ test('a long stop is told outside the yards only: a place marked as a yard is ho
   const places = new Places({ h, config, log: { warn(m) { throw new Error(m); } } });
   const HOVLI2 = { lat: 41.40, lng: 69.40 }, SITE = { lat: 41.31, lng: 69.28 };
   places.create({ name: 'TBB Hovli-2', ...HOVLI2, yard: true }, { id: 1 });
+  places.create({ name: 'Obyekt', ...SITE }, { id: 1 }); // a place nobody named has its own alert (test/unknownstops.test.js)
   await places.queue;
   const [wa] = config.rules.workHours.split('-').map(T.parseHm);
   const now = T.dayStart(T.today()) + (wa + 120) * 60e3; // two hours into the working day

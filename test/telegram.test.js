@@ -41,7 +41,8 @@ function fakeTelegram(t) {
       if (method === 'getMe') result = { id: 1, username: 'test_bot' };
       if (method === 'getUpdates') return setTimeout(() => res.end(JSON.stringify({ ok: true, result: [] })), 20);
       if (method === 'sendMessage') result = { message_id: 1 };
-      if (method === 'sendPhoto') result = { photo: [{ file_id: 'small' }, { file_id: `F${state.nextFile++}` }] };
+      if (method === 'sendPhoto') result = { message_id: 2, photo: [{ file_id: 'small' }, { file_id: `F${state.nextFile++}` }] };
+      if (method === 'sendLocation') result = { message_id: 3 };
       if (method === 'sendMediaGroup') result = JSON.parse(fields.media).map(() => ({ photo: [{ file_id: 'small' }, { file_id: `F${state.nextFile++}` }] }));
       if (method === 'getChat') result = { id: fields.chat_id, type: 'private', first_name: 'Ali' };
       res.end(JSON.stringify({ ok: true, result }));
@@ -55,7 +56,7 @@ function fakeTelegram(t) {
 
 const NOLOG = {};
 
-function rig(t, api, { chatIds = [], adminIds = ['100'], allVehicles = true, gps = null, reportTimes = ['22:00'], reportTo = 'groups', miniApp = false, places = null, analytics = { rollup: async () => {} } } = {}) {
+function rig(t, api, { chatIds = [], adminIds = ['100'], allVehicles = true, gps = null, reportTimes = ['22:00'], reportTo = 'groups', miniApp = false, places = null, analytics = { rollup: async () => {} }, tile = async () => { throw new Error('no tiles in tests'); } } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tg-'));
   const db = open(':memory:');
   const h = helpers(db);
@@ -81,7 +82,7 @@ function rig(t, api, { chatIds = [], adminIds = ['100'], allVehicles = true, gps
   gate = new Gate({ h, nvr, poller, config, tracker, plates, topView, log: NOLOG });
   const outbox = new Outbox({ h, log: NOLOG });
   const health = { addCheck() {}, summary: () => ({ problems: [] }) };
-  const telegram = new Telegram({ h, config, gate, gps, poller, analytics, places, health, outbox, log: NOLOG });
+  const telegram = new Telegram({ h, config, gate, gps, poller, analytics, places, health, outbox, tile, log: NOLOG });
   for (const [k, fn] of Object.entries(telegram.listeners)) bus.on(k, fn);
   t.after(() => {
     for (const [k, fn] of Object.entries(telegram.listeners)) bus.off(k, fn);
@@ -413,6 +414,69 @@ test('a caption reads like the old bot\'s', () => {
   assert.ok(!/Kirishi qayd/.test(unread), 'GPS knows when it arrived');
   assert.match(gateCaption({ t: t0, direction: 'in', plate: null, plateValid: false, vehicleId: null, gap: false }, null), /🚛 Raqamsiz mashina\n🚫 <b>GPS bo'yicha aniqlanmadi<\/b>/);
   assert.match(gateCaption({ t: t0, direction: 'in', plate: 'A<B', plateRaw: 'A<B', plateValid: false, vehicleId: null, gap: false }, null), /A&lt;B/, 'HTML is escaped');
+});
+
+test('a truck standing where nothing is named: the message with its buttons, the live location, the correction when it leaves', async (t) => {
+  const api = await fakeTelegram(t);
+  const r = rig(t, api, { chatIds: ['-500'], miniApp: true, places: { list: () => [] } });
+  r.telegram.bot.me = { username: 'test_bot' };
+  r.telegram.stops.start();
+  t.after(() => r.telegram.stops.stop());
+  const now = Date.now(), since = now - 25 * 60e3;
+  const data = { lat: 41.31, lng: 69.28, since, address: '9 Bog\' ko\'chasi, Ташкент, Узбекистан', near: { name: 'Obyekt', m: 620 }, from: null, others: [], quiet: true, leftAt: null };
+  const id = Number(r.h.run("INSERT INTO alerts (key, type, severity, vehicle_id, t, title, body, data) VALUES ('k1', 'unknown_stop', 'warning', 1, ?, 'x', '', ?)", now, JSON.stringify(data)).lastInsertRowid);
+  bus.emit('alert', { id, type: 'unknown_stop', vehicleId: 1, t: now, data });
+  await r.outbox.drain();
+
+  const [msg] = api.sent('sendMessage');
+  assert.equal(msg.fields.chat_id, '-500');
+  assert.match(msg.fields.text, /^⚠️ <b>Notanish joyda turibdi: 25 daqiqa<\/b>\n🚛 <b>85 450 KBA<\/b>\n/);
+  assert.match(msg.fields.text, /📍 9 Bog' ko'chasi \(eng yaqin joy: Obyekt, 620 m\)$/);
+  assert.equal(msg.fields.disable_notification, 'true', 'a night message makes no sound');
+  assert.deepEqual(JSON.parse(msg.fields.reply_markup).inline_keyboard, [
+    [{ text: '📡 Jonli kuzatish', callback_data: `live:${id}` }, { text: '🗺 Xaritada', url: 'https://t.me/test_bot?startapp=v1' }],
+    [{ text: '📍 Joyni nomlash', url: `https://tbb.example/#/joylar?lat=41.310000&lng=69.280000&alert=${id}` }],
+  ]);
+
+  // Someone in the group presses the live button.
+  r.poller.live.set(1, { id: 1, lat: 41.3101, lng: 69.2802, status: 'stopped', course: 0 });
+  await r.telegram.bot.press({ id: 'cq1', data: `live:${id}`, from: { id: 7 }, message: { message_id: 1, chat: { id: -500 } } });
+  const [loc] = api.sent('sendLocation');
+  assert.deepEqual([loc.fields.chat_id, loc.fields.latitude, loc.fields.longitude, loc.fields.live_period], ['-500', '41.3101', '69.2802', '3600']);
+  assert.equal(JSON.parse(loc.fields.reply_parameters).message_id, 1);
+  assert.match(api.sent('answerCallbackQuery')[0].fields.text, /85 450 KBA: 1 soat jonli/);
+  // Someone outside the connected chats presses it: told no, nothing sent.
+  await r.telegram.bot.press({ id: 'cq2', data: `live:${id}`, from: { id: 8 }, message: { message_id: 1, chat: { id: -600 } } });
+  assert.equal(api.sent('sendLocation').length, 1);
+
+  // The truck leaves: the message is corrected in place.
+  const left = { ...data, leftAt: now + 5 * 60e3 };
+  r.h.run('UPDATE alerts SET data = ? WHERE id = ?', JSON.stringify(left), id);
+  bus.emit('unknown_stop:left', { id, type: 'unknown_stop', vehicleId: 1, t: now, data: left });
+  await r.outbox.drain();
+  const [edit] = api.sent('editMessageText');
+  assert.deepEqual([edit.fields.chat_id, edit.fields.message_id], ['-500', '1']);
+  assert.match(edit.fields.text, /^✅ <b>Notanish joyda 30 daqiqa turdi<\/b>, \d\d:\d\d da ketdi/);
+  assert.ok(JSON.parse(edit.fields.reply_markup).inline_keyboard.length);
+});
+
+test('the bot asks Telegram for button presses too, and a press reaches its action', async (t) => {
+  const api = await fakeTelegram(t);
+  const r = rig(t, api, { chatIds: ['-500'] });
+  const pressed = [];
+  r.telegram.bot.action('probe', (c) => { pressed.push(c.args); return 'ok'; });
+  let given = false;
+  api.state.script = (method) => {
+    if (method !== 'getUpdates' || given) return null;
+    given = true;
+    return { ok: true, result: [{ update_id: 5, callback_query: { id: 'cq', data: 'probe:9', from: { id: 7 }, message: { message_id: 4, chat: { id: -500 } } } }] };
+  };
+  r.telegram.bot.start();
+  t.after(() => r.telegram.bot.stop());
+  for (let i = 0; i < 100 && !api.sent('answerCallbackQuery').length; i++) await new Promise((res) => { setTimeout(res, 20); });
+  assert.deepEqual(pressed, [['9']]);
+  assert.equal(api.sent('answerCallbackQuery')[0].fields.text, 'ok');
+  assert.deepEqual(JSON.parse(api.sent('getUpdates')[0].fields.allowed_updates), ['message', 'my_chat_member', 'callback_query']);
 });
 
 test('commands: who may do what', async (t) => {

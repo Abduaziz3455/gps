@@ -4,7 +4,9 @@ WORKDIR /app
 ENV NODE_ENV=production
 
 # ffmpeg reads the top view from the NVR's recording (src/cameras/topview.js).
-RUN apk add --no-cache ffmpeg
+# font-dejavu: the names on the track picture of a Telegram alert (src/trackmap.js). Alpine has no font of its own,
+# and sharp then draws every letter as an empty box.
+RUN apk add --no-cache ffmpeg font-dejavu
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force

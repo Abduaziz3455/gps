@@ -125,6 +125,8 @@ recordings at once. Each event's state is in `gate_events.top_view`, so a restar
 | `src/trips.js` | The trip record: passes into trips, km, stops, destination (section 6b) |
 | `src/platelinks.js` | The owner's decisions about plates no vehicle has, with the evidence for them (section 6c) |
 | `src/rules.js` | Alert rules (section 7) |
+| `src/unknownstops.js` | The rule for a truck standing where nothing is named (section 6d) |
+| `src/trackmap.js` | The picture of the way a truck came, drawn on map tiles, for that alert's Telegram message |
 | `src/push.js` | Web Push subscriptions, per-device preferences, delivery, dead-subscription cleanup |
 | `src/cameras/topview.js` | The photo with the load, from the recording (section 2a) |
 | `src/notify/outbox.js` | Durable delivery queue, per recipient. A new channel is one `register()` |
@@ -345,6 +347,44 @@ The suggestion comes from local records and stays quiet when unsure: which truck
 street at each pass (`gps_segments`, 90% of 10+ passes and 20 points ahead of the next truck). Checked on the 14 plates whose truck is known: 7 right, none wrong, 7 undecided. It found 10963DDA = 85 518 EBA (60 of 60, next 46).
 Some trackers only ever report "Ташкент", so "may have no tracker" is never stated as fact.
 
+## 6d. Standing where nothing is named
+
+"Notanish joyda turibdi": a truck that stays 20 min (`UNKNOWN_STOP_MINUTES`) within 150 m of one spot that is not a
+yard, not the main yard's street (500 m) and not within 100 m of a named place. The site's alert list, push and the
+Telegram recipients are told once; when the truck leaves, the alert gets the time and the Telegram message is corrected
+(`src/unknownstops.js`, `src/telegram/stops.js`). The owner asked for it on 10 Dec 2026 to see trucks going off their
+usual way.
+
+The rule was shaped on 37 days of the real fleet (4 Nov to 10 Dec 2026, 19 trucks, 3,864 stops of 5 min or more), then
+replayed minute by minute over the same positions:
+
+| Question | Measured | Decision |
+|---|---|---|
+| How many stops have no name | 608 of 3,864; 314 of them 20 min or longer, at 95 spots | Worth an alert, but not one per stop |
+| What are they | About half are several mixers at one spot on one day: a site not named yet. A mixer's delivery at a named site lasts 47 min (median; quarter under 27) | The first truck is told; the others at that spot that day are named in the message |
+| 20 min or longer | Per day, one message per spot: 4.6 at 20 min, 3.5 at 30, 2.9 at 45, 2.3 at 60. A lone mixer's stop is 15 min (median), 31 min at the third quartile | 20 min: ten minutes more saves one message a day and misses the short stops |
+| Will it stay that many | Of 170 messages, 72 were at a spot told about before; new spots came at 1.8 a day | Naming a spot from the message stops its messages: about 2 a day once that is done |
+| Just outside a circle | 21 messages within 400 m of a named circle, 14 of them within 100 m | 100 m around a named place counts as that place |
+| The excavator | 20 lone stops, 213 hours: it works at one site for days | Left out by vehicle type |
+| Nights | Trucks sleep in the yards on 380 of 412 nights; the others stood 20 min to 7 h at night | Checked day and night; outside `WORK_HOURS` the message makes no sound |
+| "Moving" while standing | A mixer turning at a site reports 5–8 km/h; a truck moving about one site shifts 100 m | Standing is staying within 150 m of the stop's centre, whatever the status says |
+
+Replayed with the finished module, the last 14 days gave 3.9 messages a day (55 in all, 12 at night), each closed with
+the time the truck left.
+
+The Telegram message carries a picture of the way the truck came (`src/trackmap.js`: map tiles joined by sharp, the
+track from the last named place with arrows, the named places around; the image needs a font, `font-dejavu` in the
+Dockerfile), then: how long and since when, the truck, its kind and driver, GoGPS's address with the nearest named
+place and its distance, where it came from and when it left there, and other trucks standing at the spot. Three buttons:
+
+- **📡 Jonli kuzatish**: the bot sends a Telegram live location under the message and moves it as the truck moves, for
+  an hour, at most every 20 s. Everyone in the chat sees it without an account. One per truck and chat.
+- **🗺 Xaritada**: the truck's day in the mini app (track, stops, where it is now); the site's map without the mini app.
+- **📍 Joyni nomlash**: the site's Joylar page at that point (`#/joylar?lat=&lng=`), with the form to name it for the owner.
+
+Buttons are the bot's first callback queries: `Bot.action(prefix, run)`, pressed by anyone in a connected chat and by
+admins. A long stop (section 7) is no longer raised where nothing is named: this alert says it sooner.
+
 ## 7. Alerts and push notifications
 
 | Rule | Default | Push |
@@ -353,7 +393,8 @@ Some trackers only ever report "Ташкент", so "may have no tracker" is nev
 | Fuel drain | any drain reported by GPS | always |
 | Speeding | > 80 km/h in 2 consecutive samples | yes |
 | No GPS signal | > 30 min for a vehicle active in the last 7 days | once per outage |
-| Long stop outside the yard | parked > 90 min outside the yards (the main one and places marked as yards), 06:00–22:00 | yes |
+| Long stop outside the yard | parked > 90 min at a named place that is not a yard, 06:00–22:00 (anywhere outside the yards when `UNKNOWN_STOP_MINUTES=0`) | yes |
+| Standing where nothing is named (section 6d) | 20 min outside the yards and every named place, day and night | yes, and Telegram |
 | System health (section 7a) | a problem lasting ~3 min; recovery with the period | everyone |
 
 Delivery is **Web Push** (VAPID): Chrome / Edge / Firefox on desktop and Android, and iPhone (iOS 16.4+) once

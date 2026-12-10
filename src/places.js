@@ -27,6 +27,7 @@ const REFRESH_EVERY_MS = 5 * 60e3;
 const REFRESH_WINDOW_MS = T.DAY; // records can arrive late, so the last day is always worked out again
 const M_PER_DEG = 111320;
 const NEAR_YARD_M = 500; // the plant's own street, where trucks queue (as in trips and the reports' camera check)
+const KNOWN_MARGIN_M = 100; // a truck this close to a place's circle is at that place (waiting at its gate)
 const UNNAMED_LOOKBACK_MS = 12 * 3600e3; // a truck standing since the evening before: that stop is not today's
 const UNNAMED_SPOT_M = 300; // one site: real mixers stood all over 350 x 200 m at one site on 2 Dec 2026
 const COMMON = {
@@ -191,6 +192,33 @@ class Places {
 
   /** The places marked as yards. */
   yards() { return this.rows.filter((p) => p.yard); }
+
+  /**
+   * Is this point somewhere known: the main yard and its street, or within 100 m of a named place (any kind)? Trucks
+   * wait at a site's gate just outside its circle: on 37 days of the real fleet, 14 of 21 stops just outside a circle
+   * were within 100 m of it. Returns the name, or null for a place nobody named.
+   */
+  known(lat, lng) {
+    const y = this.cfg.yard;
+    if (haversineM(lat, lng, y.lat, y.lng) <= NEAR_YARD_M) return y.name;
+    let best = null, bestD = Infinity;
+    for (const p of this.rows) {
+      const d = haversineM(lat, lng, p.lat, p.lng) - p.radius_m;
+      if (d <= KNOWN_MARGIN_M && d < bestD) { best = p; bestD = d; }
+    }
+    return best?.name ?? null;
+  }
+
+  /** The nearest named place or the main yard, with how far its edge is: {name, m}. */
+  nearest(lat, lng) {
+    const y = this.cfg.yard;
+    let best = { name: y.name, m: Math.max(0, haversineM(lat, lng, y.lat, y.lng) - y.radiusM) };
+    for (const p of this.rows) {
+      const m = Math.max(0, haversineM(lat, lng, p.lat, p.lng) - p.radius_m);
+      if (m < best.m) best = { name: p.name, m };
+    }
+    return { name: best.name, m: Math.round(best.m) };
+  }
 
   /** Spots to suggest: not the yard, not already named, not ignored. Worked out here, so naming one removes it at once. */
   common() {

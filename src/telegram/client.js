@@ -201,7 +201,7 @@ class TelegramClient {
 
   /** Long poll, kept short: a poll stuck on a bad connection is replaced after 35 s, not left waiting. */
   getUpdates(offset, timeoutS = 25) {
-    return this.call('getUpdates', { timeout: timeoutS, offset: offset ?? undefined, allowed_updates: ['message', 'my_chat_member'] }, { readTimeoutMs: (timeoutS + 10) * 1000, retries: 1 });
+    return this.call('getUpdates', { timeout: timeoutS, offset: offset ?? undefined, allowed_updates: ['message', 'my_chat_member', 'callback_query'] }, { readTimeoutMs: (timeoutS + 10) * 1000, retries: 1 });
   }
 
   setCommands(commands, scope = null) {
@@ -232,6 +232,40 @@ class TelegramClient {
     }
     const msgs = await this.call('sendMediaGroup', { chat_id: chatId, media }, { files: fileIds ? null : files, readTimeoutMs: 60e3 });
     return msgs.map(largest);
+  }
+
+  /** One photo with a caption and extra fields (buttons, no sound): `photo` is {name, data} to upload or a file id. Returns the message. */
+  sendPhoto(caption, photo, chatId, extra = {}) {
+    const fields = { chat_id: chatId, caption, parse_mode: 'HTML', ...extra };
+    if (typeof photo === 'string') return this.call('sendPhoto', { ...fields, photo });
+    return this.call('sendPhoto', fields, { files: { photo: { filename: `${photo.name}.jpg`, data: photo.data } }, readTimeoutMs: 60e3 });
+  }
+
+  editCaption(chatId, messageId, caption, extra = {}) {
+    return this.call('editMessageCaption', { chat_id: chatId, message_id: messageId, caption, parse_mode: 'HTML', ...extra });
+  }
+
+  editText(chatId, messageId, text, extra = {}) {
+    return this.call('editMessageText', { chat_id: chatId, message_id: messageId, text, parse_mode: 'HTML', disable_web_page_preview: true, ...extra });
+  }
+
+  /** A location; with live_period in `extra` a live one, moved with editLiveLocation until it ends. */
+  sendLocation(chatId, lat, lng, extra = {}) {
+    return this.call('sendLocation', { chat_id: chatId, latitude: lat, longitude: lng, ...extra });
+  }
+
+  /** Kept to one attempt: the next position comes soon anyway. */
+  editLiveLocation(chatId, messageId, lat, lng, extra = {}) {
+    return this.call('editMessageLiveLocation', { chat_id: chatId, message_id: messageId, latitude: lat, longitude: lng, ...extra }, { retries: 1, readTimeoutMs: 15e3 });
+  }
+
+  stopLiveLocation(chatId, messageId) {
+    return this.call('stopMessageLiveLocation', { chat_id: chatId, message_id: messageId }, { retries: 1, readTimeoutMs: 15e3 });
+  }
+
+  /** The small note Telegram shows after a button is pressed; it must come within seconds, so no long retries. */
+  answerCallback(id, text = '', extra = {}) {
+    return this.call('answerCallbackQuery', { callback_query_id: id, text, ...extra }, { retries: 1, readTimeoutMs: 10e3 });
   }
 
   close() { this.agent.destroy(); }

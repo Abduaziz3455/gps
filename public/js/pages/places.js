@@ -1,8 +1,9 @@
 // Joylar: the places marked on the map and how many trips (reys) trucks made to each, for any range.
 // Everyone reads; the owner changes a place here and marks new ones on a vehicle's track.
+// ?lat=&lng= opens a point for naming: the "Joyni nomlash" button of a "Notanish joyda turibdi" alert leads here.
 /* global L */
 import { get, qs, state } from '../api.js';
-import { $, $$, html, setHtml, icon, typeIcon, num, dur, when, toastError, downloadCsv } from '../ui.js';
+import { $, $$, html, setHtml, icon, typeIcon, num, dur, when, toast, toastError, downloadCsv } from '../ui.js';
 import { createMap } from '../map.js';
 import { RADIUS, distanceM, ignoreSpot, placePanel, restoreSpot } from '../places.js';
 import { rangeControl, rangeFromQuery, rangeText, replaceQuery, reportTabs } from './reports.js';
@@ -172,8 +173,31 @@ export default {
     });
     $('#plSuggest', main).addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('tr[data-c]')) e.target.click(); });
 
+    /** A point from an alert: already inside a place, that place; otherwise the form to name it (the owner), or just the point. */
+    const openPoint = (lat, lng) => {
+      const inside = rows.filter((p) => distanceM(lat, lng, p.lat, p.lng) <= p.radiusM).sort((a, b) => distanceM(lat, lng, a.lat, a.lng) - distanceM(lat, lng, b.lat, b.lng))[0];
+      if (inside) return select(inside.id);
+      map.setView([lat, lng], 15, { animate: false }); // at once: a move still under way would swallow the shift below
+      if (state.isOwner) {
+        placePanel({ host: $('#plMapCard', main), map, lat, lng, note: "Mashina shu yerda turgan. Nom bersangiz, bu yerda turgan mashinalar haqida «Notanish joy» xabari kelmaydi." });
+        // The form lies over the map's right side (under the map on a phone): the point moves to the part left free.
+        const form = $('.place-panel', main);
+        if (form && getComputedStyle(form).position === 'absolute') map.panBy([(form.offsetWidth + 20) / 2, 0], { animate: false });
+      } else {
+        preview = L.circle([lat, lng], { radius: RADIUS.def, className: 'place-draft', interactive: false }).addTo(map);
+        toast({ title: 'Notanish joy', body: 'Joyga nomni rahbar beradi.' });
+      }
+      remember(); // the point leaves the address: a reload doesn't open the form again
+    };
+
     const off = state.on('places:changed', () => load());
     await load();
+    const point = { lat: Number(query.lat), lng: Number(query.lng) };
+    const hasPoint = query.lat != null && query.lng != null && Math.abs(point.lat) <= 90 && Math.abs(point.lng) <= 180;
+    if (alive && hasPoint) {
+      fitted = true;
+      openPoint(point.lat, point.lng);
+    }
     if (alive && !fitted) {
       fitted = true;
       const p = rows.find((x) => x.id === selected);

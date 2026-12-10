@@ -112,4 +112,24 @@ async function fetchTile(req, res, url, { config, log }) {
   res.end(body);
 }
 
-module.exports = { serveTile, tileUrl, createTileGate };
+/**
+ * One tile for a picture drawn here (src/trackmap.js), with the same honest headers. A few hundred stay in memory:
+ * the same streets come back in message after message, and the tile server asks to be spared repeat requests.
+ */
+const memory = new Map();
+const MEMORY_MAX = 300;
+async function tileBuffer(z, x, y, { config, fetchImpl = fetch }) {
+  const url = tileUrl({ z: String(z), x: String(x), y: String(y) }, config.tiles.url);
+  if (!url) throw new Error(`no tile ${z}/${x}/${y}`);
+  const have = memory.get(url);
+  if (have) { memory.delete(url); memory.set(url, have); return have; }
+  const origin = config.publicOrigin || 'https://tbb-gps.uz';
+  const up = await fetchImpl(url, { headers: { 'User-Agent': `TBB-Dispatcher/${version} (+${origin})`, Referer: `${origin}/` }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!up.ok || up.headers.get('x-blocked')) throw new Error(`tile ${z}/${x}/${y}: ${up.status}${up.headers.get('x-blocked') ? ' blocked' : ''}`);
+  const body = Buffer.from(await up.arrayBuffer());
+  memory.set(url, body);
+  if (memory.size > MEMORY_MAX) memory.delete(memory.keys().next().value);
+  return body;
+}
+
+module.exports = { serveTile, tileUrl, createTileGate, tileBuffer };

@@ -3,13 +3,16 @@
  * Alert rules. Each incident gets a stable `key`, so it is raised once however often the rule fires.
  *   fuel_drain  any drain GoGPS reports                                   critical
  *   no_signal   no GPS record for OFFLINE_MINUTES, vehicle active in 7 d   warning (once per outage)
- *   long_stop   parked outside the yards longer than LONG_STOP_MINUTES     info    (work hours only; a place marked as a yard is home too)
+ *   long_stop   parked outside the yards longer than LONG_STOP_MINUTES     info    (work hours only; a place marked as a yard is home too;
+ *               at a named place only while unknown_stop is on, which tells about the others)
+ *   unknown_stop standing 20+ min where nothing is named                    warning (src/unknownstops.js; Telegram too)
  * There is no speeding alert any more (the owner asked for none, 2026-11-09); old ones stay in the history.
  * System health (NVR, GPS, internet, cameras, our server) is src/health.js; it raises its alerts through raise().
  */
 const bus = require('./bus');
 const T = require('./time');
 const { vehicleLabel } = require('./gps/normalize');
+const { UnknownStops } = require('./unknownstops');
 
 class Rules {
   constructor({ h, config, poller, gate, places = null, log = console }) {
@@ -21,6 +24,7 @@ class Rules {
     this.log = log;
     this.movingAt = new Map(); // vehicleId -> last record time while moving
     this.timer = null;
+    this.unknownStops = new UnknownStops({ h, config, poller, places, rules: this, log });
   }
 
   label(id) {
@@ -61,7 +65,7 @@ class Rules {
     });
   }
 
-  /** Periodic checks: no signal, long stops. */
+  /** Periodic checks: no signal, long stops, standing where nothing is named. */
   check(now = Date.now()) {
     const offMs = this.cfg.gps.offlineMinutes * 60e3;
     const since = T.addDays(T.today(now), -7);
@@ -78,7 +82,8 @@ class Rules {
         });
       }
       const home = p.inYard || p.yard || this.places?.yardAt(p.lat, p.lng); // since 30 Nov 2026 the fleet stands at TBB Hovli-2
-      if ((p.status === 'stopped' || p.status === 'idle') && !home && workTime) {
+      const toldElsewhere = this.unknownStops.minutes && this.unknownStops.unknown(p.lat, p.lng); // its own alert, sooner
+      if ((p.status === 'stopped' || p.status === 'idle') && !home && !toldElsewhere && workTime) {
         const lastMove = this.movingAt.get(p.id) ?? this.h.get("SELECT MAX(t) t FROM positions WHERE vehicle_id = ? AND status = 'moving'", p.id)?.t;
         if (lastMove) this.movingAt.set(p.id, lastMove);
         if (lastMove && now - lastMove > this.cfg.rules.longStopMin * 60e3 && now - lastMove < 12 * 3600e3) {
@@ -90,6 +95,7 @@ class Rules {
         }
       }
     }
+    this.unknownStops.check(now);
   }
 
   start() {

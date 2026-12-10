@@ -16,6 +16,7 @@ const { registerCommands } = require('./commands');
 const { gateCaption, systemText, escape } = require('./format');
 const { GateDetails } = require('../gatedetails');
 const { Reports } = require('../reports');
+const { StopAlerts } = require('./stops');
 
 const CHANNEL = 'telegram';
 const LATE_AFTER_MS = 6 * 60e3; // the normal way takes up to about 5.5 min (an exit waiting for GPS); later than that is news
@@ -51,6 +52,9 @@ class Telegram {
     this.bot = new Bot({ tg: this.tg, h, recipients: this.recipients, mapGroups: this.mapGroups, adminIds: this.cfg.adminIds, miniAppUrl: this.miniAppUrl, log });
     const miniApp = this.miniAppUrl ? { url: this.miniAppUrl, link: (p) => this.appLink(p) } : null;
     registerCommands(this.bot, { ...ctx, tg: this.tg, recipients: this.recipients, mapGroups: this.mapGroups, reports: this.reports, miniApp });
+    // "Notanish joyda turibdi" (src/unknownstops.js): its message, its correction, and the live location button.
+    this.stops = new StopAlerts({ h, tg: this.tg, config, places, poller, recipients: this.recipients, outbox, channel: CHANNEL, appLink: (p) => this.appLink(p), tile: ctx.tile, log });
+    this.bot.action('live', (c) => this.stops.live(c));
     outbox.register(CHANNEL, (row) => this.send(row), { onGiveUp: (row, e) => this.gaveUp(row, e) });
     this.listeners = {
       'gate:final': (ev) => this.onGate(ev),
@@ -105,6 +109,7 @@ class Telegram {
   async send(row) {
     try {
       if (row.kind === 'gate') await this.sendGate(row);
+      else if (row.kind === 'stop' || row.kind === 'stop_edit') await this.stops.send(row);
       else if (row.kind === 'legacy') await this.sendLegacy(row);
       else if (row.payload.rich) await this.tg.sendRich(row.payload.rich, row.target, row.payload.text);
       else await this.tg.sendText(row.payload.text, row.target);
@@ -278,7 +283,7 @@ class Telegram {
     if (this.h.kvGet('tg_cleanup') === day) return;
     const before = now - KEEP_DAYS * T.DAY;
     const a = this.outbox.prune(before);
-    const b = this.h.run('DELETE FROM tg_alerts WHERE built_at < ?', before).changes;
+    const b = this.h.run('DELETE FROM tg_alerts WHERE built_at < ?', before).changes + this.h.run('DELETE FROM tg_stop_msgs WHERE sent_at < ?', before).changes;
     this.h.kvSet('tg_cleanup', day);
     if (a || b) this.log.info?.(`telegram housekeeping: removed ${a} deliveries and ${b} alerts older than ${KEEP_DAYS} days`);
   }
@@ -287,6 +292,7 @@ class Telegram {
 
   start() {
     for (const [k, fn] of Object.entries(this.listeners)) bus.on(k, fn);
+    this.stops.start();
     this.bot.start();
     const loop = async () => {
       let wait = 30e3;
@@ -305,6 +311,7 @@ class Telegram {
   stop() {
     clearTimeout(this.timer);
     for (const [k, fn] of Object.entries(this.listeners)) bus.off(k, fn);
+    this.stops.stop();
     this.bot.stop();
     this.tg.close();
   }

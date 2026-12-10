@@ -27,6 +27,7 @@ class Bot {
     this.log = log;
     this.commands = new Map();
     this.aliases = new Map();
+    this.actions = new Map(); // button prefix -> what pressing it does
     this.me = {};
     this.stopped = true;
     this.conflict = 0; // when another program was last seen polling with our token
@@ -40,6 +41,17 @@ class Bot {
   command(c) {
     this.commands.set(c.name, { access: 'admin', ...c });
     for (const a of c.aliases || []) this.aliases.set(a, c.name);
+    return this;
+  }
+
+  /**
+   * A button under a message: its callback_data is "<prefix>:<args>". `run` returns the short note Telegram shows to
+   * whoever pressed it. Anyone in a connected chat (an alert group, a user added with /qoshish) and admins may press.
+   * @param {string} prefix
+   * @param {(ctx: {args: string[], chat: object, user: string, message: object, bot: Bot}) => string|Promise<string>} run
+   */
+  action(prefix, run) {
+    this.actions.set(prefix, run);
     return this;
   }
 
@@ -81,6 +93,7 @@ class Bot {
         this.h.kvSet('tg_offset', offset);
         if (u.my_chat_member) await this.membership(u.my_chat_member).catch((e) => this.log.warn?.(`membership: ${e.message}`));
         else if (u.message?.migrate_to_chat_id) this.migrated(u.message.chat.id, u.message.migrate_to_chat_id);
+        else if (u.callback_query) this.press(u.callback_query).catch((e) => this.log.warn?.(`button failed: ${e.message}`));
         // Not awaited: a slow report doesn't hold up the next command or the polling.
         else if (u.message) this.handle(u.message).catch((e) => this.log.warn?.(`command failed: ${e.message}`));
       }
@@ -171,6 +184,27 @@ class Bot {
       if (!(e instanceof TelegramError)) throw e;
       this.log.warn?.(`reply to ${chat} failed: ${e.message}`);
     }
+  }
+
+  async press(cq) {
+    const [prefix, ...args] = String(cq.data || '').split(':');
+    const run = this.actions.get(prefix);
+    const chat = cq.message?.chat;
+    const user = String(cq.from?.id ?? '');
+    const allowed = chat && (this.admins.has(user) || this.recipients.all().includes(String(chat.id)));
+    let note;
+    if (!run) note = 'Bu tugma endi ishlamaydi';
+    else if (!allowed) note = 'Bu tugma faqat ulangan guruhda ishlaydi';
+    else {
+      this.log.info?.(`telegram: button ${prefix} from ${user} in chat ${chat.id}`);
+      try {
+        note = await run({ args, chat, user, message: cq.message, bot: this });
+      } catch (e) {
+        this.log.warn?.(`telegram: button ${prefix} failed: ${e.stack || e.message}`);
+        note = "Xatolik yuz berdi, birozdan keyin qayta urinib ko'ring";
+      }
+    }
+    try { await this.tg.answerCallback(cq.id, note || ''); } catch (e) { this.log.warn?.(`answering a button failed: ${e.message}`); }
   }
 
   // --- group membership ------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-// Ogohlantirishlar: rule hits (fuel drain, no signal, long stop, system), acknowledge, filter, live.
+// Ogohlantirishlar: rule hits (fuel drain, no signal, long stop, standing at an unnamed place, system), acknowledge, filter, live.
 // ?id=<n> highlights one alert (push notifications open it this way).
 import { get, post, state, qs } from '../api.js';
 import { $, $$, html, setHtml, icon, when, toast, toastError, confirmDialog, debounce } from '../ui.js';
@@ -9,6 +9,7 @@ export const ALERT_TYPES = {
   speeding: 'Tezlik', // no longer raised; old ones stay readable
   no_signal: "Signal yo'q",
   long_stop: "Uzoq to'xtash",
+  unknown_stop: 'Notanish joy',
   system: 'Tizim',
 };
 const SEVERITY = { critical: ['alert', 'Muhim'], warning: ['alert', 'Ogohlantirish'], info: ['info', "Ma'lumot"] };
@@ -23,6 +24,8 @@ const rowHtml = (a) => {
       <div class="arow-meta">
         <span class="pill${a.severity === 'critical' ? ' bad' : a.severity === 'warning' ? ' warn' : ' info'}">${ALERT_TYPES[a.type] || a.type}</span>
         ${a.vehicleId ? html`<a href="#/transport/${a.vehicleId}">${icon('truck')}<span>${a.vehicleLabel || `#${a.vehicleId}`}</span></a>` : ''}
+        ${a.type === 'unknown_stop' && a.vehicleId ? html`<a href="#/xarita?v=${a.vehicleId}">${icon('map')}<span>Xaritada</span></a>` : ''}
+        ${a.type === 'unknown_stop' && a.data?.lat != null ? html`<a href="#/joylar?lat=${a.data.lat}&lng=${a.data.lng}">${icon('pin')}<span>Joyni nomlash</span></a>` : ''}
       </div>
     </div>
     <div class="arow-side">

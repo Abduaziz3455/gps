@@ -147,6 +147,14 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   fails      INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tg_stop_msgs (       -- "Notanish joyda" messages sent, to correct them when the truck leaves
+  alert_id   INTEGER NOT NULL,
+  chat_id    TEXT NOT NULL,
+  message_id INTEGER NOT NULL,
+  file_id    TEXT,                          -- the picture as Telegram keeps it: the next chats get it without an upload
+  sent_at    INTEGER NOT NULL,
+  PRIMARY KEY (alert_id, chat_id)
+);
 CREATE TABLE IF NOT EXISTS gps_segments (      -- GoGPS's moves and stops, kept because it takes 48 s to ask (src/trips.js)
   vehicle_id INTEGER NOT NULL,
   start_t    INTEGER NOT NULL,

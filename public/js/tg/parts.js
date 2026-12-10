@@ -26,7 +26,7 @@ const SEV = { critical: 'bad', warning: 'warn', info: '' };
 /** One alert, with its acknowledge button while it is open. */
 export function alertRow(a) {
   return html`<div class="tg-alert ${SEV[a.severity] || ''}${a.ackedAt ? ' done' : ''}" data-id="${a.id}">
-    <span class="tg-alert-icon">${icon(a.type === 'fuel_drain' ? 'fuel' : a.type === 'system' ? 'alert' : a.type === 'long_stop' ? 'clock' : 'info')}</span>
+    <span class="tg-alert-icon">${icon(a.type === 'fuel_drain' ? 'fuel' : a.type === 'system' ? 'alert' : a.type === 'long_stop' ? 'clock' : a.type === 'unknown_stop' ? 'pin' : 'info')}</span>
     <div class="tg-alert-main">
       <b>${a.title}</b>
       ${a.body ? html`<div class="small tg-alert-body">${a.body}</div>` : ''}

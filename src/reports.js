@@ -356,4 +356,4 @@ class Reports {
   }
 }
 
-module.exports = { Reports, shortAddress, richReport, plainReport };
+module.exports = { Reports, shortAddress, richReport, plainReport, KIND };

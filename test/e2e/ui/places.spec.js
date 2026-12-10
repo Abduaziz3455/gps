@@ -1,7 +1,7 @@
 'use strict';
 // Marking a stop as a place on a vehicle's track, seeing its name everywhere, and the Joylar page.
 const { uiTest: test, expect } = require('../support/fixtures');
-const { FLEET, tashkentDay, addDays, dayStart, uid } = require('../support/seed');
+const { FLEET, tashkentDay, addDays, dayStart, uid, alert } = require('../support/seed');
 
 const yesterday = () => addDays(tashkentDay(), -1);
 
@@ -477,6 +477,60 @@ test.describe('Joylar page', () => {
     await signIn('owner', 'joylar');
     await page.click('#plRangeCtl [data-p=d7]');
     await expect(page).toHaveURL(new RegExp(`from=${addDays(tashkentDay(), -6)}`));
+  });
+});
+
+test.describe('a truck standing where nothing is named ("Notanish joy")', () => {
+  // A point no simulated truck stops at, far from the yard: nothing is named there.
+  const SPOT = { lat: 41.1905, lng: 69.1203 };
+  const stopAlert = (server) => alert(server, {
+    type: 'unknown_stop', severity: 'warning', vehicleId: FLEET.mixer, title: 'Notanish joyda turibdi: 10 870 HAD', body: '14:05 dan beri turibdi (25 daqiqa) · 9 Bog\' ko\'chasi',
+    data: { ...SPOT, since: Date.now() - 25 * 60e3, address: "9 Bog' ko'chasi", near: null, from: null, others: [], quiet: false, leftAt: null },
+  });
+
+  test('owner: from the alert to the map and to naming the place; a named place is not offered again', async ({ page, signIn, owner, server }) => {
+    const id = stopAlert(server);
+    await signIn('owner', 'ogohlantirish');
+    const row = page.locator(`.arow[data-id="${id}"]`);
+    await expect(row.locator('.pill')).toHaveText('Notanish joy');
+    await expect(row.locator('.arow-meta a', { hasText: 'Xaritada' })).toHaveAttribute('href', `#/xarita?v=${FLEET.mixer}`);
+    await row.locator('.arow-meta a', { hasText: 'Joyni nomlash' }).click();
+
+    const panel = page.locator('.place-panel');
+    await expect(panel).toContainText('Yangi joy');
+    await expect(panel).toContainText('Mashina shu yerda turgan');
+    await expect(page.locator('#plMap path.place-draft')).toHaveCount(1);
+    await expect.poll(async () => {
+      const c = await page.locator('#plMap path.place-draft').boundingBox(), f = await panel.boundingBox();
+      return c.x + c.width < f.x;
+    }, 'the form does not lie over the point it is about').toBe(true);
+    await expect(page, 'the point leaves the address: a reload does not open the form again').not.toHaveURL(/lat=/);
+    const n = `Obyekt ${uid()}`;
+    await panel.locator('[name=name]').fill(n);
+    await panel.locator('[type=submit]').click();
+    await expect(page.locator('#plTable', { hasText: n })).toBeVisible();
+    const made = (await owner.get('/api/places')).data.find((p) => p.name === n);
+    expect([made.lat, made.lng]).toEqual([SPOT.lat, SPOT.lng]);
+
+    // The same link again: the place is there now, so it is shown, not named twice.
+    await page.goto(`${server.url}/#/ogohlantirish`);
+    await page.locator(`.arow[data-id="${id}"] .arow-meta a`, { hasText: 'Joyni nomlash' }).click();
+    await expect(page.locator('#plTable tr.pl-selected')).toContainText(n);
+    await expect(page.locator('.place-panel')).toHaveCount(0);
+  });
+
+  test('dispatcher: sees where it is, cannot name it', async ({ page, signIn }) => {
+    await signIn('dispatcher', `joylar?lat=${SPOT.lat}&lng=${SPOT.lng}&alert=1`);
+    await expect(page.locator('#plMap path.place-draft')).toHaveCount(1);
+    await expect(page.locator('.toast', { hasText: 'Joyga nomni rahbar beradi' })).toBeVisible();
+    await expect(page.locator('.place-panel')).toHaveCount(0);
+  });
+
+  test('a broken point in the address is ignored', async ({ page, signIn }) => {
+    await signIn('owner', 'joylar?lat=abc&lng=999');
+    await expect(page.locator('#plTable')).toBeVisible();
+    await expect(page.locator('.place-panel')).toHaveCount(0);
+    await expect(page.locator('#plMap path.place-draft')).toHaveCount(0);
   });
 });
 

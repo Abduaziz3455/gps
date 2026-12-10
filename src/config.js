@@ -130,6 +130,8 @@ const config = {
   rules: {
     longStopMin: num(env.LONG_STOP_MINUTES, 90),
     workHours: env.WORK_HOURS || '06:00-22:00',
+    // A truck standing this long where nothing is named: Telegram and the site are told (src/unknownstops.js). 0: off.
+    unknownStopMin: num(env.UNKNOWN_STOP_MINUTES, 20),
   },
 };
 
