@@ -193,7 +193,9 @@ export default {
     const off = state.on('places:changed', () => load());
     await load();
     const point = { lat: Number(query.lat), lng: Number(query.lng) };
-    const hasPoint = query.lat != null && query.lng != null && Math.abs(point.lat) <= 90 && Math.abs(point.lng) <= 180;
+    // An empty value is 0 to Number(): only real coordinates count, and 0,0 is not one any truck stands at.
+    const hasPoint = query.lat && query.lng && Number.isFinite(point.lat) && Number.isFinite(point.lng)
+      && Math.abs(point.lat) <= 90 && Math.abs(point.lng) <= 180 && (point.lat || point.lng);
     if (alive && hasPoint) {
       fitted = true;
       openPoint(point.lat, point.lng);

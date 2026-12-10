@@ -21,7 +21,10 @@ const { haversineM } = require('./gps/normalize');
 const MOVE_M = 150; // standing: within this of where it stopped
 const SPOT_M = 300; // one spot: a second truck here the same day gets no message of its own
 const LOOKBACK_MS = 12 * 3600e3; // standing longer than this when first seen: not news any more
-const WATCH_MS = T.DAY; // an alert's truck is watched this long for leaving
+const WATCH_MS = 7 * T.DAY; // an alert's truck is watched this long for leaving (a stop can last a weekend)
+// Standing trucks report every few minutes (2 to 10 min in 99.9% of 37 days): a truck silent longer is not known to be
+// standing; it may be driving through a place with no signal.
+const SILENT_MS = 10 * 60e3;
 const SKIP_TYPES = new Set(['excavator']); // works at one site for days
 const DRIVING_KMH = 10; // GoGPS says "moving" at 5-8 km/h while a mixer turns around at a site: that is still standing there
 
@@ -80,8 +83,9 @@ class UnknownStops {
     const offMs = this.cfg.gps.offlineMinutes * 60e3;
     const vehicles = new Map(this.h.all('SELECT id, type FROM vehicles WHERE active = 1 AND in_gps = 1').map((v) => [v.id, v]));
     // Told about lately; a spot counts for the day its stop began, so a stop held back at 23:30 isn't told at 00:00.
-    const told = this.h.all("SELECT data FROM alerts WHERE type = 'unknown_stop' AND t >= ?", now - 2 * T.DAY).map((a) => JSON.parse(a.data));
-    const live = [...this.poller.live.values()].filter((p) => vehicles.has(p.id) && p.lat != null && p.recordTime && now - p.recordTime <= offMs && p.status !== 'offline');
+    // As far back as a truck is watched: a spot stays told while its truck is still there, however long that is.
+    const told = this.h.all("SELECT data FROM alerts WHERE type = 'unknown_stop' AND t >= ?", now - WATCH_MS).map((a) => JSON.parse(a.data));
+    const live = [...this.poller.live.values()].filter((p) => vehicles.has(p.id) && p.lat != null && p.recordTime && now - p.recordTime <= Math.min(offMs, SILENT_MS) && p.status !== 'offline');
     for (const p of live) {
       if (SKIP_TYPES.has(vehicles.get(p.id).type) || driving(p) || !this.unknown(p.lat, p.lng)) continue;
       const stop = this.stopOf(p, now);
@@ -113,17 +117,25 @@ class UnknownStops {
     return [stood, where].filter(Boolean).join(' · ');
   }
 
-  /** Trucks told about in the last day that have gone 150 m away since: the alert gets the time they left. */
+  /**
+   * Trucks told about that have left the spot: the alert gets the time they went. Left means out of the spot (300 m,
+   * as "one spot" above) in two stored samples in a row: a mixer moving 200 m across its site has not left (6 of 161
+   * replayed alerts), and one wrong GPS point is not a departure (18 lone jumps in 37 days of the fleet).
+   */
   watch(now) {
     for (const a of this.h.all("SELECT * FROM alerts WHERE type = 'unknown_stop' AND t >= ?", now - WATCH_MS)) {
       const d = JSON.parse(a.data);
       if (d.leftAt) continue;
       const p = this.poller.live.get(a.vehicle_id);
-      if (!p || p.lat == null || haversineM(p.lat, p.lng, d.lat, d.lng) <= MOVE_M) continue;
-      const first = this.h.all('SELECT t, lat, lng FROM positions WHERE vehicle_id = ? AND t > ? ORDER BY t', a.vehicle_id, d.since)
-        .find((r) => haversineM(r.lat, r.lng, d.lat, d.lng) > MOVE_M);
-      d.leftAt = first?.t ?? p.recordTime;
-      this.h.run('UPDATE alerts SET data = ?, body = ? WHERE id = ?', JSON.stringify(d), this.body(d, now), a.id);
+      if (!p || p.lat == null || haversineM(p.lat, p.lng, d.lat, d.lng) <= SPOT_M) continue;
+      const rows = this.h.all('SELECT t, lat, lng FROM positions WHERE vehicle_id = ? AND t > ? AND t <= ? ORDER BY t', a.vehicle_id, d.since, now);
+      let last = -1; // the last sample still in the spot
+      rows.forEach((r, i) => { if (haversineM(r.lat, r.lng, d.lat, d.lng) <= SPOT_M) last = i; });
+      const gone = rows.slice(last + 1);
+      if (gone.length < 2) continue;
+      d.leftAt = gone[0].t;
+      // The title too: "turibdi" over a line that says it left reads as two different things on the site's list.
+      this.h.run('UPDATE alerts SET title = ?, data = ?, body = ? WHERE id = ?', `Notanish joyda turdi: ${this.rules.label(a.vehicle_id)}`, JSON.stringify(d), this.body(d, now), a.id);
       const view = this.rules.view(this.h.get('SELECT * FROM alerts WHERE id = ?', a.id));
       bus.emit('alert:update', view);
       bus.emit('unknown_stop:left', view);

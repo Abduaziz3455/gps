@@ -368,9 +368,12 @@ replayed minute by minute over the same positions:
 | The excavator | 20 lone stops, 213 hours: it works at one site for days | Left out by vehicle type |
 | Nights | Trucks sleep in the yards on 380 of 412 nights; the others stood 20 min to 7 h at night | Checked day and night; outside `WORK_HOURS` the message makes no sound |
 | "Moving" while standing | A mixer turning at a site reports 5–8 km/h; a truck moving about one site shifts 100 m | Standing is staying within 150 m of the stop's centre, whatever the status says |
+| When it left | With "150 m away" as leaving, 12 of 161 replayed alerts got a wrong time: 6 trucks only crossed their site (150–260 m), 6 came back within 30 min. Lone wrong GPS points: 18 in 37 days of the whole fleet | Left = out of the spot (300 m, as "one spot") in two stored samples in a row. Replayed: 3 doubtful left, all real round trips |
+| GPS silence | A standing truck reports every 2 to 10 min (99.9%); 53 gaps over 10 min in two weeks | A truck whose last report is over 10 min old is not counted as standing |
 
 Replayed with the finished module, the last 14 days gave 3.9 messages a day (55 in all, 12 at night), each closed with
-the time the truck left.
+the time the truck left. After the review fixes of 11 Dec 2026, all 36 days gave 155 messages (4.3 a day, 23 at night),
+all closed, a stay of 54 min at the median. An alert is watched for leaving for 7 days, so a weekend stop is closed too.
 
 The Telegram message carries a picture of the way the truck came (`src/trackmap.js`: map tiles joined by sharp, the
 track from the last named place with arrows, the named places around; the image needs a font, `font-dejavu` in the

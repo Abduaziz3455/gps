@@ -519,8 +519,12 @@ test.describe('a truck standing where nothing is named ("Notanish joy")', () => 
     await expect(page.locator('.place-panel')).toHaveCount(0);
   });
 
-  test('dispatcher: sees where it is, cannot name it', async ({ page, signIn }) => {
-    await signIn('dispatcher', `joylar?lat=${SPOT.lat}&lng=${SPOT.lng}&alert=1`);
+  test('dispatcher: sees where it is, cannot name it', async ({ page, signIn, server }) => {
+    const id = stopAlert(server);
+    await signIn('dispatcher', 'ogohlantirish');
+    const link = page.locator(`.arow[data-id="${id}"] .arow-meta a[href*="joylar"]`);
+    await expect(link, 'the link does not promise what a dispatcher cannot do').toHaveText("Joyni ko'rish");
+    await link.click();
     await expect(page.locator('#plMap path.place-draft')).toHaveCount(1);
     await expect(page.locator('.toast', { hasText: 'Joyga nomni rahbar beradi' })).toBeVisible();
     await expect(page.locator('.place-panel')).toHaveCount(0);
@@ -528,6 +532,11 @@ test.describe('a truck standing where nothing is named ("Notanish joy")', () => 
 
   test('a broken point in the address is ignored', async ({ page, signIn }) => {
     await signIn('owner', 'joylar?lat=abc&lng=999');
+    await expect(page.locator('#plTable')).toBeVisible();
+    await expect(page.locator('.place-panel')).toHaveCount(0);
+    await expect(page.locator('#plMap path.place-draft')).toHaveCount(0);
+    await page.goto(`${page.url().split('#')[0]}#/joylar?lat=&lng=`); // empty is not 0,0
+    await page.reload();
     await expect(page.locator('#plTable')).toBeVisible();
     await expect(page.locator('.place-panel')).toHaveCount(0);
     await expect(page.locator('#plMap path.place-draft')).toHaveCount(0);

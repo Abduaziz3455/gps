@@ -25,7 +25,7 @@ const rowHtml = (a) => {
         <span class="pill${a.severity === 'critical' ? ' bad' : a.severity === 'warning' ? ' warn' : ' info'}">${ALERT_TYPES[a.type] || a.type}</span>
         ${a.vehicleId ? html`<a href="#/transport/${a.vehicleId}">${icon('truck')}<span>${a.vehicleLabel || `#${a.vehicleId}`}</span></a>` : ''}
         ${a.type === 'unknown_stop' && a.vehicleId ? html`<a href="#/xarita?v=${a.vehicleId}">${icon('map')}<span>Xaritada</span></a>` : ''}
-        ${a.type === 'unknown_stop' && a.data?.lat != null ? html`<a href="#/joylar?lat=${a.data.lat}&lng=${a.data.lng}">${icon('pin')}<span>Joyni nomlash</span></a>` : ''}
+        ${a.type === 'unknown_stop' && a.data?.lat != null ? html`<a href="#/joylar?lat=${a.data.lat}&lng=${a.data.lng}">${icon('pin')}<span>${state.isOwner ? 'Joyni nomlash' : "Joyni ko'rish"}</span></a>` : ''}
       </div>
     </div>
     <div class="arow-side">

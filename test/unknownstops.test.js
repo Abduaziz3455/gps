@@ -143,6 +143,8 @@ test('one message per spot and day: more trucks there are named in it, not told 
   // Both leave; the second truck comes back that evening and stays past midnight: still that day's spot.
   const evening = NOON + 9 * 3600e3;
   r.sample(1, NOON + 62 * MIN, ROAD, 'moving', 40);
+  r.sample(1, NOON + 63 * MIN, ROAD, 'moving', 40);
+  r.rules.check(NOON + 64 * MIN);
   r.stand(2, SPOT, evening, evening + 5 * 3600e3);
   for (let t = evening + 20 * MIN; t <= evening + 5 * 3600e3; t += 10 * MIN) { r.live.get(2).recordTime = t; r.rules.check(t); }
   assert.equal(r.alerts().length, 1);
@@ -187,10 +189,61 @@ test('when the truck leaves, the alert says when, once', () => {
     const a = r.alerts()[0];
     assert.equal(a.data.leftAt, NOON + 47 * MIN, 'the first sample away from the spot');
     assert.match(a.body, /^47 daqiqa turdi \(12:00–12:47\)/);
+    assert.match(a.title, /^Notanish joyda turdi: /, 'the title no longer says it is standing');
     assert.equal(heard.left[0].data.leftAt, NOON + 47 * MIN);
   } finally {
     bus.off('alert:update', onUpdate); bus.off('unknown_stop:left', onLeft);
   }
+});
+
+test('not left: moving 200 m across the site, or one wrong GPS point; left: two samples out of the spot', () => {
+  const r = setup();
+  r.stand(1, SPOT, NOON, NOON + 30 * MIN);
+  r.rules.check(NOON + 21 * MIN);
+  const left = () => r.alerts()[0].data.leftAt;
+  // Over to the far side of the site and stands there: the same spot, still there.
+  for (let t = NOON + 32 * MIN; t <= NOON + 60 * MIN; t += 2 * MIN) { r.sample(1, t, north(SPOT, 220)); r.rules.check(t); }
+  assert.equal(left(), null, '220 m across one site is not leaving it');
+  // One point 2 km off between two at the site: the GPS, not the truck.
+  r.sample(1, NOON + 61 * MIN, north(SPOT, 2000));
+  r.rules.check(NOON + 61 * MIN);
+  r.sample(1, NOON + 62 * MIN, north(SPOT, 220));
+  r.rules.check(NOON + 62 * MIN);
+  assert.equal(left(), null, 'one wrong point is not a departure');
+  r.sample(1, NOON + 70 * MIN, north(SPOT, 500), 'moving', 30);
+  r.rules.check(NOON + 70 * MIN);
+  assert.equal(left(), null, 'one sample out: not yet');
+  r.sample(1, NOON + 71 * MIN, ROAD, 'moving', 40);
+  r.rules.check(NOON + 71 * MIN);
+  assert.equal(left(), NOON + 70 * MIN, 'gone at the first sample out of the spot');
+});
+
+test('a truck silent for 10 min is not known to be standing: no message for the gap', () => {
+  const r = setup();
+  r.sample(1, NOON - MIN, ROAD, 'moving', 40);
+  r.sample(1, NOON, SPOT, 'stopped', 0); // stops at a light, then no signal
+  r.rules.check(NOON + 21 * MIN);
+  assert.equal(r.alerts().length, 0, 'its last word is 21 min old');
+  r.stand(1, SPOT, NOON + 30 * MIN, NOON + 52 * MIN);
+  r.rules.check(NOON + 52 * MIN);
+  assert.equal(r.alerts().length, 1, 'standing and reporting: told');
+});
+
+test('a stop over a weekend is still corrected when the truck goes, and its spot stays told meanwhile', () => {
+  const r = setup();
+  r.stand(1, SPOT, NOON, NOON + 20 * MIN);
+  r.rules.check(NOON + 20 * MIN);
+  const end = NOON + 2 * T.DAY + 3 * 3600e3;
+  for (let t = NOON + 20 * MIN; t <= end; t += 10 * MIN) r.sample(1, t, SPOT);
+  r.stand(2, north(SPOT, 60), end - 40 * MIN, end);
+  r.live.get(1).recordTime = end;
+  r.rules.check(end);
+  assert.equal(r.alerts().length, 1, 'the spot is told while the first truck is there');
+  r.sample(1, end + MIN, north(SPOT, 600), 'moving', 30);
+  r.sample(1, end + 2 * MIN, ROAD, 'moving', 40);
+  r.rules.check(end + 2 * MIN);
+  assert.equal(r.alerts()[0].data.leftAt, end + MIN);
+  assert.match(r.alerts()[0].body, /^51 soat 1 daqiqa turdi/);
 });
 
 test('at night it is marked quiet: Telegram sends it without sound', () => {
@@ -303,6 +356,7 @@ test('when the truck leaves, every message is corrected', async (t) => {
   r.rules.check(NOON + 20 * MIN + 1);
   await outbox.drain();
   r.sample(1, NOON + 47 * MIN, ROAD, 'moving', 40);
+  r.sample(1, NOON + 48 * MIN, ROAD, 'moving', 40);
   r.rules.check(NOON + 48 * MIN);
   await outbox.drain();
   const edits = tg.of('editText');
@@ -359,6 +413,47 @@ test('📡 Jonli kuzatish: a live location under the message, moved as the truck
   await move(north(SPOT, 400));
   await new Promise((res) => { setImmediate(res); });
   assert.equal(r.h.kvGet('tg_live').length, 0);
+});
+
+test('📡 two quick presses make one live location; when Telegram says wait, it waits', async (t) => {
+  const r = setup();
+  const { tg, stops } = telegram(t, r);
+  r.stand(1, SPOT, NOON, NOON + 20 * MIN);
+  r.rules.check(NOON + 20 * MIN);
+  const id = r.alerts()[0].id;
+  const press = () => stops.live({ args: [String(id)], chat: { id: -500 }, message: { message_id: 55 } });
+  const answers = await Promise.all([press(), press()]);
+  assert.equal(tg.of('sendLocation').length, 1);
+  assert.equal(answers.filter((a) => /allaqachon/.test(a)).length, 1);
+
+  const [share] = stops.shares;
+  share.at -= 21e3;
+  tg.fail = Object.assign(new Error('Telegram editMessageLiveLocation failed: Too Many Requests: retry after 35'), { retryAfterMs: 35e3 });
+  const move = async (m) => { stops.onPositions([{ id: 1, ...north(SPOT, m), status: 'moving', course: 45 }]); await new Promise((res) => { setImmediate(res); }); };
+  await move(200);
+  assert.ok(share.at > Date.now() + 30e3, 'the next try waits as long as Telegram asked');
+  tg.fail = null;
+  await move(400);
+  assert.equal(tg.of('editLiveLocation').length, 0, 'no try in the meantime');
+});
+
+test('a message still on its way when the truck leaves is corrected too', async (t) => {
+  const r = setup();
+  const { tg, outbox } = telegram(t, r, { chats: ['-500'] });
+  r.stand(1, SPOT, NOON, NOON + 46 * MIN);
+  const send = tg.sendText;
+  tg.sendText = async (...a) => { // the truck drives off while Telegram is answering
+    r.sample(1, NOON + 47 * MIN, ROAD, 'moving', 40);
+    r.sample(1, NOON + 48 * MIN, ROAD, 'moving', 40);
+    r.rules.check(NOON + 48 * MIN);
+    return send.apply(tg, a);
+  };
+  r.rules.check(NOON + 20 * MIN + 1);
+  await outbox.drain();
+  await outbox.drain();
+  const [edit] = tg.of('editText');
+  assert.ok(edit, 'corrected');
+  assert.match(edit.text, /47 daqiqa turdi/);
 });
 
 test('buttons: pressed in a connected chat or by an admin; anyone else is told no', async () => {

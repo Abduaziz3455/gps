@@ -59,6 +59,7 @@ class StopAlerts {
     this.tile = tile || ((z, x, y) => tileBuffer(z, x, y, { config }));
     this.log = log;
     this.shares = (h.kvGet('tg_live', []) || []).filter((s) => s.until > Date.now()); // live locations being moved
+    this.starting = new Set(); // chat:vehicle being sent: two quick presses make one live location
     this.listeners = {
       alert: (a) => this.onAlert(a),
       'unknown_stop:left': (a) => this.onLeft(a),
@@ -110,7 +111,9 @@ class StopAlerts {
       const rows = this.h.all('SELECT lat, lng FROM positions WHERE vehicle_id = ? AND t >= ? AND t <= ? ORDER BY t', a.vehicleId, start, a.t);
       const y = this.config.yard;
       const places = [{ name: y.name, lat: y.lat, lng: y.lng, radiusM: y.radiusM, yard: true }, ...this.places.list()];
-      return await trackmap.render({ track: [...rows, { lat: d.lat, lng: d.lng }], stop: { lat: d.lat, lng: d.lng, label: a.vehicleLabel }, from: d.from && rows.length ? rows[0] : null, places }, { tile: this.tile });
+      // The green dot is where it came from only when the track reaches back that far (it is cut at three hours).
+      const from = d.from && d.from.t >= start && rows.length ? rows[0] : null;
+      return await trackmap.render({ track: [...rows, { lat: d.lat, lng: d.lng }], stop: { lat: d.lat, lng: d.lng, label: a.vehicleLabel }, from, places }, { tile: this.tile });
     } catch (e) {
       this.log.warn?.(`unknown stop ${a.id}: no picture (${e.message})`);
       return null;
@@ -150,6 +153,10 @@ class StopAlerts {
       } else msg = await this.tg.sendText(caption, row.target, extra);
     }
     this.h.run('INSERT OR REPLACE INTO tg_stop_msgs (alert_id, chat_id, message_id, file_id, sent_at) VALUES (?, ?, ?, ?, ?)', a.id, row.target, msg.message_id, fileId, Date.now());
+    // The truck left while this was on its way: the correction for the other chats didn't know of this message yet.
+    if (!a.data.leftAt && this.alert(a.id)?.data.leftAt) {
+      this.outbox.enqueue({ channel: this.channel, target: row.target, kind: 'stop_edit', ref: a.id, dedupe: `stopleft:${a.id}` });
+    }
   }
 
   // --- live location ---------------------------------------------------------------------------
@@ -162,11 +169,18 @@ class StopAlerts {
     if (!p || p.lat == null) return "Mashinaning joyi hozir noma'lum";
     const now = Date.now();
     const chatId = String(chat.id);
-    if (this.shares.some((s) => s.chat === chatId && s.vehicleId === a.vehicleId && s.until > now)) return `📡 ${a.vehicleLabel} allaqachon jonli ko'rsatilmoqda`;
-    const m = await this.tg.sendLocation(chatId, p.lat, p.lng, {
-      live_period: LIVE_S, ...(p.status === 'moving' && p.course ? { heading: Math.round(p.course) || 360 } : {}),
-      reply_parameters: { message_id: message.message_id, allow_sending_without_reply: true },
-    });
+    const key = `${chatId}:${a.vehicleId}`;
+    if (this.starting.has(key) || this.shares.some((s) => s.chat === chatId && s.vehicleId === a.vehicleId && s.until > now)) return `📡 ${a.vehicleLabel} allaqachon jonli ko'rsatilmoqda`;
+    this.starting.add(key);
+    let m;
+    try {
+      m = await this.tg.sendLocation(chatId, p.lat, p.lng, {
+        live_period: LIVE_S, ...(p.status === 'moving' && p.course ? { heading: Math.round(p.course) || 360 } : {}),
+        reply_parameters: { message_id: message.message_id, allow_sending_without_reply: true },
+      });
+    } finally {
+      this.starting.delete(key);
+    }
     this.shares.push({ chat: chatId, messageId: m.message_id, vehicleId: a.vehicleId, until: now + LIVE_S * 1000, lat: p.lat, lng: p.lng, at: now });
     this.save();
     return `📡 ${a.vehicleLabel}: 1 soat jonli ko'rsatiladi`;
@@ -182,6 +196,8 @@ class StopAlerts {
         this.tg.editLiveLocation(s.chat, s.messageId, p.lat, p.lng, p.status === 'moving' && p.course ? { heading: Math.round(p.course) || 360 } : {})
           .then(() => { Object.assign(s, { lat: p.lat, lng: p.lng, at: Date.now() }); this.save(); })
           .catch((e) => {
+            // Wait before the next try, as long as Telegram asks: trying every poll would only lengthen its limit.
+            s.at = Date.now() + (e.retryAfterMs || 0);
             if (/not modified/i.test(e.message)) return;
             this.log.warn?.(`live location in ${s.chat}: ${e.message}`);
             if (/not found|can't be edited|expired|stopped/i.test(e.message)) { s.until = 0; this.save(); }
