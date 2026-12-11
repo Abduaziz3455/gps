@@ -21,8 +21,8 @@ export default {
           <h2 class="tg-h">Bugun</h2>
           <div class="tg-tiles three">
             <a class="tg-tile" href="#/darvoza?tab=hovli"><span class="tile-label">${icon('home')} Hovlida</span><b>${t.insideFleet ?? '—'}</b><span class="small muted">+ ${t.insideOutside ?? 0} begona</span></a>
-            <a class="tg-tile" href="#/darvoza?dir=out"><span class="tile-label">${icon('out')} Chiqdi</span><b>${t.tripsOut ?? '—'}</b><span class="small muted">reys</span></a>
-            <a class="tg-tile" href="#/darvoza?dir=in"><span class="tile-label">${icon('in')} Kirdi</span><b>${t.tripsIn ?? '—'}</b><span class="small muted">qaytdi</span></a>
+            <a class="tg-tile" href="#/hisobot"><span class="tile-label">${icon('out')} Chiqdi</span><b>${t.tripsOut ?? '—'}</b><span class="small muted">hovlilardan</span></a>
+            <a class="tg-tile" href="#/hisobot"><span class="tile-label">${icon('in')} Kirdi</span><b>${t.tripsIn ?? '—'}</b><span class="small muted">qaytdi</span></a>
           </div>
           <a class="tg-wide" href="#/hisobot"><span>${icon('route')} Yurgan masofa</span><b>${num(t.km ?? 0)} km</b>${t.fuel != null ? html`<span class="muted">· ${num(t.fuel)} L</span>` : ''}<span class="tg-chev">›</span></a>
         </section>

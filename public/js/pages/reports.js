@@ -104,7 +104,7 @@ export const VCOLS = [
   { key: 'refuelL', label: 'Quyildi L', d: 1 },
   { key: 'drainL', label: "To'kildi L", d: 1 },
   { key: 'maxSpeed', label: 'Max km/s', d: 0, title: 'Eng yuqori tezlik, km/soat' },
-  { key: 'turnaroundMin', label: 'Aylanish daq', d: 0, title: "O'rtacha aylanish vaqti (chiqish → keyingi kirish), daqiqa" },
+  { key: 'turnaroundMin', label: 'Aylanish daq', d: 0, title: "O'rtacha aylanish vaqti: hovlidan chiqqandan hovliga qaytguncha (ikkala hovli, GPS), daqiqa" },
   { key: 'activeDays', label: 'Faol kunlar', d: 0, title: "Kamida 1 reys yoki 5 km bo'lgan kunlar" },
 ];
 

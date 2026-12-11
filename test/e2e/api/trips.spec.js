@@ -44,6 +44,23 @@ test.describe('trips', () => {
     } finally { truck.done(); }
   });
 
+  test('leaving and coming back come from the trip record: today\'s exits and returns, the first exit, turnaround', async ({ owner, server }) => {
+    const before = (await owner.get('/api/today')).data;
+    const truck = tripTruck(server, { t: Date.now() - 2 * 3600e3 });
+    try {
+      await tripOf(owner, truck);
+      const [d] = (await owner.get(`/api/vehicles/${truck.id}/days?from=${truck.day}&to=${truck.day}`)).data;
+      expect(d).toMatchObject({ firstOut: truck.t, lastIn: truck.t + 3600e3, turnaroundMin: 60 });
+      const row = (await owner.get(`/api/reports/vehicles?from=${truck.day}&to=${truck.day}`)).data.find((x) => x.id === truck.id);
+      expect(row).toMatchObject({ turnaroundMin: 60, turnaroundN: 1 });
+      if (truck.day === tashkentDay()) { // not just after midnight
+        const now = (await owner.get('/api/today')).data;
+        expect(now.tripsOut - before.tripsOut, 'left a yard today').toBeGreaterThanOrEqual(1);
+        expect(now.tripsIn - before.tripsIn, 'came back today').toBeGreaterThanOrEqual(1);
+      }
+    } finally { truck.done(); }
+  });
+
   test('naming the place where it stopped names the trip, without working anything out again', async ({ owner, server }) => {
     const truck = tripTruck(server);
     let place;

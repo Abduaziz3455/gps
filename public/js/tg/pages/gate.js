@@ -32,12 +32,18 @@ export default {
       const row = (x) => html`<a class="tg-yard" href="${x.vehicleId ? `#/v/${x.vehicleId}` : x.event ? `#/e/${x.event.id}` : '#/darvoza?tab=hovli'}">
         <b class="plate">${x.label}</b><span class="small muted">${x.since ? `${when(x.since)} dan` : ''}${x.fleet && x.gpsInYard === false ? ' · GPS hovlida emas' : ''}</span>
         <span class="tg-yard-dur">${x.since ? dur((Date.now() - x.since) / 1000) : '—'}</span></a>`;
+      // Each yard apart: the main one (cameras and GPS), then the places marked as yards (GPS only, no cameras there).
+      const others = yard.others || [];
+      const one = others.length ? yard.main : 'Avtopark';
       setHtml(body, html`
-        <section class="tg-section"><h2 class="tg-h">Avtopark · ${fleet.length + yard.gpsOnly.length}</h2>
-          ${fleet.length ? html`<div class="tg-list">${fleet.map(row)}</div>` : html`<div class="tg-empty">Hovlida avtopark transporti yo'q</div>`}
+        <section class="tg-section"><h2 class="tg-h">${one} · ${fleet.length + yard.gpsOnly.length}</h2>
+          ${fleet.length ? html`<div class="tg-list">${fleet.map(row)}</div>` : yard.gpsOnly.length ? '' : html`<div class="tg-empty">Hovlida avtopark transporti yo'q</div>`}
           ${yard.gpsOnly.length ? html`<p class="small muted tg-note">${icon('info')} GPS bo'yicha hovlida, kamera kirganini ko'rmagan:</p>
             <div class="tg-list">${yard.gpsOnly.map((x) => row({ ...x, label: x.label, since: x.since, fleet: true }))}</div>` : ''}
         </section>
+        ${others.map((o) => html`<section class="tg-section"><h2 class="tg-h">${o.name} · ${o.list.length}</h2>
+          ${o.list.length ? html`<div class="tg-list">${o.list.map(row)}</div>` : html`<div class="tg-empty">Bo'sh</div>`}
+        </section>`)}
         <section class="tg-section"><h2 class="tg-h">Begona · ${outside.length}</h2>
           ${outside.length ? html`<div class="tg-list">${outside.map(row)}</div>` : html`<div class="tg-empty">Begona transport yo'q</div>`}
         </section>`);

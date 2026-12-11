@@ -39,10 +39,6 @@ export default {
               <div class="card-head"><h2>Hozir hovlida</h2><span class="spacer"></span><span class="muted small" id="insideCount"></span></div>
               <div id="inside"></div>
             </section>
-            <section class="card">
-              <div class="card-head"><h3>GPS bo'yicha hovlida</h3><span class="muted small">kamera kirishi yozilmagan</span></div>
-              <div id="gpsOnly"></div>
-            </section>
           </aside>
         </div>
       </div>`);
@@ -97,18 +93,29 @@ export default {
           const s = x.since ? (now - x.since) / 1000 : null;
           return html`<div class="inside-row ${s > LONG_INSIDE_S ? 'long' : ''}">
             <div><b>${x.vehicleId ? html`<a href="#/transport/${x.vehicleId}">${x.label}</a>` : x.label}</b>
-              <div class="small muted">${x.fleet ? 'Avtopark' : 'Begona'}${x.since ? ` · ${when(x.since)} dan` : ''}${x.gpsInYard ? ' · GPS ✓' : x.cameraOnly ? ' · faqat kamera' : x.fleet && x.gpsInYard === null ? " · GPS signal yo'q" : ''}</div></div>
+              <div class="small muted">${x.fleet ? 'Avtopark' : 'Begona'}${x.since ? ` · ${when(x.since)} dan` : ''}${x.gpsInYard ? ' · GPS ✓' : x.cameraOnly ? ' · faqat kamera' : x.fleet && x.gpsInYard === null ? " · GPS signal yo'q" : ''}${x.noCamera ? " · kamera ko'rmagan" : ''}</div></div>
             <div class="dur" data-since="${x.since || ''}">${s != null ? dur(s) : '—'}</div></div>`;
         };
-        $('#insideCount', main).textContent = `${y.inside.length} ta`;
-        setHtml($('#inside', main), y.inside.length ? html`${y.inside.map(insideRow)}` : html`<div class="empty">Hovli bo'sh (kameralar bo'yicha)</div>`);
-        setHtml($('#gpsOnly', main), y.gpsOnly.length ? html`${y.gpsOnly.map(insideRow)}` : html`<div class="empty small">Yo'q</div>`);
+        // Each yard apart: the main one (cameras and GPS), then the places marked as yards (GPS only), then outside vehicles.
+        const bySince = (a, b) => (a.since || 0) - (b.since || 0);
+        const groups = [
+          { name: y.main, list: [...y.inside.filter((x) => x.fleet), ...y.gpsOnly.map((x) => ({ ...x, noCamera: true }))].sort(bySince) },
+          ...y.others.map((o) => ({ name: o.name, list: o.list })),
+        ];
+        const outside = y.inside.filter((x) => !x.fleet);
+        if (outside.length) groups.push({ name: 'Begona', list: outside });
+        const many = groups.length > 1;
+        $('#insideCount', main).textContent = `${y.fleet + outside.length} ta`;
+        setHtml($('#inside', main), y.fleet + outside.length ? html`${groups.map((g) => html`
+          ${many ? html`<div class="yard-group"><span>${g.name}</span><span>${g.list.length} ta</span></div>` : ''}
+          ${g.list.length ? g.list.map(insideRow) : html`<div class="empty small">Bo'sh</div>`}`)}`
+          : html`<div class="empty">${many ? "Hovlilar bo'sh" : "Hovli bo'sh"}</div>`);
       } catch (e) { /* side panel is best effort */ }
     }
     function renderTiles(t) {
       setHtml($('#gTiles', main), html`
-        <div class="tile"><span class="tile-label">${icon('in')} Bugun kirdi</span><span class="tile-value">${t.tripsIn}</span><span class="tile-sub">avtopark transportlari</span></div>
-        <div class="tile"><span class="tile-label">${icon('out')} Bugun chiqdi</span><span class="tile-value">${t.tripsOut}</span><span class="tile-sub">GPS bilan aniqlanganlar</span></div>
+        <div class="tile"><span class="tile-label">${icon('in')} Bugun kirdi</span><span class="tile-value">${t.tripsIn}</span><span class="tile-sub">hovlilarga, GPS bo'yicha</span></div>
+        <div class="tile"><span class="tile-label">${icon('out')} Bugun chiqdi</span><span class="tile-value">${t.tripsOut}</span><span class="tile-sub">hovlilardan, GPS bo'yicha</span></div>
         <div class="tile"><span class="tile-label">${icon('home')} Hozir hovlida</span><span class="tile-value">${t.insideFleet}</span><span class="tile-sub">+ ${t.insideOutside} begona</span></div>
         <div class="tile"><span class="tile-label">${icon('truck')} Begona mashinalar</span><span class="tile-value">${t.outsideIn}</span><span class="tile-sub">bugun kirgan</span></div>`);
     }
@@ -194,6 +201,7 @@ export default {
         }
         sideSoon();
       }),
+      state.on('trips', sideSoon), // today's exits and returns come from the trip record
     ];
     const tick = setInterval(() => {
       const now = Date.now();

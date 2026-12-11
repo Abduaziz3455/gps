@@ -94,7 +94,10 @@ test.describe('alerts', () => {
 test.describe('analytics, with exact numbers', () => {
   const DAY = '2020-03-10';
   const PREV = '2020-03-09';
-  let visits = [];
+  let visits = [], trips = [];
+  /** A trip of the trip record, written straight in: its days are long past, so the app never works them out again. */
+  const trip = (server, vehicleId, t, minutes, near = 0) => Number(server.run(`INSERT INTO trips (vehicle_id, day, start_t, end_t, start_src, end_src, near)
+    VALUES (?, ?, ?, ?, 'gps', 'gps', ?)`, vehicleId, tashkentDay(t), t, t + minutes * 60e3, near).lastInsertRowid);
   test.beforeEach(({ server }) => {
     server.run('DELETE FROM daily_stats WHERE day IN (?, ?)', DAY, PREV);
     // The cameras' passes (trips_out, trips_in) are no reys any more: reys are GPS visits to named places.
@@ -105,8 +108,13 @@ test.describe('analytics, with exact numbers', () => {
     const at = (day, hour) => dayStart(day) + hour * 3600e3;
     visits = [reys(server, FLEET.fuel, at(DAY, 8), 3), reys(server, FLEET.fuel2, at(DAY, 9), 1), reys(server, FLEET.fuel, at(PREV, 6), 8),
       reys(server, FLEET.mixer, at(DAY, 12), 2, { countsTrip: 0 })]; // a filling station: no reys
+    // Turnaround comes from the trip record (both yards): 20 and 40 min; a move from one yard to the other doesn't count.
+    trips = [trip(server, FLEET.fuel, at(DAY, 8), 20), trip(server, FLEET.fuel, at(DAY, 10), 40), trip(server, FLEET.fuel, at(DAY, 13), 90, 2)];
   });
-  test.afterEach(() => { for (const v of visits) v.done(); });
+  test.afterEach(({ server }) => {
+    for (const v of visits) v.done();
+    for (const id of trips) server.run('DELETE FROM trips WHERE id = ?', id);
+  });
 
   test('overview: totals, shares and the previous period', async ({ owner }) => {
     const { data } = await owner.get(`/api/analytics/overview?from=${DAY}&to=${DAY}`);

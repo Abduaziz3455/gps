@@ -454,6 +454,28 @@ test.describe('Joylar page', () => {
 
   });
 
+  test('a truck in a yard place is in the yard everywhere: the yard list, today\'s count, the Darvoza page', async ({ page, signIn, owner }) => {
+    const p = await sitePlace(owner, { yard: true });
+    const y = (await owner.get('/api/yard')).data;
+    const other = y.others.find((o) => o.id === p.id);
+    expect(other?.name).toBe(p.name);
+    const row = other.list.find((x) => x.vehicleId === FLEET.parked);
+    expect(row, 'the excavator stands there').toMatchObject({ fleet: true, gpsInYard: true });
+    expect(row.since).toBeLessThanOrEqual(Date.now());
+    const listed = [...y.inside, ...y.gpsOnly, ...y.others.flatMap((o) => o.list)].map((x) => x.key);
+    expect(new Set(listed).size, 'nobody is in two yards').toBe(listed.length);
+    expect(y.fleet).toBe(y.inside.filter((x) => x.fleet).length + y.gpsOnly.length + y.others.reduce((n, o) => n + o.list.length, 0));
+    expect((await owner.get('/api/today')).data.insideFleet, 'the tile counts both yards').toBe(y.fleet);
+
+    await signIn('owner', 'darvoza');
+    const group = page.locator('#inside .yard-group', { hasText: p.name });
+    await expect(group).toContainText(`${other.list.length} ta`);
+    await expect(page.locator('#inside .yard-group').first(), 'the main yard first').toContainText(y.main);
+    await expect(page.locator('#inside .inside-row a', { hasText: row.label })).toHaveCount(1);
+    await expect(page.locator('#gTiles .tile').nth(2).locator('.tile-value')).toHaveText(String(y.fleet));
+    await expect(page.locator('#gpsOnly'), 'one card for all the yards').toHaveCount(0);
+  });
+
   test('an ordinary place stays one when its form is saved', async ({ page, signIn, owner }) => {
     const p = await sitePlace(owner);
     await signIn('owner', `joylar?place=${p.id}`);

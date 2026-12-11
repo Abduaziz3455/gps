@@ -3,7 +3,7 @@
 import { get, state } from '../api.js';
 import { $, $$, html, setHtml, icon, typeIcon, statusHtml, ago, when, num, hm, today, STATUS, debounce, esc } from '../ui.js';
 import { createMap, VehicleLayer } from '../map.js';
-import { placeAt, nameAt } from '../places.js';
+import { placeAt, nameAt, yards } from '../places.js';
 
 const ORDER = { moving: 0, idle: 1, stopped: 2, offline: 3 };
 const SHORT = { moving: 'Harakatda', idle: 'Salt', stopped: "To'xtagan", offline: "Signal yo'q" };
@@ -31,7 +31,7 @@ export default {
           <div class="map" id="map"></div>
           <div class="map-tools">
             <button class="btn btn-sm" id="fitBtn" title="Barcha transportlar">${icon('fit')}<span>Hammasi</span></button>
-            <button class="btn btn-sm" id="yardBtn" title="Hovli">${icon('home')}<span>Hovli</span></button>
+            <button class="btn btn-sm" id="yardBtn" title="Hovlilar">${icon('home')}<span>Hovli</span></button>
           </div>
           <aside class="drawer" id="drawer" hidden></aside>
         </section>
@@ -167,7 +167,13 @@ export default {
     list.addEventListener('click', (e) => { const r = e.target.closest('.vrow'); if (r) select(Number(r.dataset.id)); });
     $('#vsearch', main).addEventListener('input', debounce((e) => { search = e.target.value; renderList(); }, 120));
     $('#fitBtn', main).onclick = () => layer.fit();
-    $('#yardBtn', main).onclick = () => { const y = state.me.yard; map.setView([y.lat, y.lng], 17); };
+    // Every yard in view: the main one and the places marked as yards (TBB Hovli-2, 3.8 km away). One yard: close up.
+    $('#yardBtn', main).onclick = () => {
+      const ys = yards();
+      if (ys.length < 2) { const y = state.me.yard; map.setView([y.lat, y.lng], 17); return; }
+      const corners = ys.flatMap((y) => { const b = L.latLng(y.lat, y.lng).toBounds(2 * y.radiusM); return [b.getSouthWest(), b.getNorthEast()]; });
+      map.fitBounds(L.latLngBounds(corners), { padding: [30, 30], maxZoom: 17 });
+    };
 
     const refreshRows = debounce(() => { renderChips(); renderList(); if (selected) renderDrawer(); }, 300);
     const off = state.on('vehicles:changed', (ids) => {

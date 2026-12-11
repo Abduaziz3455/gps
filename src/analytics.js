@@ -4,8 +4,12 @@
  * The same count as the Telegram reports. The gate cameras used to count them (max of exits and entries a day), but
  * they were down for weeks after the move to the home server (0 reys from 26 Nov 2026 while GPS had 20-40 a day), so
  * the owner asked for GPS everywhere (9 Dec 2026). The cameras' exits and entries stay in daily_stats (trips_out,
- * trips_in) for turnaround and time in the yard. Reys are counted when a page asks, not in the rollup: naming a place
- * or changing its radius rebuilds its past visits, and past days are rolled up only once.
+ * trips_in): a truck with no tracker has nothing else. Reys are counted when a page asks, not in the rollup: naming a
+ * place or changing its radius rebuilds its past visits, and past days are rolled up only once.
+ *
+ * Leaving and coming back (today's exits and entries, the first exit of a day, turnaround) come from the trip record
+ * (src/trips.js): it sees both yards, the main one and TBB Hovli-2, where the fleet stands since 30 Nov 2026 and which
+ * has no cameras. The gate cameras saw no fleet pass at all on 8-10 Dec 2026 while the trip record had 19-44 trips a day.
  *
  * Analytics: per-vehicle daily totals (rollups) and the queries behind the dashboards.
  *
@@ -19,6 +23,13 @@ const { vehicleLabel, prettyPlate, normalizeFuelEvent } = require('./gps/normali
 
 const COUNTED = "('confirmed','unconfirmed','history')"; // real passes (vetoed maneuvers and pending excluded)
 const TURNAROUND_MAX_MS = 12 * 3600e3;
+
+/**
+ * Trips of active vehicles that touch [start, end) (ms), leaving out the ones that never got away from the plant or went
+ * from one yard to the other (`near`: no delivery). Their `start_t` or `end_t` may be null (an exit or return not seen).
+ */
+const TRIPS_IN = `SELECT x.vehicle_id, x.start_t, x.end_t FROM trips x JOIN vehicles v ON v.id = x.vehicle_id AND v.active = 1
+  WHERE x.near = 0 AND ((x.start_t >= ? AND x.start_t < ?) OR (x.end_t >= ? AND x.end_t < ?))`;
 
 const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
 
@@ -212,6 +223,45 @@ class Analytics {
 
   // --- queries ---------------------------------------------------------------------------------
 
+  /**
+   * Leaving and coming back over [from, to] (days), from the trip record (both yards): per `vehicle:day`, the first exit
+   * and last return of that day, and the trips that left that day and came back within 12 h (turnaround, as the
+   * cameras' exit to next entry used to be). `vehicleId` narrows it to one truck.
+   */
+  tripStats(from, to, vehicleId = null) {
+    const start = T.dayStart(from), end = T.dayStart(to) + T.DAY;
+    const rows = this.h.all(`${TRIPS_IN}${vehicleId != null ? ' AND x.vehicle_id = ?' : ''}`, start, end, start, end, ...(vehicleId != null ? [vehicleId] : []));
+    const out = new Map();
+    const at = (vid, t) => {
+      const k = `${vid}:${T.dayOf(t)}`;
+      if (!out.has(k)) out.set(k, { vehicleId: vid, day: T.dayOf(t), firstOut: null, lastIn: null, taSum: 0, taN: 0 });
+      return out.get(k);
+    };
+    for (const r of rows) {
+      if (r.start_t != null && r.start_t >= start && r.start_t < end) {
+        const s = at(r.vehicle_id, r.start_t);
+        if (s.firstOut == null || r.start_t < s.firstOut) s.firstOut = r.start_t;
+        if (r.end_t != null && r.end_t - r.start_t <= TURNAROUND_MAX_MS) { s.taSum += (r.end_t - r.start_t) / 1000; s.taN++; }
+      }
+      if (r.end_t != null && r.end_t >= start && r.end_t < end) {
+        const s = at(r.vehicle_id, r.end_t);
+        if (s.lastIn == null || r.end_t > s.lastIn) s.lastIn = r.end_t;
+      }
+    }
+    return out;
+  }
+
+  /** Turnaround over [from, to] per vehicle from the trip record: vehicle id -> {sum (s), n}. */
+  _turnaround(from, to) {
+    const out = new Map();
+    for (const s of this.tripStats(from, to).values()) {
+      if (!s.taN) continue;
+      const a = out.get(s.vehicleId) || { sum: 0, n: 0 };
+      out.set(s.vehicleId, { sum: a.sum + s.taSum, n: a.n + s.taN });
+    }
+    return out;
+  }
+
   vehicles() {
     return this.h.all('SELECT * FROM vehicles WHERE active = 1 ORDER BY name');
   }
@@ -243,8 +293,7 @@ class Analytics {
       FROM d JOIN vehicles v ON v.id = d.vehicle_id AND v.active = 1`, ...this._days(from, to));
     const vehiclesTotal = this.h.get('SELECT COUNT(*) n FROM vehicles WHERE active = 1 AND in_gps = 1').n;
     const days = T.daysBetween(from, to).length;
-    const ta = this.h.get(`SELECT SUM(turnaround_s * trips_out) w, SUM(CASE WHEN turnaround_s IS NOT NULL THEN trips_out END) n
-      FROM daily_stats d JOIN vehicles v ON v.id = d.vehicle_id AND v.active = 1 WHERE day BETWEEN ? AND ?`, from, to);
+    const ta = [...this._turnaround(from, to).values()].reduce((a, x) => ({ w: a.w + x.sum, n: a.n + x.n }), { w: 0, n: 0 });
     const start = T.dayStart(from), end = T.dayStart(to) + T.DAY;
     const stay = this.h.get(`SELECT AVG(stay_s) a, COUNT(*) n FROM gate_events WHERE direction = 'out' AND vehicle_id IS NOT NULL
       AND status IN ${COUNTED} AND stay_s IS NOT NULL AND t >= ? AND t < ?`, start, end);
@@ -287,19 +336,19 @@ class Analytics {
   byVehicle(from, to) {
     const rows = this.h.all(`${DAYS} SELECT v.*, COALESCE(SUM(km),0) km, COALESCE(SUM(reys),0) trips, COALESCE(SUM(engine_s),0) engine_s,
       COALESCE(SUM(idle_s),0) idle_s, SUM(fuel_used) fuel_used, COALESCE(SUM(refuel_l),0) refuel_l, COALESCE(SUM(drain_l),0) drain_l,
-      MAX(max_speed) max_speed, SUM(turnaround_s * trips_out) ta_w, SUM(CASE WHEN turnaround_s IS NOT NULL THEN trips_out END) ta_n,
-      SUM(yard_s) yard_s, COUNT(CASE WHEN reys > 0 OR km >= 5 THEN 1 END) active_days, MAX(odometer) odometer,
+      MAX(max_speed) max_speed, SUM(yard_s) yard_s, COUNT(CASE WHEN reys > 0 OR km >= 5 THEN 1 END) active_days, MAX(odometer) odometer,
       SUM(CASE WHEN fuel_used IS NOT NULL THEN km END) km_fuel
       FROM vehicles v LEFT JOIN d ON d.vehicle_id = v.id
       WHERE v.active = 1 GROUP BY v.id ORDER BY trips DESC, km DESC`, ...this._days(from, to));
     const days = T.daysBetween(from, to).length;
+    const ta = this._turnaround(from, to);
     return rows.map((r) => ({
       id: r.id, label: vehicleLabel(r), gpsName: r.name, type: r.type,
       km: r1(r.km), trips: r.trips, engineHours: r1(r.engine_s / 3600),
       idleShare: r.engine_s ? Math.round((r.idle_s / r.engine_s) * 100) : null,
       fuelUsed: r1(r.fuel_used), fuelPer100: r.fuel_used && r.km_fuel ? r1((r.fuel_used / r.km_fuel) * 100) : null, fuelNorm: r.fuel_norm,
       refuelL: r1(r.refuel_l), drainL: r1(r.drain_l), maxSpeed: r1(r.max_speed),
-      turnaroundMin: r.ta_n ? Math.round(r.ta_w / r.ta_n / 60) : null, turnaroundN: r.ta_n || 0,
+      turnaroundMin: ta.get(r.id) ? Math.round(ta.get(r.id).sum / ta.get(r.id).n / 60) : null, turnaroundN: ta.get(r.id)?.n || 0,
       yardHours: r1((r.yard_s || 0) / 3600), activeDays: r.active_days, days, odometer: r1(r.odometer),
     }));
   }
@@ -322,25 +371,32 @@ class Analytics {
   /** Per-day rows for one vehicle. */
   vehicleDays(id, from, to) {
     const rows = new Map(this.h.all(`${DAYS} SELECT * FROM d WHERE vehicle_id = ?`, ...this._days(from, to), id).map((r) => [r.day, r]));
+    const trips = this.tripStats(from, to, id);
     return T.daysBetween(from, to).map((day) => {
       const r = rows.get(day) || {};
+      const t = trips.get(`${id}:${day}`) || {};
       return {
         day, km: r1(r.km || 0), trips: r.reys || 0, tripsOut: r.trips_out || 0, tripsIn: r.trips_in || 0, engineHours: r1((r.engine_s || 0) / 3600), idleHours: r1((r.idle_s || 0) / 3600),
         fuelUsed: r1(r.fuel_used), refuelL: r1(r.refuel_l || 0), drainL: r1(r.drain_l || 0), maxSpeed: r1(r.max_speed),
-        turnaroundMin: r.turnaround_s ? Math.round(r.turnaround_s / 60) : null, odometer: r1(r.odometer), firstOut: r.first_out, lastIn: r.last_in,
+        turnaroundMin: t.taN ? Math.round(t.taSum / t.taN / 60) : null, odometer: r1(r.odometer), firstOut: t.firstOut ?? null, lastIn: t.lastIn ?? null,
       };
     });
   }
 
-  /** Today's numbers for the dispatcher header. */
+  /**
+   * Today's numbers for the dispatcher header. The fleet's exits and returns are the trip record's (both yards, GPS;
+   * worked out every 15 min and after each camera pass); outside vehicles are only seen by the cameras.
+   */
   today() {
     const day = T.today();
     const start = T.dayStart(day);
-    const g = this.h.get(`SELECT SUM(direction='out' AND vehicle_id IS NOT NULL) out_fleet, SUM(direction='in' AND vehicle_id IS NOT NULL) in_fleet,
-      SUM(direction='in' AND vehicle_id IS NULL) in_outside, COUNT(*) total FROM gate_events WHERE t >= ? AND status IN ('confirmed','unconfirmed','outside','history','pending')`, start);
+    const g = this.h.get(`SELECT SUM(direction='in' AND vehicle_id IS NULL) in_outside, COUNT(*) total FROM gate_events
+      WHERE t >= ? AND status IN ('confirmed','unconfirmed','outside','history','pending')`, start);
+    const tr = this.h.get(`SELECT COUNT(CASE WHEN start_t >= ? THEN 1 END) out_fleet, COUNT(CASE WHEN end_t >= ? THEN 1 END) in_fleet
+      FROM (${TRIPS_IN})`, start, start, start, start + T.DAY, start, start + T.DAY);
     const s = this.h.get('SELECT COALESCE(SUM(km),0) km, SUM(fuel_used) fuel FROM daily_stats WHERE day = ?', day);
     const unacked = this.h.get('SELECT COUNT(*) n FROM alerts WHERE acked_at IS NULL AND t >= ?', Date.now() - 7 * T.DAY).n;
-    return { day, tripsOut: g.out_fleet || 0, tripsIn: g.in_fleet || 0, outsideIn: g.in_outside || 0, gateTotal: g.total || 0, km: r1(s.km), fuel: r1(s.fuel), unackedAlerts: unacked };
+    return { day, tripsOut: tr.out_fleet || 0, tripsIn: tr.in_fleet || 0, outsideIn: g.in_outside || 0, gateTotal: g.total || 0, km: r1(s.km), fuel: r1(s.fuel), unackedAlerts: unacked };
   }
 }
 

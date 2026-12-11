@@ -22,6 +22,19 @@ export function placeAt(lat, lng) {
   return best;
 }
 
+/** The yards: the main one (config, with the gate cameras) and the places marked as yards (TBB Hovli-2). */
+export function yards() {
+  const y = state.me?.yard;
+  return [...(y ? [{ name: y.name, lat: y.lat, lng: y.lng, radiusM: y.radiusM, main: true }] : []), ...(state.places || []).filter((p) => p.yard)];
+}
+
+/** How far from home, as the trip record has it (src/trips.js): the main yard's centre, or a yard place's circle. */
+export function yardDistanceM(lat, lng) {
+  let d = Infinity;
+  for (const y of yards()) d = Math.min(d, y.main ? distanceM(lat, lng, y.lat, y.lng) : Math.max(0, distanceM(lat, lng, y.lat, y.lng) - y.radiusM));
+  return d;
+}
+
 export function inYard(lat, lng) {
   const y = state.me?.yard;
   return !!y && lat != null && distanceM(lat, lng, y.lat, y.lng) <= y.radiusM;

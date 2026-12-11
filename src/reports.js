@@ -276,10 +276,8 @@ class Reports {
       if (!p || p.status === 'offline') { silent.push(vehicleLabel(v)); continue; }
       const place = p.inYard ? null : this.places?.yardAt(p.lat, p.lng);
       if (p.inYard || place) {
-        // Since when: the main yard's crossing; at a yard place, the visit going on there (5 min standing makes one).
-        const visit = place && this.h.get('SELECT enter_t, exit_t FROM place_visits WHERE place_id = ? AND vehicle_id = ? ORDER BY enter_t DESC LIMIT 1', place.id, v.id);
-        const since = p.inYard ? this.poller.openVisit.get(v.id)?.enter_t ?? p.recordTime
-          : visit && visit.exit_t >= p.recordTime - 15 * 60e3 ? visit.enter_t : p.recordTime;
+        // Since when: the main yard's crossing; at a yard place, the visit going on there.
+        const since = p.inYard ? this.poller.openVisit.get(v.id)?.enter_t ?? p.recordTime : this.places.stayStart(place.id, v.id, p.recordTime);
         const name = place ? place.name : main;
         if (!byYard.has(name)) byYard.set(name, []);
         byYard.get(name).push({ since, text: `• ${this.name(v)} — ${now - since > 24 * 3600e3 ? "24 soatdan ko'proq" : `${hmOn(since, now)} dan beri`}` });

@@ -210,7 +210,7 @@ Per day, per vehicle and for the fleet; ranges: today, yesterday, 7 / 30 days, t
 | Idling share | `idlingTime / motohours` | fuel burned standing still |
 | Fuel used, L/100 km, refuels | GPS `fuelConsumption`, `fuelInOut` (trucks with sensors) | cost; anomalies vs the vehicle's norm |
 | **Fuel drains** | GPS `fuelInOut` | theft suspicion — always alerted |
-| Turnaround (exit → next entry) | cameras | delivery cycle time |
+| Turnaround (left a yard → back at a yard, 12 h at most) | trip record (section 6b), both yards | delivery cycle time |
 | Time inside the yard (entry → exit) | cameras | loading queue |
 | Outside vehicles | cameras | suppliers and visitors: count and time inside |
 | Max speed | position samples | safety |
@@ -241,7 +241,10 @@ vehicle page, "Bugun reys" on the live map, the mini app and the Telegram report
 owner marks "Reys hisoblanmaydi". Until 9 Dec 2026 the site counted max(exits, entries) from the gate cameras; they were
 down for weeks after the move to the home server (0 reys from 26 Nov while GPS had 20-40 a day), and the owner asked for
 the Telegram report's count on the site too. The cameras' exits and entries stay in `daily_stats` (`trips_out`,
-`trips_in`) for turnaround and time in the yard. Reys are counted from `place_visits` when a page asks, not stored by
+`trips_in`): a truck with no tracker has nothing else. Leaving and coming back (today's exits and returns on the Darvoza
+page and the mini app, a truck's first exit, turnaround) come from the trip record (section 6b), which sees both yards:
+the gate cameras saw no fleet pass at all on 8-10 Dec 2026 while the trip record had 19-44 trips a day. Trips that never
+got away from the plant or went from one yard to the other (`near`) are left out, as on the Reyslar tab. Reys are counted from `place_visits` when a page asks, not stored by
 the rollup: naming or resizing a place rebuilds its past visits, and past days are rolled up only once. So a place named
 today counts as reys at once on every page, back to the oldest stored position (positions are kept; real data: 36 days
 in 0.2 s), and a report asked for afterwards has it too (a daily report already sent stays as sent). A truck with no
@@ -266,8 +269,10 @@ gate cameras): main-yard stays of 5+ min fell from 25-70 a day to 0-7, while Hov
 196 long-stop alerts from 30 Nov to 9 Dec were trucks standing there. So a place can be marked **"Hovli"** in its form
 (`places.yard` = 1; the owner chose this, 9 Dec 2026). A yard is home everywhere: never a reys (`counts_trip` forced to 0),
 trips start and end there (section 6b), no long-stop alert there (section 7), *Hovlida* on the live map and the vehicle
-pages, its own group in the Telegram `/hovli` list, and a house icon on maps. `yard_visits`, the gate check and `/api/yard`
-stay the main yard's: the cameras are there. Marking, unmarking, resizing or deleting a yard sends `yards`, and the trip
+pages, its own group in the Telegram `/hovli` list and on the Darvoza page and the mini app's *Hovlida* tab (`/api/yard`
+`others`, counted in "Hozir hovlida"; since when: the place visit going on, as in `/hovli`), "Hovlidan" on the Joylar
+page measured from the nearest yard, the map's *Hovli* button shows them all, and a house icon on maps. `yard_visits`
+and the gate check stay the main yard's: the cameras are there. Marking, unmarking, resizing or deleting a yard sends `yards`, and the trip
 record is worked out again (0.5 s on the real month).
 
 **Suggested places.** Hourly, a background search goes through the last 30 days of visits and groups those within 150 m

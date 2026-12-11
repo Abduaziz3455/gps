@@ -194,6 +194,16 @@ class Places {
   yards() { return this.rows.filter((p) => p.yard); }
 
   /**
+   * Since when a truck standing in this place now has been there: the visit going on (5 min standing makes one, and
+   * visits are worked out every 5 min, so one that ended within 15 min of the last sample is still this one). Without
+   * one yet: from its last sample. The Telegram /hovli and the site's yard lists both ask here.
+   */
+  stayStart(placeId, vehicleId, recordTime) {
+    const v = this.h.get('SELECT enter_t, exit_t FROM place_visits WHERE place_id = ? AND vehicle_id = ? ORDER BY enter_t DESC LIMIT 1', placeId, vehicleId);
+    return v && v.exit_t >= recordTime - 15 * 60e3 ? v.enter_t : recordTime;
+  }
+
+  /**
    * Is this point somewhere known: the main yard and its street, or within 100 m of a named place (any kind)? Trucks
    * wait at a site's gate just outside its circle: on 37 days of the real fleet, 14 of 21 stops just outside a circle
    * were within 100 m of it. Returns the name, or null for a place nobody named.

@@ -176,8 +176,8 @@ test.describe('GoGPS, real account', () => {
   test('yard: every vehicle GPS places inside the circle is listed', async ({ owner }) => {
     const list = await liveVehicles(owner);
     const y = (await owner.get('/api/yard')).data;
-    const listed = new Set([...y.inside, ...y.gpsOnly].filter((x) => x.fleet).map((x) => x.vehicleId));
-    for (const v of list.filter((x) => x.inYard && x.status !== 'offline')) expect(listed.has(v.id), `${v.label} is in the yard by GPS`).toBe(true);
+    const listed = new Set([...y.inside, ...y.gpsOnly, ...y.others.flatMap((o) => o.list)].filter((x) => x.fleet).map((x) => x.vehicleId));
+    for (const v of list.filter((x) => x.yard && x.status !== 'offline')) expect(listed.has(v.id), `${v.label} is in a yard by GPS`).toBe(true);
   });
 
   test('alerts raised from real data are well-formed', async ({ owner }) => {

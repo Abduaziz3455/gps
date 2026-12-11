@@ -264,10 +264,12 @@ test.describe('push notification image links', () => {
 test.describe('who is in the yard', () => {
   test('consistent with itself and with /api/today', async ({ dispatcher }) => {
     const [y, t] = await Promise.all([dispatcher.get('/api/yard'), dispatcher.get('/api/today')]);
-    const keys = [...y.data.inside, ...y.data.gpsOnly].map((x) => x.key);
+    const others = y.data.others.flatMap((o) => o.list);
+    const keys = [...y.data.inside, ...y.data.gpsOnly, ...others].map((x) => x.key);
     expect(new Set(keys).size, 'nobody is listed twice').toBe(keys.length);
     expect(t.data.insideOutside).toBe(y.data.inside.filter((x) => !x.fleet).length);
-    expect(t.data.insideFleet).toBe(y.data.inside.filter((x) => x.fleet).length + y.data.gpsOnly.length);
+    expect(t.data.insideFleet, 'every yard: the main one and the places marked as yards').toBe(y.data.inside.filter((x) => x.fleet).length + y.data.gpsOnly.length + others.length);
+    expect(t.data.insideFleet).toBe(y.data.fleet);
     const since = y.data.inside.map((x) => x.since);
     expect(since).toEqual([...since].sort((a, b) => a - b));
   });

@@ -5,7 +5,7 @@
 import { get, qs, state } from '../api.js';
 import { $, $$, html, setHtml, icon, typeIcon, num, dur, when, toast, toastError, downloadCsv } from '../ui.js';
 import { createMap } from '../map.js';
-import { RADIUS, distanceM, ignoreSpot, placePanel, restoreSpot } from '../places.js';
+import { RADIUS, distanceM, ignoreSpot, placePanel, restoreSpot, yardDistanceM } from '../places.js';
 import { rangeControl, rangeFromQuery, rangeText, replaceQuery, reportTabs } from './reports.js';
 
 const stay = (min) => (min == null ? '—' : dur(min * 60));
@@ -81,7 +81,7 @@ export default {
     /** Spots trucks often stop at: the owner looks at one on this map, then names it or says it doesn't matter. */
     let preview = null;
     const clearPreview = () => { preview?.remove(); preview = null; };
-    const yardKm = (c) => { const y = state.me.yard; return `${num(distanceM(c.lat, c.lng, y.lat, y.lng) / 1000, 1)} km`; };
+    const yardKm = (c) => `${num(yardDistanceM(c.lat, c.lng) / 1000, 1)} km`; // from the nearest yard
     const drawSuggestions = () => {
       clearPreview();
       const box = $('#plSuggest', main);
@@ -89,7 +89,7 @@ export default {
       box.hidden = !list.length;
       if (!list.length) return;
       setHtml(box, html`<div class="card-head"><h3>Tavsiya etilgan joylar</h3><span class="small muted">qatorni bosing: joy xaritada ko'rinadi</span></div>
-        <div class="table-wrap"><table class="table"><thead><tr><th class="num">Tashrif</th><th class="num">Transport</th><th class="num">Hovlidan</th><th></th></tr></thead>
+        <div class="table-wrap"><table class="table"><thead><tr><th class="num">Tashrif</th><th class="num">Transport</th><th class="num" title="Eng yaqin hovligacha">Hovlidan</th><th></th></tr></thead>
         <tbody>${list.map((c, i) => html`<tr class="clickable" data-c="${i}" tabindex="0"><td class="num"><b>${c.visits}</b> marta</td><td class="num">${c.vehicles}</td><td class="num nowrap">${yardKm(c)}</td>
           <td class="right nowrap"><button class="btn btn-sm btn-ghost" type="button" data-ignore>E'tiborsiz qoldirish</button> <button class="btn btn-sm" type="button" data-name>Nomlash</button></td></tr>`)}</tbody></table></div>`);
     };
@@ -103,7 +103,7 @@ export default {
       const count = (v) => (v == null ? '—' : v);
       setHtml(box, html`<summary>E'tiborsiz qoldirilganlar (${list.length})</summary>
         <p class="small muted pl-ignored-note">Transportlar bu yerga qatnashda davom etsa, 7 kundan keyin o'zi yana taklif qilinadi.</p>
-        <div class="table-wrap"><table class="table"><thead><tr><th class="num">Tashrif</th><th class="num">Transport</th><th class="num">Hovlidan</th><th>Qachon</th><th></th></tr></thead>
+        <div class="table-wrap"><table class="table"><thead><tr><th class="num">Tashrif</th><th class="num">Transport</th><th class="num" title="Eng yaqin hovligacha">Hovlidan</th><th>Qachon</th><th></th></tr></thead>
         <tbody>${list.map((c, i) => html`<tr class="clickable" data-ig="${i}"><td class="num"><b>${count(c.visits)}</b> marta</td><td class="num">${count(c.vehicles)}</td><td class="num nowrap">${yardKm(c)}</td><td class="nowrap">${c.at ? when(c.at) : '—'}</td>
           <td class="right"><button class="btn btn-sm" type="button" data-restore>Qaytarish</button></td></tr>`)}</tbody></table></div>`);
     };

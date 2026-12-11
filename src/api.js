@@ -340,10 +340,12 @@ function buildApi(ctx) {
   });
 
   /**
-   * Who is inside the yard now. Fleet vehicles with a live GPS signal: GPS decides (the exit camera misses
-   * many plates, so camera presence alone would keep trucks "inside" for hours); the camera entry gives the
-   * time when it falls within the GPS visit. Without a signal, and for outside vehicles: the last camera pass
-   * (entries older than 12 h without an exit are dropped).
+   * Who is in the yards now. The main yard (config, with the gate cameras): fleet vehicles with a live GPS signal by
+   * GPS (the exit camera misses many plates, so camera presence alone would keep trucks "inside" for hours), the camera
+   * entry giving the time when it falls within the GPS visit; without a signal, and for outside vehicles, the last
+   * camera pass (entries older than 12 h without an exit are dropped). `inside` is what the cameras confirm there,
+   * `gpsOnly` the fleet GPS has there with no camera entry. The places marked as yards (TBB Hovli-2, where the fleet
+   * stands since 30 Nov 2026) have no cameras: `others`, one list per yard place, by GPS alone.
    */
   const yard = () => {
     const now = Date.now();
@@ -354,12 +356,20 @@ function buildApi(ctx) {
       if (key) last.set(key, g);
     }
     const inside = [], gpsOnly = [];
+    const others = new Map(places.yards().map((y) => [y.id, { id: y.id, name: y.name, list: [] }]));
     for (const v of h.all('SELECT * FROM vehicles WHERE active = 1')) {
       const p = poller?.live.get(v.id);
       const g = last.get(`v${v.id}`);
       const camIn = g && g.direction === 'in' ? g : null;
       if (p && p.status !== 'offline') {
-        if (!p.inYard) continue;
+        if (!p.inYard) {
+          const y = places.yardAt(p.lat, p.lng);
+          if (y && others.has(y.id)) {
+            others.get(y.id).list.push({ key: `v${v.id}`, vehicleId: v.id, label: vehicleLabel(v), fleet: true, cameraOnly: false, gpsInYard: true,
+              since: places.stayStart(y.id, v.id, p.recordTime), event: null });
+          }
+          continue;
+        }
         const visit = poller.openVisit.get(v.id);
         const camOk = camIn && (!visit || camIn.t >= visit.enter_t - 10 * 60e3);
         const item = { key: `v${v.id}`, vehicleId: v.id, label: vehicleLabel(v), fleet: true, cameraOnly: false, gpsInYard: true,
@@ -375,7 +385,12 @@ function buildApi(ctx) {
       inside.push({ key, vehicleId: null, label: ev.plateText, fleet: false, gpsInYard: null, since: g.t, event: ev });
     }
     inside.sort((a, b) => a.since - b.since);
-    return { inside, gpsOnly };
+    gpsOnly.sort((a, b) => a.since - b.since);
+    const other = [...others.values()];
+    for (const y of other) y.list.sort((a, b) => a.since - b.since);
+    // The fleet in all the yards: what the tiles count.
+    const fleet = inside.filter((x) => x.fleet).length + gpsOnly.length + other.reduce((n, y) => n + y.list.length, 0);
+    return { main: config.yard.name, inside, gpsOnly, others: other, fleet };
   };
   r.get('/api/yard', (req) => { user(req); return yard(); });
 
@@ -387,7 +402,7 @@ function buildApi(ctx) {
     const counts = { moving: 0, idle: 0, stopped: 0, offline: 0 };
     for (const v of vehiclesLive()) if (v.inGps) counts[v.status]++; // not camera-only ones, nor ones removed from GoGPS
     void live; void active;
-    return { ...analytics.today(), insideFleet: y.inside.filter((x) => x.fleet).length + y.gpsOnly.length, insideOutside: y.inside.filter((x) => !x.fleet).length, status: counts };
+    return { ...analytics.today(), insideFleet: y.fleet, insideOutside: y.inside.filter((x) => !x.fleet).length, status: counts };
   });
 
   // --- alerts ----------------------------------------------------------------------------------

@@ -138,6 +138,22 @@ test('a t.me link with a start parameter opens that pass', async ({ page, contex
   await expect(page.locator('#pageTitle')).toHaveText('Bugun');
 });
 
+test('two yards: the "Hovlida" tab lists each yard apart, and the home tile counts both', async ({ page, context, server, owner }) => {
+  const v = (await owner.get('/api/vehicles')).data.find((x) => x.id === FLEET.parked);
+  const r = await owner.post('/api/places', { name: `Hovli ${uid()}`, lat: v.lat, lng: v.lng, yard: true });
+  expect(r.status).toBe(200);
+  try {
+    const y = (await owner.get('/api/yard')).data;
+    await openApp(page, context, server);
+    await expect(page.locator('.tg-tile', { hasText: 'Hovlida' }).locator('b')).toHaveText(String(y.fleet));
+    await page.evaluate(() => { location.hash = '#/darvoza?tab=hovli'; });
+    await expect(page.locator('.tg-h').first(), 'the main yard by its name once there are two').toHaveText(new RegExp(`^${y.main} · `));
+    const other = page.locator('.tg-section', { has: page.locator('.tg-h', { hasText: r.data.name }) });
+    await expect(other.locator('.tg-h')).toHaveText(`${r.data.name} · ${y.others.find((o) => o.id === r.data.id).list.length}`);
+    await expect(other.locator(`a[href="#/v/${FLEET.parked}"]`)).toHaveCount(1);
+  } finally { await owner.del(`/api/places/${r.data.id}`); }
+});
+
 test('alerts: acknowledged from the app, the site sees it', async ({ page, context, server, owner }) => {
   const title = `Uzoq to'xtash: sinov ${uid()}`;
   const id = alert(server, { type: 'long_stop', severity: 'info', vehicleId: FLEET.parked, title, key: `e2e-tg-${uid()}` });
