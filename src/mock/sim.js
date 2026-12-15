@@ -129,7 +129,7 @@ class MockGps {
   constructor({ sim, dataDir = '' }) { this.sim = sim; this.dataDir = dataDir; this.lastOk = 0; this.lastError = null; }
   _check() {
     const f = mockFail(this.dataDir);
-    if (f === 'internet' || f === 'gps_down') throw new Error('/api/v3/vehicles/getlastdata: timeout');
+    if (f === 'internet' || f === 'line' || f === 'gps_down') throw new Error('/api/v3/vehicles/getlastdata: timeout');
     if (f === 'gps_auth') throw new Error('GPS login failed (HTTP 401)');
   }
   async vehicles() { this.lastOk = Date.now(); return FLEET.map(([id, name, model]) => ({ id, guid: null, name, model })); }
@@ -210,7 +210,7 @@ class MockGps {
 
 /**
  * Simulated failures for trying the health monitor: write one word into <DATA_DIR>/mock_fail
- * (internet, site, nvr_off, nvr_auth, camera_off, camera_blind, gps_down, gps_auth); delete the file to recover.
+ * (internet, line: our internet out though the probe answers, site, nvr_off, nvr_auth, camera_off, camera_blind, gps_down, gps_auth); delete the file to recover.
  */
 function mockFail(dataDir) {
   try { return require('node:fs').readFileSync(require('node:path').join(dataDir, 'mock_fail'), 'utf8').trim(); } catch { return ''; }
@@ -255,7 +255,7 @@ class MockNvr {
   }
   _check() {
     const f = mockFail(this.dataDir);
-    if (f === 'site' || f === 'internet') throw netError('ETIMEDOUT', 'NVR GET /ISAPI: timed out after 10000 ms');
+    if (f === 'site' || f === 'internet' || f === 'line') throw netError('ETIMEDOUT', 'NVR GET /ISAPI: timed out after 10000 ms');
     if (f === 'nvr_off') throw netError('ECONNREFUSED');
     if (f === 'nvr_auth') throw Object.assign(new Error('NVR GET: HTTP 401'), { status: 401 });
   }

@@ -35,6 +35,23 @@ test('diagnosis names the broken link', () => {
   assert.deepEqual(keys({ diskFreeBytes: 0.5 * 1024 ** 3, diskFreeShare: 0.01 }), ['disk_low']);
 });
 
+test('our own internet: GoGPS, the plant and Telegram silent together, even while a probe host answers', () => {
+  const gps = { ok: false, error: '/api/v3/vehicles/getlastdata: fetch failed (UND_ERR_CONNECT_TIMEOUT)' };
+  const nvr = { ok: false, kind: 'timeout' };
+  assert.deepEqual(keys({ gps, nvr, telegram: false }), ['server_internet'], '12 Dec 2026');
+  assert.deepEqual(keys({ gps, nvr: null, telegram: false }), ['server_internet'], 'no cameras set up');
+  // Something answers: our line works, and each fault is its own.
+  assert.deepEqual(keys({ gps, nvr, telegram: true }), ['gps_down', 'site_unreachable']);
+  assert.deepEqual(keys({ gps, nvr, telegram: null }), ['gps_down', 'site_unreachable'], 'no bot: two are not proof');
+  assert.deepEqual(keys({ nvr, telegram: false }), ['site_unreachable']);
+  assert.deepEqual(keys({ gps, nvr: { ok: false, kind: 'refused' }, telegram: false }), ['gps_down', 'nvr_down'], 'a refusal is an answer');
+  assert.deepEqual(keys({ gps: { ok: false, error: 'GPS login failed (HTTP 401)' }, nvr, telegram: false }), ['gps_auth', 'site_unreachable']);
+  // "Our internet works" is only said when something shows it.
+  const text = (telegram) => diagnose({ ...ok, gps, telegram })[0].text;
+  assert.match(text(true), /Bizning internet ishlayapti/);
+  assert.doesNotMatch(text(false), /Bizning internet ishlayapti/);
+});
+
 test('error classification', () => {
   assert.equal(nvrErrorKind(Object.assign(new Error('x'), { code: 'ECONNREFUSED' })), 'refused');
   assert.equal(nvrErrorKind(new Error('NVR GET /ISAPI/System/deviceInfo: timed out after 10000 ms')), 'timeout');
@@ -78,6 +95,43 @@ test('a blip is not an alarm; an outage is reported once, then its recovery with
   assert.match(rec.body, /09:59–10:07 \(8 daqiqa\)/);
   assert.equal(health.summary(at(8)).problems.length, 0);
   assert.equal(h.get('SELECT COUNT(*) n FROM alerts WHERE acked_at IS NULL').n, 0, 'recovery closes the outage alert');
+});
+
+test('the outage of 12 Dec 2026: one problem, ours, from the last answer of any of them', async () => {
+  const h = helpers(open(':memory:'));
+  const health = new Health({ h, config, rules: new Rules({ h, config }), log: {} });
+  // What another part would say meanwhile ("Telegram is stuck") is only a consequence.
+  let stuck = false;
+  health.addCheck('telegram', 'Telegram', () => (stuck ? [{ key: 'telegram_stuck', part: 'telegram', severity: 'critical', title: 'T', text: 't' }] : []));
+  const T0 = Date.parse('2026-12-12T10:34:00Z'); // 15:34 local
+  const at = (min) => T0 + min * 60e3;
+  const down = { ...ok, nvr: { ok: false, kind: 'timeout', lastOk: T0 - 20e3 }, telegram: true, telegramLastOk: T0 - 5e3 };
+  const all = { ...down, gps: { ok: false, error: 'fetch failed', lastOk: T0 }, telegram: false };
+  let obs;
+  health.observe = async (now) => ({ ...obs, at: now });
+  const alerts = () => h.all('SELECT key, title, body, acked_at FROM alerts ORDER BY id');
+
+  // The NVR is missed at once, GoGPS and Telegram only after 90 s.
+  obs = down;
+  await health.check(at(1));
+  await health.check(at(2));
+  obs = all;
+  stuck = true;
+  for (let m = 3; m <= 20; m++) await health.check(at(m));
+  assert.deepEqual(alerts().map((a) => a.title), ["Dispatcher serverida internet yo'q"]);
+  assert.match(alerts()[0].body, /15:34 dan beri/);
+  assert.deepEqual(health.summary(at(20)).problems.map((p) => p.key), ['server_internet']);
+  assert.equal(health.summary(at(20)).parts.find((p) => p.id === 'telegram').state, 'ok', 'no second fault beside it');
+
+  obs = { ...ok, telegram: true };
+  stuck = false;
+  await health.check(at(97));
+  await health.check(at(98));
+  const [alarm, rec, ...more] = alerts();
+  assert.deepEqual(more, []);
+  assert.equal(rec.title, '✅ Tiklandi: Server interneti');
+  assert.match(rec.body, /15:34–17:11 \(1 soat 37 daqiqa\)/);
+  assert.ok(alarm.acked_at && rec.acked_at);
 });
 
 test('our own downtime is reported after a restart', () => {

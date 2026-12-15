@@ -403,7 +403,7 @@ admins. A long stop (section 7) is no longer raised where nothing is named: this
 | No GPS signal | > 30 min for a vehicle active in the last 7 days | once per outage |
 | Long stop outside the yard | parked > 90 min at a named place that is not a yard, 06:00–22:00 (anywhere outside the yards when `UNKNOWN_STOP_MINUTES=0`) | yes |
 | Standing where nothing is named (section 6d) | 20 min outside the yards and every named place, day and night | yes, and Telegram |
-| System health (section 7a) | a problem lasting ~3 min; recovery with the period | everyone |
+| System health (section 7a) | a problem lasting ~3 min; recovery with the period | the owner's devices, and the bot's admins in Telegram |
 
 Delivery is **Web Push** (VAPID): Chrome / Edge / Firefox on desktop and Android, and iPhone (iOS 16.4+) once
 the site is added to the home screen (manifest + service worker included). Entry and exit notifications carry
@@ -419,7 +419,7 @@ knows whom to call:
 
 | What it sees | Message (short) | Who fixes it |
 |---|---|---|
-| This server can't reach the internet (1.1.1.1 / 8.8.8.8 don't answer) | "Dispatcher serverida internet yo'q" — not a plant problem | hosting provider |
+| This server can't reach the internet (1.1.1.1 / 8.8.8.8 don't answer, or GoGPS, the NVR and Telegram are all silent at once) | "Dispatcher serverida internet yo'q" — not a GPS or plant problem | whoever runs the server: router, provider, balance |
 | GoGPS refuses the login | "GPS tizimiga kirib bo'lmayapti" — password changed | owner: update `GPS_PASSWORD` |
 | GoGPS doesn't answer, our internet works | "GPS xizmati javob bermayapti" | GoGPS |
 | NVR port refused (the plant's router answered) | "NVR javob bermayapti" — NVR off/rebooting, or port forwarding changed | plant: NVR |
@@ -431,12 +431,15 @@ knows whom to call:
 | Disk < 1 GB or < 5% | "Serverda joy tugayapti" | owner / hosting |
 | This server was off (heartbeat gap > 3 min) | "Dispatcher tizimi ishlamay qoldi: 10:02–10:15", reported after restart | — |
 
-Our server's own internet is checked first; while it is down nothing else is judged (and no push can be
-sent; the recovery message carries the period). A problem is reported when it lasts 3 checks (~3 min) and is
+Our server's own internet is checked first; while it is down nothing else is judged (and no message can be
+sent; the recovery message carries the period). The probe alone isn't trusted: on 12 Dec 2026 a probe host answered
+through a 97-minute outage, and the messages blamed GoGPS and the plant. A problem is reported when it lasts 3 checks (~3 min) and is
 closed with "✅ Tiklandi … Ishlamagan vaqt: 10:02–10:15" after 2 good checks; the closing also marks the outage
 alert as seen. The banner over every page shows active problems; the app itself says when the *viewer's*
 device is offline ("Qurilmangizda internet yo'q") or our server can't be reached ("Dispatcher serveri bilan
-aloqa yo'q"). System messages go to everyone and ignore quiet hours (per-device switch "Tizim holati").
+aloqa yo'q"). System messages go only to the bot's admins and the owner's devices (the owner's decision, 12 Dec
+2026), and ignore quiet hours (per-device switch "Tizim holati"). An alarm still waiting to be sent when its problem
+ends is dropped: the recovery message tells the whole story, and the alarm after it would look like a new outage.
 
 When this server is completely down nobody inside it can send anything: an outside uptime check on
 `https://tbb-gps.uz/health` (START_PROJECT.md) covers that.

@@ -62,7 +62,7 @@ function manage({ recipients, mapGroups, tg, miniApp }) {
       if (!isGroup(chat)) return "Guruhni ulash uchun botni guruhga qo'shing va /ulash ni o'sha guruhda yozing.";
       recipients.add(chat.id, 'group', chat.title || '');
       await bot.groupMenu(chat.id, true);
-      return `✅ <b>${escape(chat.title || '')}</b> guruhi ulandi. Mashina kirib-chiqishi haqidagi xabarlar, kunlik hisobot va aloqa uzilishlari shu yerga keladi.\nGuruhda hamma /bugun, /kecha va /hovli dan foydalana oladi.`;
+      return `✅ <b>${escape(chat.title || '')}</b> guruhi ulandi. Mashina kirib-chiqishi haqidagi xabarlar va kunlik hisobot shu yerga keladi.\nGuruhda hamma /bugun, /kecha va /hovli dan foydalana oladi.`;
     },
     /** /xarita in a group: its members may open the map (only the map), and the button is pinned there. */
     async xarita({ chat }) {

@@ -674,6 +674,17 @@ test.describe('settings: notifications on this device', () => {
     expect(server.get('SELECT COUNT(*) n FROM push_subscriptions WHERE endpoint = ?', endpoint).n).toBe(0);
   });
 
+  test("system state: a switch for the owner only, since only the owner's devices are told", async ({ page, signIn }) => {
+    await stubPush(page);
+    await openTab(page, signIn);
+    await expect(page.locator('[name=alerts]')).toHaveCount(1);
+    await expect(page.locator('[name=system]')).toHaveCount(0);
+    await page.context().clearCookies();
+    await signIn('owner', 'sozlamalar');
+    await page.reload(); // same address: the page still knew the dispatcher
+    await expect(page.locator('[name=system]')).toHaveCount(1);
+  });
+
   test('switches and quiet hours save to the server', async ({ page, signIn, server }) => {
     const endpoint = `https://127.0.0.1:1/${uid()}`;
     await stubPush(page, { endpoint });

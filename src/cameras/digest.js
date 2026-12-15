@@ -73,8 +73,8 @@ function authorization({ user, password, method, uri, challenge: c, nc, cnonce =
 }
 
 /**
- * One plain HTTP(S) request. The timeout is an inactivity timeout (like Python requests): no bytes for
- * `timeoutMs` aborts. With `stream`, it only covers waiting for the response headers; the caller then owns
+ * One plain HTTP(S) request. The timeout is an inactivity timeout (like Python requests): no connection or no
+ * bytes for `timeoutMs` aborts. With `stream`, it only covers waiting for the response headers; the caller then owns
  * the IncomingMessage and its own idle handling (the NVR's event stream never ends on its own).
  * @param {{method?: string, url: string|URL, headers?: object, body?: Buffer|string, timeoutMs?: number,
  *   stream?: boolean, agent?: http.Agent, rejectUnauthorized?: boolean}} opts
@@ -101,7 +101,16 @@ function rawRequest({ method = 'GET', url, headers = {}, body, timeoutMs = 90000
       res.on('error', reject);
       res.on('aborted', () => reject(new Error(`${method} ${u.pathname}: response aborted`)));
     });
-    req.setTimeout(timeoutMs, () => req.destroy(new Error(`${method} ${u.pathname}: timed out after ${timeoutMs} ms`)));
+    const timedOut = () => req.destroy(new Error(`${method} ${u.pathname}: timed out after ${timeoutMs} ms`));
+    req.setTimeout(timeoutMs, timedOut);
+    // Node starts that timeout only once connected. Without this one, an address that doesn't answer holds the request
+    // until the system gives up, about 130 s: on 12 Dec 2026 the health check took 12 min to report an outage.
+    req.on('socket', (s) => {
+      if (!s.connecting) return;
+      const t = setTimeout(timedOut, timeoutMs);
+      s.once('connect', () => clearTimeout(t));
+      s.once('close', () => clearTimeout(t));
+    });
     req.on('error', reject);
     if (body !== undefined && body !== null) req.write(body);
     req.end();

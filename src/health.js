@@ -7,9 +7,10 @@
  *   our server ── internet ──┬── GoGPS (baku.gps.az) ── trucks' trackers
  *                            └── plant internet / router ── NVR ── cameras (ANPR-1, ANPR-2, Yo'l-1, Yo'l-2)
  *
- *   1. our server's internet   TCP to well-known hosts (1.1.1.1, 8.8.8.8). Down: everything else is unknowable,
- *                              so only this is reported (and the push service can't be reached either: the
- *                              message goes out on recovery, with the period).
+ *   1. our server's internet   TCP to well-known hosts (1.1.1.1, 8.8.8.8), and whether GoGPS, the NVR and Telegram
+ *                              all went silent together (ourInternetDown). Down: everything else is unknowable,
+ *                              so only this is reported (and no message can leave either: it goes out on
+ *                              recovery, with the period).
  *   2. GoGPS                   the poller's last success and error (wrong password vs service down).
  *   3. NVR                     deviceInfo every minute, and the kind of failure:
  *                                refused   -> the plant's router answered, nothing behind the port: NVR off/rebooting
@@ -22,7 +23,8 @@
  *   5. our system              the server was down (no heartbeat), disk almost full.
  *
  * A problem is reported after it lasts CONFIRM_CHECKS checks (~3 min, so a blip isn't an alarm); recovery after
- * 2 good checks, with the outage period. Messages go to everyone (dispatchers need to know the cameras are blind).
+ * 2 good checks, with the outage period. Messages go only to whoever looks after the system: the bot's admins
+ * (src/telegram/index.js) and the owner's devices (src/push.js). Everyone sees the banner in the app.
  */
 const fs = require('node:fs');
 const net = require('node:net');
@@ -77,22 +79,37 @@ function gpsErrorKind(msg) {
   return 'down';
 }
 
+/** No answer at all. A refusal, a wrong password or an HTTP error is an answer: the line to it works. */
+const nvrSilent = (nvr) => !nvr.ok && ['timeout', 'unreachable', 'dns'].includes(nvr.kind);
+
+/**
+ * Is it our own internet? The probe alone can't tell: on 12 Dec 2026 a probe host still answered for 97 minutes while
+ * GoGPS, the plant and Telegram all timed out, and people were told that GoGPS and the plant were down. Three
+ * unrelated networks don't fail at the same moment; our line does. Two aren't enough: the plant can be off for
+ * days (Nov-Dec 2026), and GoGPS failing meanwhile is GoGPS.
+ */
+function ourInternetDown(obs) {
+  if (obs.internet === false) return true;
+  const gpsSilent = !!obs.gps && !obs.gps.ok && gpsErrorKind(obs.gps.error) !== 'auth';
+  return gpsSilent && (!obs.nvr || nvrSilent(obs.nvr)) && obs.telegram === false;
+}
+
 const CAM_ROLE = { in: 'kirish', out: 'chiqish' };
 
 /**
  * Observations -> problems (pure; tested). Each problem: {key, part, severity, title, text}.
- * obs: {internet: bool, gps: null|{ok, error}, nvr: null|{ok, kind, status}, router: null|bool,
+ * obs: {internet: bool, telegram: null|bool, gps: null|{ok, error}, nvr: null|{ok, kind, status}, router: null|bool,
  *       cameras: [{channel, name, role, offline}], diskFreeBytes, diskFreeShare}
  * There is no "camera reads no plates" warning (removed 7 Nov 2026): the cameras record video and our reader reads
  * plates from it, so a camera that reads nothing itself is not a fault. Only a camera the NVR reports unplugged is.
  */
 function diagnose(obs) {
   const out = [];
-  if (obs.internet === false) {
+  if (ourInternetDown(obs)) {
     out.push({
-      key: 'server_internet', part: 'server', severity: 'critical',
+      key: 'server_internet', part: 'server', severity: 'critical', label: 'Server interneti',
       title: "Dispatcher serverida internet yo'q",
-      text: "Server internetga chiqa olmayapti, shuning uchun GPS va kameralardan ma'lumot kelmayapti. Bu zavod yoki kamera muammosi emas: server joylashgan xosting tarmog'ini tekshirish kerak.",
+      text: "Server internetga chiqa olmayapti, shuning uchun GPS va kameralardan ma'lumot kelmayapti, Telegramga ham xabar ketmayapti. Bu GPS, zavod yoki kamera muammosi emas. Server turgan joydagi internetni tekshiring: router, provayder, to'lov (balans).",
     });
     return out;
   }
@@ -106,7 +123,9 @@ function diagnose(obs) {
           ? `baku.gps.az kirishga ruxsat bermadi, javobi: «${said}». Hisob bloklangan bo'lsa, GoGPS bilan bog'laning (to'lov yoki hisob holati); parol o'zgargan bo'lsa, serverdagi .env faylida GPS_PASSWORD ni yangilang. Hozir mashinalar joylashuvi yangilanmayapti.`
           : "baku.gps.az login yoki parolni qabul qilmadi. Parol o'zgargan bo'lsa, serverdagi .env faylida GPS_PASSWORD ni yangilang. Hozir mashinalar joylashuvi yangilanmayapti." }
       : { key: 'gps_down', part: 'gps', severity: 'critical', title: 'GPS xizmati javob bermayapti',
-        text: "baku.gps.az (GoGPS) javob bermayapti. Bizning internet ishlayapti, muammo GPS xizmati tomonida. Mashinalar joylashuvi yangilanmayapti; xizmat tiklanganda o'zi davom etadi." });
+        text: `baku.gps.az (GoGPS) javob bermayapti. ${obs.telegram === false
+          ? "Telegram ham javob bermayapti, shuning uchun sabab bizning internetda ham bo'lishi mumkin."
+          : 'Bizning internet ishlayapti, muammo GPS xizmati tomonida.'} Mashinalar joylashuvi yangilanmayapti; xizmat tiklanganda o'zi davom etadi.` });
   }
   if (obs.nvr && !obs.nvr.ok) {
     const k = obs.nvr.kind;
@@ -164,10 +183,12 @@ class Health {
     this.channelStatusAt = 0;
     this.offline = new Set();
     this.timers = [];
-    this.internetHosts = String(process.env.INTERNET_PROBES || '1.1.1.1:443,8.8.8.8:53').split(',').map((s) => parseHostPort(s.trim(), 443)).filter(Boolean);
+    // Port 443, not 53: providers and routers often answer DNS themselves, even on a line that carries nothing else.
+    this.internetHosts = String(process.env.INTERNET_PROBES || '1.1.1.1:443,8.8.8.8:443').split(',').map((s) => parseHostPort(s.trim(), 443)).filter(Boolean);
     this.router = parseHostPort(process.env.SITE_ROUTER, 80);
     this.checks = []; // other parts report their own problems here: () => [{key, part, severity, title, text}]
     this.partLabels = new Map();
+    this.telegram = null; // (now) => {ok: bool|null, lastOk}: set by src/telegram, a third witness of our own internet
   }
 
   /** A part of the system that watches itself. Its problems are confirmed, reported and closed like any other. */
@@ -180,6 +201,9 @@ class Health {
     const obs = { at: now };
     const results = await Promise.all(this.internetHosts.map((x) => this.probe(x.host, x.port, 5000)));
     obs.internet = results.some((r) => r.ok);
+    const tg = this.telegram?.(now);
+    obs.telegram = tg ? tg.ok : null;
+    obs.telegramLastOk = tg?.lastOk || null;
     if (this.poller) {
       const fresh = gpsFresh(this.poller.lastOk, this.cfg.gps.pollSeconds, now);
       obs.gps = { ok: fresh || (!this.poller.lastError && now - (this.started || now) < 3 * 60e3), error: this.poller.lastError, lastOk: this.poller.lastOk };
@@ -228,7 +252,9 @@ class Health {
     const obs = await this.observe(now);
     this.last = obs;
     const problems = diagnose(obs);
-    for (const fn of this.checks) {
+    // Without internet nothing else can be judged: what the other parts report then is only its consequence.
+    const offline = problems.some((p) => p.key === 'server_internet');
+    for (const fn of offline ? [] : this.checks) {
       try { problems.push(...fn(now)); } catch (e) { this.log.warn?.(`health check: ${e.message}`); }
     }
     const seen = new Set();
@@ -247,8 +273,12 @@ class Health {
     }
     for (const [key, a] of this.active) {
       if (seen.has(key)) continue;
-      // "Server internet down" hides the others; while it lasts, don't count them as recovered.
-      if (problems.some((p) => p.key === 'server_internet') && key !== 'server_internet') continue;
+      // "Server internet down" hides the others; while it lasts, don't count them as recovered. One that wasn't
+      // reported yet was probably its first sign (the NVR is missed at once, GoGPS after 90 s): forget it.
+      if (offline) {
+        if (!a.raised) this.active.delete(key);
+        continue;
+      }
       a.oks++;
       if (a.oks >= RECOVER_CHECKS || !a.raised) {
         this.active.delete(key);
@@ -261,7 +291,8 @@ class Health {
 
   /** Start of the outage: the component's last success when known, else the first failed check. */
   sinceFor(p, obs, now) {
-    const last = p.part === 'gps' ? obs.gps?.lastOk : (p.part === 'nvr' || p.part === 'site') ? obs.nvr?.lastOk : null;
+    const last = p.key === 'server_internet' ? Math.max(obs.gps?.lastOk || 0, obs.nvr?.lastOk || 0, obs.telegramLastOk || 0)
+      : p.part === 'gps' ? obs.gps?.lastOk : (p.part === 'nvr' || p.part === 'site') ? obs.nvr?.lastOk : null;
     return last && last < now ? last : now;
   }
 
@@ -279,7 +310,7 @@ class Health {
     const extra = p.part === 'nvr' || p.part === 'site' || p.part === 'server'
       ? " Uzilish paytidagi darvoza o'tishlari kameralardan qayta yuklab olinadi (6 soatgacha)." : '';
     this.rules.raise({
-      key: `recovered:${p.key}:${since}`, type: 'system', severity: 'info', t: end, title: `✅ Tiklandi: ${PART_LABEL[p.part] || this.partLabels.get(p.part) || p.title}`,
+      key: `recovered:${p.key}:${since}`, type: 'system', severity: 'info', t: end, title: `✅ Tiklandi: ${p.label || PART_LABEL[p.part] || this.partLabels.get(p.part) || p.title}`,
       body: `${p.title} — muammo hal bo'ldi. Ishlamagan vaqt: ${period}.${extra}`, data: { part: p.part, problem: p.key, since, end, recovered: true },
     });
     // The problem is over: close its alert and the recovery note, so the bell only counts what is still wrong.
@@ -342,4 +373,4 @@ class Health {
 /** HH:MM, with the date when it isn't the same day as `now`. */
 const fmt = (ms, now = Date.now()) => (T.dayOf(ms) === T.dayOf(now) ? T.localIso(ms).slice(11, 16) : T.localIso(ms).slice(5, 16).replace('T', ' ').replace(/^(\d\d)-(\d\d)/, '$2.$1'));
 
-module.exports = { Health, diagnose, nvrErrorKind, gpsErrorKind, gpsFresh, tcpProbe, parseHostPort, CONFIRM_CHECKS };
+module.exports = { Health, diagnose, ourInternetDown, nvrErrorKind, gpsErrorKind, gpsFresh, tcpProbe, parseHostPort, CONFIRM_CHECKS };

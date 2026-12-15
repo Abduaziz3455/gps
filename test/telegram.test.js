@@ -14,6 +14,7 @@ const { Gate } = require('../src/gate');
 const { Tracker } = require('../src/cameras/tracker');
 const plates = require('../src/cameras/plates');
 const { Outbox, MAX_ATTEMPTS } = require('../src/notify/outbox');
+const { Rules } = require('../src/rules');
 const { TelegramClient, TelegramError, multipart, splitText } = require('../src/telegram/client');
 const { Telegram } = require('../src/telegram');
 const { gateCaption, duration } = require('../src/telegram/format');
@@ -662,14 +663,103 @@ test('REPORT_TIME: a list of HH:MM; a wrong one stops the app; empty sends none'
   assert.throws(() => load('24:00'), /REPORT_TIME/);
 });
 
-test('system alerts: admins always; groups for what touches them', async (t) => {
+test('system alerts: admins only, never the groups or the added users', async (t) => {
   const api = await fakeTelegram(t);
   const r = rig(t, api);
   r.telegram.recipients.add('-500', 'group', 'TBB');
+  r.telegram.recipients.add('7', 'user', 'Ali');
   r.telegram.onAlert({ id: 1, type: 'system', severity: 'critical', title: "Zavodda internet yo'q", body: 'Tekshiring', data: { part: 'site' } });
   r.telegram.onAlert({ id: 2, type: 'system', severity: 'warning', title: 'Serverda joy tugayapti', data: { part: 'server' } });
   r.telegram.onAlert({ id: 3, type: 'speeding', severity: 'warning', title: 'Tezlik' });
-  assert.deepEqual(r.h.all('SELECT ref, target FROM outbox ORDER BY id').map((x) => `${x.ref}:${x.target}`), ['1:100', '1:-500', '2:100']);
+  assert.deepEqual(r.h.all('SELECT ref, target FROM outbox ORDER BY id').map((x) => `${x.ref}:${x.target}`), ['1:100', '2:100']);
+});
+
+test('an alarm that could not be sent before its problem ended is dropped; the recovery goes', async (t) => {
+  const api = await fakeTelegram(t);
+  const r = rig(t, api);
+  const rules = new Rules({ h: r.h, config: r.config, log: NOLOG });
+  const alarm = (since) => rules.raise({ key: `system:gps_down:${since}`, type: 'system', severity: 'critical', title: 'GPS xizmati javob bermayapti', data: { part: 'gps', problem: 'gps_down', since } });
+  const over = (since) => rules.raise({ key: `recovered:gps_down:${since}`, type: 'system', severity: 'info', title: '✅ Tiklandi: GPS', data: { part: 'gps', problem: 'gps_down', since, recovered: true } });
+  const texts = () => api.sent('sendMessage').map((c) => c.fields.text.replace(/<.*?>/g, ''));
+  // Telegram worked: both are told, in order.
+  alarm(1);
+  await r.outbox.drain();
+  over(1);
+  await r.outbox.drain();
+  assert.deepEqual(texts(), ['🚨 GPS xizmati javob bermayapti', '✅ Tiklandi: GPS']);
+  // Telegram was out too: only the recovery, and another outage's alarm stays.
+  alarm(2);
+  alarm(3);
+  over(2);
+  await r.outbox.drain();
+  assert.deepEqual(texts().slice(2), ['🚨 GPS xizmati javob bermayapti', '✅ Tiklandi: GPS']);
+  assert.equal(r.h.get("SELECT COUNT(*) n FROM outbox WHERE status = 'pending'").n, 0);
+});
+
+test('"no internet" and "Telegram is stuck" are not queued while Telegram is out: only their end is told', async (t) => {
+  const api = await fakeTelegram(t);
+  const r = rig(t, api);
+  const queued = (problem, recovered) => {
+    r.h.run('DELETE FROM outbox');
+    r.telegram.onAlert({ id: 1, type: 'system', severity: 'critical', title: 'T', data: { part: 'x', problem, since: 1, recovered } });
+    return r.h.get('SELECT COUNT(*) n FROM outbox').n;
+  };
+  r.telegram.startedAt = Date.now() - 3600e3;
+  r.telegram.tg.lastOk = Date.now() - 600e3;
+  assert.deepEqual(['server_internet', 'telegram_stuck', 'nvr_down'].map((p) => queued(p)), [0, 0, 1], 'another fault may still be true when Telegram is back');
+  assert.equal(queued('server_internet', true), 1);
+  r.telegram.tg.lastOk = Date.now() - 5e3;
+  assert.equal(queued('telegram_stuck'), 1, 'one recipient is stuck, the admin can be told');
+});
+
+test('outbox: a row cancelled while the ones before it are being sent does not go', async (t) => {
+  const api = await fakeTelegram(t);
+  const r = rig(t, api);
+  const sent = [];
+  r.outbox.register('telegram', async (row) => { sent.push(row.dedupe); r.outbox.cancel('telegram', 'b'); });
+  for (const d of ['a', 'b', 'c']) r.outbox.enqueue({ channel: 'telegram', target: '5', kind: 'text', payload: {}, dedupe: d });
+  await r.outbox.drain();
+  assert.deepEqual(sent, ['a', 'c']);
+  assert.equal(r.outbox.cancel('telegram', 'a'), 0, 'what was sent stays on record');
+});
+
+test('Telegram back after an outage: what waits goes at once; a blip changes nothing', async (t) => {
+  const api = await fakeTelegram(t);
+  const r = rig(t, api);
+  const { bot } = r.telegram;
+  r.outbox.enqueue({ channel: 'telegram', target: '5', kind: 'text', payload: { text: 'x' } });
+  const later = Date.now() + 600e3;
+  r.h.run('UPDATE outbox SET attempts = 5, next_attempt = ?', later);
+  const next = () => r.h.get('SELECT next_attempt n FROM outbox').n;
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  // Polls fail for `failS` seconds, then one is answered.
+  const run = async (failS) => {
+    const until = Date.now() + failS * 1000;
+    let answered = false;
+    bot.setup = async () => {};
+    bot.stopped = false;
+    bot.tg = { getUpdates: async () => { if (Date.now() < until) throw new Error('ETIMEDOUT'); answered = true; bot.stopped = true; return []; } };
+    const done = bot._run();
+    while (!answered) { await new Promise((res) => setImmediate(res)); t.mock.timers.tick(10e3); }
+    await done;
+  };
+  await run(15);
+  assert.equal(next(), later);
+  await run(120);
+  assert.ok(next() < later, 'due now, not when its back-off ends');
+});
+
+test('Telegram as a witness of our own internet: answering, silent, or too early to say', async (t) => {
+  const api = await fakeTelegram(t);
+  const r = rig(t, api);
+  const now = Date.now();
+  assert.equal(r.telegram.reach(now).ok, null, 'not started');
+  r.telegram.startedAt = now - 30e3;
+  assert.equal(r.telegram.reach(now).ok, null, 'it may still answer');
+  assert.equal(r.telegram.reach(now + 70e3).ok, false, 'never answered');
+  r.telegram.tg.lastOk = now - 30e3;
+  assert.deepEqual(r.telegram.reach(now), { ok: true, lastOk: now - 30e3 });
+  assert.equal(r.telegram.reach(now + 70e3).ok, false, 'silent since');
 });
 
 test('another program polling with the token shows up as a health problem', async (t) => {

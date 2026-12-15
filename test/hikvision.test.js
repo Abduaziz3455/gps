@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const { NVR, TZ_OFFSET_MIN, nvrToEpoch, epochToNvr } = require('../src/cameras/hikvision');
-const { parseChallenge } = require('../src/cameras/digest');
+const net = require('node:net');
+const { parseChallenge, rawRequest } = require('../src/cameras/digest');
 
 const USER = 'admin';
 const PASS = 'p@ss "word"';
@@ -274,4 +275,12 @@ test('NVR client against a fake NVR', async (t) => {
     await assert.rejects(nvr.anprEvents(() => {}, { idleMs: 150 }), /no data for 150 ms/);
     assert.ok(Date.now() - t0 >= 140);
   });
+});
+
+test('an address that never answers is given up on after timeoutMs, not when the system tires of connecting', async () => {
+  const agent = new http.Agent();
+  agent.createConnection = () => Object.assign(new net.Socket(), { connecting: true }); // the SYN goes nowhere
+  const t0 = Date.now();
+  await assert.rejects(rawRequest({ url: 'http://192.0.2.1:8008/ISAPI/System/deviceInfo', agent, timeoutMs: 120 }), /deviceInfo: timed out after 120 ms/);
+  assert.ok(Date.now() - t0 < 2000);
 });

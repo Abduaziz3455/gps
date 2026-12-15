@@ -133,10 +133,11 @@ class Push {
     bus.on('alert', (a) => {
       if (a.silent) return;
       const payload = { title: a.severity === 'info' ? a.title : `${a.severity === 'critical' ? '🚨' : '⚠️'} ${a.title}`, body: a.body || '', tag: `alert-${a.id}`, url: `/#/ogohlantirish?id=${a.id}`, kind: 'alert', urgency: a.severity === 'critical' ? 'high' : 'normal' };
-      // System problems (cameras, internet, GPS) go to everyone who keeps "system" on; quiet hours don't apply to them.
+      // System problems (cameras, internet, GPS) go only to the owner's devices that keep "system" on (the owner's
+      // decision, 12 Dec 2026); quiet hours don't apply to them.
       const sys = a.type === 'system';
       if (sys) Object.assign(payload, { kind: 'system', tag: `system-${a.data?.problem || a.id}` }); // recovery replaces the outage notice
-      this.broadcast(payload, (p) => (sys ? p.system : p.alerts)).catch(() => {});
+      this.broadcast(payload, (p, role) => (sys ? p.system && role === 'owner' : p.alerts)).catch(() => {});
     });
   }
 }

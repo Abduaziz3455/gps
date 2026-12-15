@@ -23,7 +23,8 @@ const LATE_AFTER_MS = 6 * 60e3; // the normal way takes up to about 5.5 min (an 
 const TOP_VIEW_FAILS = 5; // this many top views in a row failed: a warning
 const STUCK_MS = 10 * 60e3;
 const CONFLICT_RECENT_MS = 2 * 60e3;
-const GROUP_PARTS = new Set(['gps', 'site', 'nvr', 'camera', 'telegram']); // these outages also go to the alert groups
+const SILENT_MS = 90e3; // a poll is answered within about 25 s: Telegram quiet for longer than this can't be reached
+const TOLD_AFTER = new Set(['server_internet', 'telegram_stuck']); // problems that keep their own alarm from arriving
 const KEEP_DAYS = 90;
 
 class Telegram {
@@ -61,6 +62,11 @@ class Telegram {
       alert: (a) => this.onAlert(a),
     };
     this.timer = null;
+    this.bot.onBack = () => {
+      const n = this.outbox.retryNow(CHANNEL);
+      if (n) log.info?.(`telegram is back: sending ${n} waiting messages now`);
+    };
+    if (health) health.telegram = (now) => this.reach(now);
     health?.addCheck('telegram', 'Telegram', (now) => this.problems(now));
     if (gate?.topView) health?.addCheck('topview', 'Yuqoridan rasm', (now) => this.topViewProblems(now));
     if (!this.cfg.adminIds.length) log.warn?.('ADMIN_IDS is empty: nobody can use bot commands or get reports');
@@ -76,12 +82,18 @@ class Telegram {
     for (const chat of chats) this.outbox.enqueue({ channel: CHANNEL, target: chat, kind: 'gate', ref: ev.id, dedupe: `gate:${ev.id}` });
   }
 
-  /** Outage and recovery messages. Bot-related ones are queued like any other and arrive when Telegram is back. */
+  /**
+   * Outage and recovery messages: to the admins only, never to the groups (the owner's decision, 12 Dec 2026). They are
+   * queued like any other and arrive when Telegram is back. An alarm that is over before it could be sent is dropped:
+   * the recovery says what it was and for how long, and an alarm arriving after it would look like a new outage.
+   */
   onAlert(a) {
     if (a.type !== 'system' || a.silent) return;
-    const chats = new Set(this.cfg.adminIds);
-    if (GROUP_PARTS.has(a.data?.part)) for (const g of this.recipients.groups()) chats.add(g);
-    for (const chat of chats) this.outbox.enqueue({ channel: CHANNEL, target: chat, kind: 'text', ref: a.id, payload: { text: systemText(a, { appLink: this.appLink('a') }) }, dedupe: `alert:${a.id}` });
+    if (a.data?.recovered) {
+      const alarm = this.h.get('SELECT id FROM alerts WHERE key = ?', `system:${a.data.problem}:${a.data.since}`);
+      if (alarm) this.outbox.cancel(CHANNEL, `alert:${alarm.id}`);
+    } else if (TOLD_AFTER.has(a.data?.problem) && this.reach().ok === false) return; // it could only arrive once it is over
+    for (const chat of new Set(this.cfg.adminIds)) this.outbox.enqueue({ channel: CHANNEL, target: chat, kind: 'text', ref: a.id, payload: { text: systemText(a, { appLink: this.appLink('a') }) }, dedupe: `alert:${a.id}` });
   }
 
   /**
@@ -180,6 +192,14 @@ class Telegram {
   }
 
   // --- health ----------------------------------------------------------------------------------
+
+  /** Does Telegram answer us? null until it had time to. The health check asks, to tell our internet from others'. */
+  reach(now = Date.now()) {
+    const { lastOk } = this.tg;
+    const from = lastOk || this.startedAt;
+    const quiet = !from || now - from >= SILENT_MS;
+    return { ok: lastOk && !quiet ? true : from && quiet ? false : null, lastOk };
+  }
 
   problems(now) {
     const out = [];
@@ -293,6 +313,7 @@ class Telegram {
   start() {
     for (const [k, fn] of Object.entries(this.listeners)) bus.on(k, fn);
     this.stops.start();
+    this.startedAt = Date.now();
     this.bot.start();
     const loop = async () => {
       let wait = 30e3;

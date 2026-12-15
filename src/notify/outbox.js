@@ -39,6 +39,18 @@ class Outbox {
     return Number(r.lastInsertRowid);
   }
 
+  /** Drop what still waits under this dedupe: it isn't true any more. @returns {number} how many */
+  cancel(channel, dedupe) {
+    return this.h.run("DELETE FROM outbox WHERE channel = ? AND dedupe = ? AND status = 'pending'", channel, dedupe).changes;
+  }
+
+  /** The channel works again after an outage: send what waits now, not when its back-off ends (up to 10 min later). */
+  retryNow(channel, now = Date.now()) {
+    const n = this.h.run("UPDATE outbox SET next_attempt = ? WHERE channel = ? AND status = 'pending' AND next_attempt > ?", now, channel, now).changes;
+    if (n) this.wake();
+    return n;
+  }
+
   wake() {
     if (this.stopped) return;
     clearTimeout(this.timer);
@@ -54,6 +66,8 @@ class Outbox {
     for (const row of due) {
       const channel = this.channels.get(row.channel);
       if (!channel) continue; // nobody handles this channel in this run: it stays queued
+      // Cancelled while the rows before it were being sent.
+      if (!this.h.get("SELECT 1 FROM outbox WHERE id = ? AND status = 'pending'", row.id)) continue;
       const started = Date.now();
       try {
         await channel.send({ ...row, payload: row.payload ? JSON.parse(row.payload) : null });

@@ -165,18 +165,42 @@ test('commands over Telegram: reports, the yard, recipients; strangers get only 
   } finally { await s.destroy(); }
 });
 
-test('an outage reaches admins and groups, and its end says for how long', async () => {
+test('an outage reaches the admins only, and its end says for how long', async () => {
   const s = await boot(tg, { env: { HEALTH_CHECK_SECONDS: '5' } });
+  const about = (re) => tg.sent('sendMessage').filter((c) => re.test(c.fields.text));
   try {
     tg.say('/ulash', { chat: GROUP, type: 'supergroup', title: 'TBB' });
     s.setFail('site');
-    await expect.poll(() => tg.sent('sendMessage').filter((c) => /Zavod|kameralarga ulanib/.test(c.fields.text)).map((c) => c.fields.chat_id).sort().join(), { timeout: 60_000 })
-      .toContain(String(ADMIN));
-    expect(tg.sent('sendMessage').filter((c) => /Zavod|kameralarga ulanib/.test(c.fields.text)).map((c) => c.fields.chat_id)).toContain(String(GROUP));
+    await expect.poll(() => about(/kameralarga ulanib/).length, { timeout: 60_000 }).toBe(1);
     s.clearFail();
-    await expect.poll(() => tg.sent('sendMessage').filter((c) => /Tiklandi/.test(c.fields.text) && c.fields.chat_id === String(GROUP)).length, { timeout: 60_000 }).toBe(1);
-    expect(tg.sent('sendMessage').find((c) => /Tiklandi/.test(c.fields.text)).fields.text).toMatch(/Ishlamagan vaqt/);
+    await expect.poll(() => about(/Tiklandi/).length, { timeout: 60_000 }).toBe(1);
+    await sleep(3000);
+    expect(about(/Tiklandi/)[0].fields.text).toMatch(/Ishlamagan vaqt/);
+    expect(about(/kameralarga ulanib/).map((c) => c.fields.chat_id), 'not the group, not the added user').toEqual([String(ADMIN), String(ADMIN)]);
   } finally { s.clearFail(); await s.destroy(); }
+});
+
+test('everything silent at once though the probe answers: our own internet, told when it is back, no alarm after it', async () => {
+  test.setTimeout(360_000);
+  const s = await boot(tg, { env: { HEALTH_CHECK_SECONDS: '5', GPS_POLL_SECONDS: '2' } });
+  const problems = () => s.all("SELECT data FROM alerts WHERE type = 'system'").map((a) => JSON.parse(a.data).problem);
+  const told = () => tg.sent('sendMessage').filter((c) => /🚨|Tiklandi/.test(c.fields.text)); // not ⚠️: the simulated trucks' own alerts go to the group
+  try {
+    await expect.poll(() => tg.sent('getMe').length, { timeout: 30_000 }).toBeGreaterThan(0);
+    s.run('DELETE FROM alerts');
+    tg.down = true;
+    s.setFail('line');
+    await expect.poll(problems, { timeout: 180_000 }).toContain('server_internet');
+    expect(problems()).not.toContain('gps_down');
+    tg.down = false;
+    s.clearFail();
+    await expect.poll(() => told().filter((c) => /Tiklandi: Server interneti/.test(c.fields.text)).length, { timeout: 90_000 }).toBe(1);
+    await sleep(20_000); // longer than an outbox round
+    const texts = told().map((c) => c.fields.text);
+    expect(texts.filter((x) => /🚨.*Dispatcher serverida internet/.test(x)), 'it could only have come after the outage').toEqual([]);
+    expect(texts.slice(texts.findIndex((x) => /Server interneti/.test(x))).filter((x) => /🚨/.test(x)), 'nothing that looks like a new outage').toEqual([]);
+    expect(new Set(told().map((c) => c.fields.chat_id)), 'the admin only').toEqual(new Set([String(ADMIN)]));
+  } finally { tg.down = false; s.clearFail(); await s.destroy(); }
 });
 
 test('another program polling with the token is reported, and nothing crashes', async () => {

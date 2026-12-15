@@ -19,7 +19,7 @@ class Recipients {
     return [...new Set([...this.configured.map((c) => this.current(c)), ...this.added().map((r) => r.chat_id)])];
   }
 
-  /** Group chats among the recipients: they also get reports, outage notices and the group commands. */
+  /** Group chats among the recipients: they also get reports and the group commands. */
   groups() { return this.listing().filter((r) => r.kind === 'group').map((r) => r.chatId); }
 
   /** For display: {chatId, kind, title, fromEnv}. */

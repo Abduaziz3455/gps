@@ -14,6 +14,7 @@ const { TelegramError } = require('./client');
 const { escape } = require('./format');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const BACK_AFTER_MS = 60e3; // polls failing for this long are an outage, not a blip
 const COMMAND_RE = /^\/([A-Za-z0-9_]+)(?:@(\S+))?(?:\s+(.*))?$/s;
 
 class Bot {
@@ -31,6 +32,7 @@ class Bot {
     this.me = {};
     this.stopped = true;
     this.conflict = 0; // when another program was last seen polling with our token
+    this.onBack = null; // called when Telegram answers again after an outage
   }
 
   /**
@@ -72,11 +74,15 @@ class Bot {
   async _run() {
     await this.setup();
     let offset = this.h.kvGet('tg_offset');
+    let failingSince = 0;
     while (!this.stopped) {
       let updates;
       try {
         updates = await this.tg.getUpdates(offset);
+        if (failingSince && Date.now() - failingSince >= BACK_AFTER_MS) this.onBack?.();
+        failingSince = 0;
       } catch (e) {
+        if (!e.conflict) failingSince ||= Date.now();
         if (e.conflict) {
           // Two programs with one token: every command goes to one of them at random, and alerts go out twice.
           this.conflict = Date.now();
