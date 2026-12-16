@@ -393,12 +393,21 @@ place and its distance, where it came from and when it left there, and other tru
 Buttons are the bot's first callback queries: `Bot.action(prefix, run)`, pressed by anyone in a connected chat and by
 admins. A long stop (section 7) is no longer raised where nothing is named: this alert says it sooner.
 
+**Fuel drains go the same way** (owner's request, 16 Dec 2026): GoGPS's `fuelInOut` says when and how much, not where,
+so the alert takes the truck's stored sample nearest the drain's time (within 10 min; every drain since 9 Nov had one
+within a minute). The message: litres, truck, kind and driver, time, the named place it was in (or GoGPS's address and
+the nearest place), and "Harakatda edi" with the speed when it was driving then. The picture is the hour before the
+drain; buttons 📡 and 🗺 only. Nothing is corrected later. Drains are read with the day's GoGPS totals every 10 min, so
+the message comes 10–20 min after the drain; outside `WORK_HOURS` without sound; one found over 2 days late is not sent.
+In 70 days (7 Oct to 16 Dec 2026) there were 34 drains on the 4 trucks with a fuel sensor; 10 of them were 8–12 L, all
+from one truck and often while driving.
+
 ## 7. Alerts and push notifications
 
 | Rule | Default | Push |
 |---|---|---|
 | Gate entry / exit | every confirmed (or unconfirmable) pass | per device preference |
-| Fuel drain | any drain reported by GPS | always |
+| Fuel drain | any drain reported by GPS | always, and Telegram with where the truck was (below) |
 | Speeding | > 80 km/h in 2 consecutive samples | yes |
 | No GPS signal | > 30 min for a vehicle active in the last 7 days | once per outage |
 | Long stop outside the yard | parked > 90 min at a named place that is not a yard, 06:00–22:00 (anywhere outside the yards when `UNKNOWN_STOP_MINUTES=0`) | yes |

@@ -6,6 +6,9 @@
  *   🗺 Xaritada        the truck's day in the mini app (its track, where it is now), or the site's map without it
  *   📍 Joyni nomlash   the site's Joylar page at that point: once named, trucks standing there are not told about again
  * When the truck leaves, the message is corrected to say when, so the chat never shows an old "turibdi".
+ *
+ * "Yoqilg'i to'kildi" (src/rules.js) goes the same way, to the same chats: a picture of where the truck was when the
+ * fuel went, the litres, the truck, when and where, and the first two buttons. There is nothing to correct later.
  */
 const bus = require('../bus');
 const T = require('../time');
@@ -21,6 +24,8 @@ const LIVE_EVERY_MS = 20e3; // Telegram limits edits in a group: one move every 
 const LIVE_MOVE_M = 15;
 const TRACK_BACK_MS = 3 * 3600e3; // the picture shows the way from the last named place, three hours at most
 const TRACK_DEFAULT_MS = 90 * 60e3; // when it didn't come from a named place
+const DRAIN_TRACK_MS = 60 * 60e3; // a drain's picture: the hour before it
+const TYPES = new Set(['unknown_stop', 'fuel_drain']);
 
 /**
  * The message's text. `a`: the alert (Rules.view), `v`: the vehicle row, `others`: labels of trucks standing there too.
@@ -37,6 +42,23 @@ function stopCaption(a, v, others = []) {
   lines.push(`📍 ${d.address ? `${escape(shortAddress(d.address))}${near ? ` (${near})` : ''}` : near || "manzil noma'lum"}`);
   if (d.from) lines.push(`↩️ Qayerdan: ${escape(d.from.name)}, ${T.hmOn(d.from.t, a.t)} da chiqqan`);
   if (others.length) lines.push(`👥 Shu yerda yana: ${others.map(escape).join(', ')}`);
+  return lines.join('\n');
+}
+
+/** A drain's message text. `now`: when it is sent (the time gets its date when that isn't today). */
+function drainCaption(a, v, now = Date.now()) {
+  const d = a.data || {};
+  const kind = KIND[v?.type];
+  const lines = [`🚨 <b>Yoqilg'i to'kildi: ${Math.round(d.litres)} L</b>`];
+  lines.push(`🚛 <b>${escape(a.vehicleLabel || '')}</b>${kind ? ` · ${kind}` : ''}${v?.driver ? ` · ${escape(v.driver)}` : ''}`);
+  lines.push(`🕑 ${T.hmOn(a.t, now)} da`);
+  const near = d.near;
+  if (near?.m === 0) lines.push(`📍 ${escape(near.name)}`);
+  else {
+    const n = near ? `eng yaqin joy: ${escape(near.name)}, ${km(near.m)}` : '';
+    lines.push(`📍 ${d.address ? `${escape(shortAddress(d.address))}${n ? ` (${n})` : ''}` : n || "joyi noma'lum"}`);
+  }
+  if (d.speed) lines.push(`🛣 Harakatda edi: ${d.speed} km/soat`);
   return lines.join('\n');
 }
 
@@ -70,9 +92,9 @@ class StopAlerts {
   // --- the message -----------------------------------------------------------------------------
 
   onAlert(a) {
-    if (a.type !== 'unknown_stop' || a.silent) return;
+    if (!TYPES.has(a.type) || a.silent) return;
     const chats = this.recipients.all();
-    if (!chats.length) this.log.warn?.(`unknown stop ${a.id} not sent: no recipients`);
+    if (!chats.length) this.log.warn?.(`${a.type} ${a.id} not sent: no recipients`);
     for (const chat of chats) this.outbox.enqueue({ channel: this.channel, target: chat, kind: 'stop', ref: a.id, dedupe: `stop:${a.id}` });
   }
 
@@ -87,10 +109,11 @@ class StopAlerts {
     const r = this.h.get('SELECT * FROM alerts WHERE id = ?', id);
     if (!r) return null;
     const v = r.vehicle_id ? this.h.get('SELECT * FROM vehicles WHERE id = ?', r.vehicle_id) : null;
-    return { id: r.id, t: r.t, vehicleId: r.vehicle_id, vehicleLabel: v ? vehicleLabel(v) : null, data: JSON.parse(r.data), v };
+    return { id: r.id, type: r.type, t: r.t, vehicleId: r.vehicle_id, vehicleLabel: v ? vehicleLabel(v) : null, data: JSON.parse(r.data), v };
   }
 
   caption(a) {
+    if (a.type === 'fuel_drain') return drainCaption(a, a.v);
     const others = (a.data.others || []).map((id) => this.h.get('SELECT * FROM vehicles WHERE id = ?', id)).filter(Boolean).map(vehicleLabel);
     return stopCaption(a, a.v, others);
   }
@@ -99,23 +122,25 @@ class StopAlerts {
     const site = this.config.publicOrigin;
     const map = this.appLink(`v${a.vehicleId}`) || (site ? `${site}/#/xarita?v=${a.vehicleId}` : null);
     const rows = [[{ text: '📡 Jonli kuzatish', callback_data: `live:${a.id}` }, ...(map ? [{ text: '🗺 Xaritada', url: map }] : [])]];
-    if (site) rows.push([{ text: '📍 Joyni nomlash', url: `${site}/#/joylar?lat=${a.data.lat.toFixed(6)}&lng=${a.data.lng.toFixed(6)}&alert=${a.id}` }]);
+    if (site && a.type === 'unknown_stop') rows.push([{ text: '📍 Joyni nomlash', url: `${site}/#/joylar?lat=${a.data.lat.toFixed(6)}&lng=${a.data.lng.toFixed(6)}&alert=${a.id}` }]);
     return { inline_keyboard: rows };
   }
 
   /** The way it came, as a JPEG; null when it can't be drawn (the message then goes as text). */
   async picture(a) {
     const d = a.data;
-    const start = Math.max(d.from?.t ?? d.since - TRACK_DEFAULT_MS, d.since - TRACK_BACK_MS);
+    if (d?.lat == null) return null; // a drain with no stored position near its time
+    const drain = a.type === 'fuel_drain';
+    const start = drain ? a.t - DRAIN_TRACK_MS : Math.max(d.from?.t ?? d.since - TRACK_DEFAULT_MS, d.since - TRACK_BACK_MS);
     try {
       const rows = this.h.all('SELECT lat, lng FROM positions WHERE vehicle_id = ? AND t >= ? AND t <= ? ORDER BY t', a.vehicleId, start, a.t);
       const y = this.config.yard;
       const places = [{ name: y.name, lat: y.lat, lng: y.lng, radiusM: y.radiusM, yard: true }, ...this.places.list()];
       // The green dot is where it came from only when the track reaches back that far (it is cut at three hours).
-      const from = d.from && d.from.t >= start && rows.length ? rows[0] : null;
+      const from = !drain && d.from && d.from.t >= start && rows.length ? rows[0] : null;
       return await trackmap.render({ track: [...rows, { lat: d.lat, lng: d.lng }], stop: { lat: d.lat, lng: d.lng, label: a.vehicleLabel }, from, places }, { tile: this.tile });
     } catch (e) {
-      this.log.warn?.(`unknown stop ${a.id}: no picture (${e.message})`);
+      this.log.warn?.(`${a.type} ${a.id}: no picture (${e.message})`);
       return null;
     }
   }
@@ -222,4 +247,4 @@ class StopAlerts {
   }
 }
 
-module.exports = { StopAlerts, stopCaption, LIVE_S };
+module.exports = { StopAlerts, stopCaption, drainCaption, LIVE_S };

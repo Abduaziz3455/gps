@@ -1,7 +1,7 @@
 'use strict';
 /**
  * Alert rules. Each incident gets a stable `key`, so it is raised once however often the rule fires.
- *   fuel_drain  any drain GoGPS reports                                   critical
+ *   fuel_drain  any drain GoGPS reports, with where it was                 critical (Telegram too, src/telegram/stops.js)
  *   no_signal   no GPS record for OFFLINE_MINUTES, vehicle active in 7 d   warning (once per outage)
  *   long_stop   parked outside the yards longer than LONG_STOP_MINUTES     info    (work hours only; a place marked as a yard is home too;
  *               at a named place only while unknown_stop is on, which tells about the others)
@@ -11,8 +11,12 @@
  */
 const bus = require('./bus');
 const T = require('./time');
-const { vehicleLabel } = require('./gps/normalize');
+const { vehicleLabel, haversineM } = require('./gps/normalize');
 const { UnknownStops } = require('./unknownstops');
+
+const SPOT_WITHIN_MS = 10 * 60e3; // a drain's place: the truck's stored sample this close in time
+const SAME_SPOT_M = 150;
+const DRIVING_KMH = 10; // as src/unknownstops.js: slower is a mixer turning at a site
 
 class Rules {
   constructor({ h, config, poller, gate, places = null, log = console }) {
@@ -56,13 +60,38 @@ class Rules {
     for (const p of list) if (p.status === 'moving') this.movingAt.set(p.id, p.recordTime);
   }
 
-  onFuel(f) {
+  /**
+   * A drain GoGPS reported, with where the truck was then: the group's Telegram message shows it on a map like
+   * "Notanish joyda turibdi" (src/telegram/stops.js). GoGPS says when, not where; our own stored positions do.
+   */
+  onFuel(f, now = Date.now()) {
     if (f.kind !== 'drain') return;
+    const at = this.spotAt(f.vehicle_id, f.t);
+    const where = at && (at.near?.m === 0 ? at.near.name : at.address);
     this.raise({
       key: `drain:${f.vehicle_id}:${f.t}`, type: 'fuel_drain', severity: 'critical', vehicleId: f.vehicle_id, t: f.t,
-      title: `Yoqilg'i to'kildi: ${this.label(f.vehicle_id)}`, body: `−${Math.round(f.litres)} L, ${T.localIso(f.t).slice(0, 16).replace('T', ' ')}`,
-      data: { litres: f.litres }, silent: Date.now() - f.t > 2 * T.DAY,
+      title: `Yoqilg'i to'kildi: ${this.label(f.vehicle_id)}`,
+      body: [`−${Math.round(f.litres)} L, ${T.localIso(f.t).slice(0, 16).replace('T', ' ')}`, where].filter(Boolean).join(' · '),
+      data: { litres: f.litres, ...at, quiet: this.unknownStops.quiet(now) }, silent: now - f.t > 2 * T.DAY,
     });
+  }
+
+  /**
+   * Where a truck was at `t`: its stored sample nearest in time, within 10 min (a standing truck reports every 2 to
+   * 10 min). {lat, lng, near: {name, m} (m 0: inside it), address, speed (only when it was driving)}, or null.
+   */
+  spotAt(vehicleId, t) {
+    const p = this.h.get('SELECT t, lat, lng, speed, status FROM positions WHERE vehicle_id = ? AND t BETWEEN ? AND ? ORDER BY ABS(t - ?) LIMIT 1',
+      vehicleId, t - SPOT_WITHIN_MS, t + SPOT_WITHIN_MS, t);
+    if (!p) return null;
+    const near = this.places?.nearest(p.lat, p.lng) ?? null;
+    // GoGPS's address: from where it stands now when that is still the same spot, else from its stop then (if stored).
+    const live = this.poller?.live.get(vehicleId);
+    const address = (live?.address && live.lat != null && haversineM(live.lat, live.lng, p.lat, p.lng) <= SAME_SPOT_M ? live.address : null)
+      || this.h.get(`SELECT address FROM gps_segments WHERE vehicle_id = ? AND kind = 'stop' AND start_t <= ? AND end_t >= ?
+        AND address IS NOT NULL AND address != '' ORDER BY start_t DESC LIMIT 1`, vehicleId, t + SPOT_WITHIN_MS, t - SPOT_WITHIN_MS)?.address || null;
+    const driving = p.status === 'moving' && p.speed >= DRIVING_KMH;
+    return { lat: p.lat, lng: p.lng, near, address, ...(driving ? { speed: Math.round(p.speed) } : {}) };
   }
 
   /** Periodic checks: no signal, long stops, standing where nothing is named. */

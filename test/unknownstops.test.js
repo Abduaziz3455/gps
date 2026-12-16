@@ -10,7 +10,7 @@ const { open, helpers } = require('../src/db');
 const { Places } = require('../src/places');
 const { Rules } = require('../src/rules');
 const { Outbox } = require('../src/notify/outbox');
-const { StopAlerts, stopCaption, LIVE_S } = require('../src/telegram/stops');
+const { StopAlerts, stopCaption, drainCaption, LIVE_S } = require('../src/telegram/stops');
 const { Bot } = require('../src/telegram/bot');
 const trackmap = require('../src/trackmap');
 
@@ -470,6 +470,84 @@ test('buttons: pressed in a connected chat or by an admin; anyone else is told n
   await press('boom:1', 7, -500);
   assert.deepEqual(seen, [['42'], ['43']]);
   assert.deepEqual(tg.of('answerCallback').map((c) => c.text), ['ok!', 'ok!', 'Bu tugma faqat ulangan guruhda ishlaydi', 'Bu tugma endi ishlamaydi', "Xatolik yuz berdi, birozdan keyin qayta urinib ko'ring"]);
+});
+
+// --- fuel drains: the same message, to the same chats -----------------------------------------------
+
+const drain = (r, t, litres, now) => r.rules.onFuel({ vehicle_id: 1, t, kind: 'drain', litres }, now);
+
+test('a fuel drain goes to every recipient with where the truck was then, and the live location button', async (t) => {
+  const r = setup();
+  const { tg, outbox, stops } = telegram(t, r);
+  r.places.create({ name: 'Obyekt', ...SPOT, radiusM: 150 }, { id: 1 });
+  r.stand(1, SPOT, NOON - 30 * MIN, NOON + 10 * MIN);
+  drain(r, NOON + 3 * MIN, 83.1, NOON + 15 * MIN);
+  const [a] = r.alerts('fuel_drain');
+  assert.equal(a.body, '−83 L, 2026-12-01 12:03 · Obyekt', 'the site says where too');
+  assert.deepEqual([a.data.lat, a.data.lng, a.data.near, a.data.speed, a.data.quiet], [SPOT.lat, SPOT.lng, { name: 'Obyekt', m: 0 }, undefined, false]);
+  await outbox.drain();
+  const sent = tg.of('sendText');
+  assert.deepEqual(sent.map((c) => c.chat), ['-500', '7']);
+  assert.match(sent[0].text, /^🚨 <b>Yoqilg'i to'kildi: 83 L<\/b>\n🚛 <b>85 001 AAA<\/b> · Mikser · Karimov Anvar\n🕑 (01\.12 )?12:03 da\n📍 Obyekt$/);
+  assert.deepEqual(sent[0].extra.reply_markup.inline_keyboard, [
+    [{ text: '📡 Jonli kuzatish', callback_data: `live:${a.id}` }, { text: '🗺 Xaritada', url: 'https://t.me/test_bot?startapp=v1' }],
+  ], 'nothing to name here');
+  assert.equal(sent[0].extra.disable_notification, undefined, 'daytime: with sound');
+  assert.match(await stops.live({ args: [String(a.id)], chat: { id: -500 }, message: { message_id: 101 } }), /85 001 AAA: 1 soat jonli/);
+  await outbox.drain();
+  assert.equal(tg.of('sendText').length, 2, 'sent once');
+});
+
+test('a drain on the road at night: its address, the speed, without sound', async (t) => {
+  const r = setup();
+  const { tg, outbox } = telegram(t, r);
+  const night = T.dayStart('2026-12-01') + 23 * 3600e3;
+  r.sample(1, night, ROAD, 'moving', 41);
+  drain(r, night + MIN, 9.6, night + 15 * MIN);
+  await outbox.drain();
+  const [first] = tg.of('sendText');
+  const near = r.places.nearest(ROAD.lat, ROAD.lng);
+  assert.ok(near.m > 0);
+  assert.match(first.text, new RegExp(`\\n📍 12 Bog' ko'chasi \\(eng yaqin joy: ${config.yard.name}, [\\d,]+ km\\)\\n🛣 Harakatda edi: 41 km/soat$`));
+  assert.equal(first.extra.disable_notification, true);
+});
+
+test('a drain with no stored position near its time still goes, said plainly; an old one found late does not', async (t) => {
+  const r = setup();
+  const { tg, outbox } = telegram(t, r);
+  r.sample(1, NOON - 40 * MIN, SPOT); // too long before
+  drain(r, NOON, 20, NOON + 10 * MIN);
+  drain(r, NOON - 3 * T.DAY, 50, NOON + 10 * MIN);
+  assert.equal(r.alerts('fuel_drain').length, 2, 'both on the site');
+  await outbox.drain();
+  const sent = tg.of('sendText');
+  assert.equal(sent.length, 2, 'the recent one only, to both chats');
+  assert.match(sent[0].text, /20 L<\/b>[^]*\n📍 joyi noma'lum$/);
+  assert.equal(tg.of('sendPhoto').length, 0);
+  assert.equal(drainCaption({ t: NOON, vehicleLabel: 'X', data: { litres: 5 } }, null, NOON), "🚨 <b>Yoqilg'i to'kildi: 5 L</b>\n🚛 <b>X</b>\n🕑 12:00 da\n📍 joyi noma'lum");
+});
+
+test('a drain\'s picture: where the truck was, the hour before it', { skip: !trackmap.available() }, async (t) => {
+  const r = setup();
+  const sharp = require('sharp');
+  const blank = await sharp({ create: { width: 256, height: 256, channels: 3, background: '#dde5d5' } }).png().toBuffer();
+  const { tg, outbox } = telegram(t, r, { tile: async () => blank });
+  const drawn = [];
+  const render = trackmap.render;
+  trackmap.render = (what, o) => { drawn.push(what); return render(what, o); };
+  t.after(() => { trackmap.render = render; });
+  r.sample(1, NOON - 2 * 3600e3, north(ROAD, 900), 'moving', 40); // before the hour: not drawn
+  r.stand(1, SPOT, NOON - 20 * MIN, NOON + 10 * MIN);
+  drain(r, NOON, 40, NOON + 15 * MIN);
+  await outbox.drain();
+  const [first, second] = tg.of('sendPhoto');
+  assert.deepEqual([...first.photo.data.subarray(0, 2)], [0xff, 0xd8], 'a JPEG');
+  assert.equal(typeof second.photo, 'string', 'uploaded once');
+  assert.match(first.caption, /Yoqilg'i to'kildi: 40 L/);
+  assert.equal(drawn.length, 1);
+  assert.deepEqual(drawn[0].stop, { ...SPOT, label: '85 001 AAA' });
+  assert.equal(drawn[0].from, null);
+  assert.equal(drawn[0].track.length, 1 + 11 + 1, 'from the road a minute before it stood, to the drain');
 });
 
 // --- the picture -------------------------------------------------------------------------------------

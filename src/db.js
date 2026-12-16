@@ -147,7 +147,7 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   fails      INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS tg_stop_msgs (       -- "Notanish joyda" messages sent, to correct them when the truck leaves
+CREATE TABLE IF NOT EXISTS tg_stop_msgs (       -- "Notanish joyda" (corrected when the truck leaves) and drain messages sent
   alert_id   INTEGER NOT NULL,
   chat_id    TEXT NOT NULL,
   message_id INTEGER NOT NULL,
