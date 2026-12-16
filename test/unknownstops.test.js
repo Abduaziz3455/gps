@@ -84,6 +84,19 @@ test('known places are never told: a named place, 100 m around its circle, a yar
   assert.deepEqual(r.alerts()[0].data.near, { name: 'Obyekt', m: 150 });
 });
 
+test('a truck rolling out of a named place slowly is not told: its stop was inside, wherever it is now', async () => {
+  // 10 835 HDA, 16 Dec 2026: stood 1 h 50 min in a named terminal, then went at 7 km/h ("not driving") and was 280 m out.
+  const r = setup();
+  r.places.create({ name: 'Terminal', ...SPOT, radiusM: 150 }, { id: 1 });
+  await r.places.queue;
+  r.stand(1, north(SPOT, 80), NOON, NOON + 110 * MIN);
+  r.sample(1, NOON + 110 * MIN + 45e3, north(SPOT, 150), 'moving', 7);
+  r.sample(1, NOON + 111 * MIN, north(SPOT, 210), 'moving', 12);
+  r.sample(1, NOON + 111 * MIN + 25e3, north(SPOT, 280), 'moving', 7);
+  r.rules.check(NOON + 111 * MIN + 30e3);
+  assert.equal(r.alerts().length, 0);
+});
+
 test('a mixer turning around at the site is still standing there; one driving off is not', () => {
   const r = setup();
   r.sample(1, NOON - MIN, ROAD, 'moving', 40);

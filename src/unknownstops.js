@@ -90,6 +90,10 @@ class UnknownStops {
       if (SKIP_TYPES.has(vehicles.get(p.id).type) || driving(p) || !this.unknown(p.lat, p.lng)) continue;
       const stop = this.stopOf(p, now);
       if (!stop || now - stop.since < this.minutes * 60e3) continue;
+      // Where it stood, not only where it is: a truck rolling out of a named place at walking pace (under DRIVING_KMH)
+      // is past its edge while its stop is still inside (10 835 HDA, 16 Dec 2026: 1 h 50 min at a named terminal, told
+      // as unknown 20 s before it left).
+      if (!this.unknown(stop.lat, stop.lng)) continue;
       const { since } = stop;
       const lat = round6(stop.lat), lng = round6(stop.lng), day = T.dayOf(since);
       // One message per spot: none while one there is still standing, nor for another stop there begun the same day.
