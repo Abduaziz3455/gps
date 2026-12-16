@@ -498,6 +498,44 @@ test('a fuel drain goes to every recipient with where the truck was then, and th
   assert.equal(tg.of('sendText').length, 2, 'sent once');
 });
 
+test('a drain read again with more litres: the alert and every message say the new amount, once', async (t) => {
+  const r = setup();
+  const { tg, outbox } = telegram(t, r);
+  r.stand(1, SPOT, NOON - 30 * MIN, NOON + 10 * MIN);
+  drain(r, NOON, 83.1, NOON + 10 * MIN);
+  await outbox.drain();
+  const grow = async (litres) => { r.rules.onFuelUpdate({ vehicle_id: 1, t: NOON, kind: 'drain', litres }); await outbox.drain(); };
+  await grow(106.12);
+  const [a] = r.alerts('fuel_drain');
+  assert.match(a.body, /^−106 L, 2026-12-01 12:00/);
+  assert.equal(a.data.litres, 106.12);
+  assert.equal(a.data.lat, SPOT.lat, 'the place is kept');
+  const edits = tg.of('editText');
+  assert.deepEqual(edits.map((c) => [c.chat, c.messageId]), [['-500', 101], ['7', 102]]);
+  assert.match(edits[0].text, /^🚨 <b>Yoqilg'i to'kildi: 106 L<\/b>\n/);
+  assert.equal(edits[0].extra.reply_markup.inline_keyboard[0][0].text, '📡 Jonli kuzatish', 'the buttons stay');
+  await grow(106.12);
+  assert.equal(tg.of('editText').length, 2, 'corrected once');
+  r.rules.onFuelUpdate({ vehicle_id: 9, t: NOON, kind: 'drain', litres: 5 }); // no such alert: nothing happens
+  r.rules.onFuelUpdate({ vehicle_id: 1, t: NOON, kind: 'refuel', litres: 5 });
+  await outbox.drain();
+  assert.equal(tg.calls.length, 4);
+});
+
+test('a drain that grows while its message is on the way is corrected right after', async (t) => {
+  const r = setup();
+  const { tg, outbox } = telegram(t, r);
+  r.stand(1, SPOT, NOON - 30 * MIN, NOON + 10 * MIN);
+  const send = tg.sendText;
+  tg.sendText = async (...args) => { r.rules.onFuelUpdate({ vehicle_id: 1, t: NOON, kind: 'drain', litres: 120 }); tg.sendText = send; return send.apply(tg, args); };
+  drain(r, NOON, 83.1, NOON + 10 * MIN);
+  await outbox.drain();
+  await outbox.drain();
+  assert.match(tg.of('sendText')[0].text, /83 L/);
+  const edits = tg.of('editText');
+  assert.ok(edits.some((c) => c.chat === '-500' && /120 L/.test(c.text)), 'the first chat, whose message was not stored yet');
+});
+
 test('a drain on the road at night: its address, the speed, without sound', async (t) => {
   const r = setup();
   const { tg, outbox } = telegram(t, r);

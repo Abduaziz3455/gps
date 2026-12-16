@@ -8,7 +8,8 @@
  * When the truck leaves, the message is corrected to say when, so the chat never shows an old "turibdi".
  *
  * "Yoqilg'i to'kildi" (src/rules.js) goes the same way, to the same chats: a picture of where the truck was when the
- * fuel went, the litres, the truck, when and where, and the first two buttons. There is nothing to correct later.
+ * fuel went, the litres, the truck, when and where, and the first two buttons. GoGPS tells of a drain while it is still
+ * going on: when a later read has more litres, every message is corrected to the new amount.
  */
 const bus = require('../bus');
 const T = require('../time');
@@ -85,6 +86,7 @@ class StopAlerts {
     this.listeners = {
       alert: (a) => this.onAlert(a),
       'unknown_stop:left': (a) => this.onLeft(a),
+      'fuel_drain:changed': (a) => this.onChanged(a),
       positions: (list) => this.onPositions(list),
     };
   }
@@ -102,6 +104,13 @@ class StopAlerts {
   onLeft(a) {
     for (const r of this.h.all('SELECT chat_id FROM tg_stop_msgs WHERE alert_id = ?', a.id)) {
       this.outbox.enqueue({ channel: this.channel, target: r.chat_id, kind: 'stop_edit', ref: a.id, dedupe: `stopleft:${a.id}` });
+    }
+  }
+
+  /** A drain's litres grew: every message already sent says the new amount. Each amount is one correction. */
+  onChanged(a) {
+    for (const r of this.h.all('SELECT chat_id FROM tg_stop_msgs WHERE alert_id = ?', a.id)) {
+      this.outbox.enqueue({ channel: this.channel, target: r.chat_id, kind: 'stop_edit', ref: a.id, dedupe: `drainfix:${a.id}:${Math.round(a.data.litres)}` });
     }
   }
 
@@ -181,6 +190,10 @@ class StopAlerts {
     // The truck left while this was on its way: the correction for the other chats didn't know of this message yet.
     if (!a.data.leftAt && this.alert(a.id)?.data.leftAt) {
       this.outbox.enqueue({ channel: this.channel, target: row.target, kind: 'stop_edit', ref: a.id, dedupe: `stopleft:${a.id}` });
+    }
+    const litres = a.type === 'fuel_drain' ? this.alert(a.id)?.data.litres : null; // a drain that grew meanwhile, the same
+    if (litres != null && Math.round(litres) !== Math.round(a.data.litres)) {
+      this.outbox.enqueue({ channel: this.channel, target: row.target, kind: 'stop_edit', ref: a.id, dedupe: `drainfix:${a.id}:${Math.round(litres)}` });
     }
   }
 

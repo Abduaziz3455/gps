@@ -69,6 +69,46 @@ test('rollup reads the three GoGPS reports and the gate events', async () => {
   assert.equal(byV[0].fuelPer100, Math.round((60 / 120.5) * 1000) / 10);
 });
 
+test('a refuel or drain read while still going on gets its final litres from later reads', async (t) => {
+  const bus = require('../src/bus');
+  const h = helpers(open(':memory:'));
+  h.run("INSERT INTO vehicles (id, name, in_gps, updated_at) VALUES (1, 'A', 1, 0)");
+  const day = '2026-12-16';
+  let drain = 83.1;
+  const gps = {
+    mileage: async () => [], fuel: async () => [],
+    fuelInOut: async () => [{ vehicleId: 1, fuels: [{ event: 'FuelIn', startDate: `${day}T07:30:00`, valueFuel: 90.3 }, { event: 'FuelOut', startDate: `${day}T10:18:45`, valueFuel: drain }] }],
+  };
+  const seen = [];
+  const on = { fuel: (f) => seen.push(['fuel', f.kind, f.litres]), 'fuel:update': (f) => seen.push(['update', f.kind, f.litres, f.was]) };
+  for (const [k, fn] of Object.entries(on)) bus.on(k, fn);
+  t.after(() => { for (const [k, fn] of Object.entries(on)) bus.off(k, fn); });
+  const a = new Analytics({ h, gps, config });
+  await a.rollup(day);
+  drain = 106.12;
+  await a.rollup(day);
+  drain = 106.4; // the same when rounded: kept quietly
+  await a.rollup(day);
+  assert.deepEqual(h.all('SELECT kind, litres FROM fuel_events ORDER BY t').map((r) => [r.kind, r.litres]), [['refuel', 90.3], ['drain', 106.4]]);
+  assert.equal(h.get('SELECT drain_l FROM daily_stats WHERE vehicle_id = 1').drain_l, 106.4, 'the day and its events agree');
+  assert.deepEqual(seen, [['fuel', 'refuel', 90.3], ['fuel', 'drain', 83.1], ['update', 'drain', 106.12, 83.1]]);
+});
+
+test('past days whose stored fuel events fall short of the day\'s totals are found, to be read again once', async () => {
+  const h = helpers(open(':memory:'));
+  h.run("INSERT INTO vehicles (id, name, in_gps, updated_at) VALUES (1, 'A', 1, 0), (2, 'B', 1, 0)");
+  const [d1, d2, d3, today] = [-4, -3, -2, 0].map((n) => T.addDays(T.today(), n));
+  const row = (day, id, refuel, drain) => h.run('INSERT INTO daily_stats (day, vehicle_id, refuel_l, drain_l, updated_at) VALUES (?, ?, ?, ?, 0)', day, id, refuel, drain);
+  const ev = (day, id, kind, litres, hh = 23.9) => h.run('INSERT INTO fuel_events (vehicle_id, t, kind, litres) VALUES (?, ?, ?, ?)', id, T.dayStart(day) + hh * 3600e3, kind, litres);
+  row(d1, 1, 118.4, 0); ev(d1, 1, 'refuel', 90.3); // kept the first read
+  row(d2, 1, 0, 23.8); ev(d2, 1, 'drain', 12, 9); ev(d2, 1, 'drain', 11.6, 23.95); // two drains, late in the day: they add up
+  row(d2, 2, 50, 0); ev(d2, 2, 'refuel', 50.2);
+  row(d3, 2, 0, 30); // a drain with no event at all
+  row(today, 1, 0, 106); ev(today, 1, 'drain', 83); // today is read every 10 min anyway
+  const a = new Analytics({ h, gps: null, config });
+  assert.deepEqual(a.fuelMismatchDays(), [d1, d3]);
+});
+
 test('a vehicle removed from GoGPS does not keep its old days stale for good', async () => {
   const h = helpers(open(':memory:'));
   h.run("INSERT INTO vehicles (id, name, updated_at) VALUES (1, 'A', 0), (2, 'B', 0)");

@@ -67,13 +67,26 @@ class Rules {
   onFuel(f, now = Date.now()) {
     if (f.kind !== 'drain') return;
     const at = this.spotAt(f.vehicle_id, f.t);
-    const where = at && (at.near?.m === 0 ? at.near.name : at.address);
+    const data = { litres: f.litres, ...at, quiet: this.unknownStops.quiet(now) };
     this.raise({
       key: `drain:${f.vehicle_id}:${f.t}`, type: 'fuel_drain', severity: 'critical', vehicleId: f.vehicle_id, t: f.t,
-      title: `Yoqilg'i to'kildi: ${this.label(f.vehicle_id)}`,
-      body: [`−${Math.round(f.litres)} L, ${T.localIso(f.t).slice(0, 16).replace('T', ' ')}`, where].filter(Boolean).join(' · '),
-      data: { litres: f.litres, ...at, quiet: this.unknownStops.quiet(now) }, silent: now - f.t > 2 * T.DAY,
+      title: `Yoqilg'i to'kildi: ${this.label(f.vehicle_id)}`, body: drainBody(f.t, data), data, silent: now - f.t > 2 * T.DAY,
     });
+  }
+
+  /**
+   * A drain told about at first while still going on, read again with more litres: the alert says the new amount,
+   * and the Telegram messages are corrected ('fuel_drain:changed', src/telegram/stops.js).
+   */
+  onFuelUpdate(f) {
+    if (f.kind !== 'drain') return;
+    const r = this.h.get('SELECT * FROM alerts WHERE key = ?', `drain:${f.vehicle_id}:${f.t}`);
+    if (!r) return;
+    const data = { ...(r.data ? JSON.parse(r.data) : {}), litres: f.litres };
+    this.h.run('UPDATE alerts SET body = ?, data = ? WHERE id = ?', drainBody(f.t, data), JSON.stringify(data), r.id);
+    const a = this.view(this.h.get('SELECT * FROM alerts WHERE id = ?', r.id));
+    bus.emit('alert:update', a);
+    bus.emit('fuel_drain:changed', a);
   }
 
   /**
@@ -131,11 +144,18 @@ class Rules {
     this.started = Date.now();
     bus.on('positions', (l) => { try { this.onPositions(l); } catch (e) { this.log.warn?.(`rules: ${e.message}`); } });
     bus.on('fuel', (f) => { try { this.onFuel(f); } catch (e) { this.log.warn?.(`rules: ${e.message}`); } });
+    bus.on('fuel:update', (f) => { try { this.onFuelUpdate(f); } catch (e) { this.log.warn?.(`rules: ${e.message}`); } });
     const loop = () => { try { this.check(); } catch (e) { this.log.warn?.(`rules: ${e.message}`); } this.timer = setTimeout(loop, 60e3); };
     this.timer = setTimeout(loop, 30e3);
   }
 
   stop() { clearTimeout(this.timer); }
+}
+
+/** The site's line of a drain: "−106 L, 2026-12-16 10:18 · TBB Hovli-2" (the place it was in, or GoGPS's address). */
+function drainBody(t, d) {
+  const where = d.near?.m === 0 ? d.near.name : d.address;
+  return [`−${Math.round(d.litres)} L, ${T.localIso(t).slice(0, 16).replace('T', ' ')}`, where].filter(Boolean).join(' · ');
 }
 
 module.exports = { Rules };

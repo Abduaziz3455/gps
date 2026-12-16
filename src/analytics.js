@@ -171,9 +171,17 @@ class Analytics {
         b.trips_out || 0, b.trips_in || 0, b.turnaround_s ?? null, b.yard_s ?? null, b.max_speed ?? null,
         b.first_out ?? null, b.last_in ?? null, withGps ? now : prev?.updated_at || 0);
       }
+      // GoGPS reports a refuel or drain while it is still going on, under the same start time, and its litres grow in
+      // later reads (16 Dec 2026: a drain read as 83 L at first, 106 L by the end). Each read keeps the latest amount.
       for (const f of fuelEvents) {
-        const r = this.h.run('INSERT OR IGNORE INTO fuel_events (vehicle_id, t, kind, litres) VALUES (?, ?, ?, ?)', f.vehicle_id, f.t, f.kind, f.litres);
-        if (r.changes) bus.emit('fuel', f);
+        const had = this.h.get('SELECT litres FROM fuel_events WHERE vehicle_id = ? AND t = ? AND kind = ?', f.vehicle_id, f.t, f.kind);
+        if (!had) {
+          this.h.run('INSERT INTO fuel_events (vehicle_id, t, kind, litres) VALUES (?, ?, ?, ?)', f.vehicle_id, f.t, f.kind, f.litres);
+          bus.emit('fuel', f);
+        } else if (had.litres !== f.litres) {
+          this.h.run('UPDATE fuel_events SET litres = ? WHERE vehicle_id = ? AND t = ? AND kind = ?', f.litres, f.vehicle_id, f.t, f.kind);
+          if (Math.round(had.litres) !== Math.round(f.litres)) bus.emit('fuel:update', { ...f, was: had.litres });
+        }
       }
     });
     // Open maps show today's trips and km from /api/vehicles: tell them to load it again.
@@ -197,6 +205,19 @@ class Analytics {
     return out;
   }
 
+  /**
+   * Past days whose stored refuels or drains don't add up to the day's totals: until 16 Dec 2026 an event kept the
+   * litres of the first read, often taken while the fuel was still going in or out. Reading the day again fixes it.
+   */
+  fuelMismatchDays() {
+    return this.h.all(`SELECT DISTINCT s.day FROM daily_stats s
+      LEFT JOIN (SELECT vehicle_id, date((t + ?) / 1000, 'unixepoch') day,
+          SUM(CASE kind WHEN 'refuel' THEN litres ELSE 0 END) r, SUM(CASE kind WHEN 'drain' THEN litres ELSE 0 END) d
+        FROM fuel_events GROUP BY 1, 2) f ON f.vehicle_id = s.vehicle_id AND f.day = s.day
+      WHERE s.day < ? AND (ABS(s.refuel_l - COALESCE(f.r, 0)) > 0.5 OR ABS(s.drain_l - COALESCE(f.d, 0)) > 0.5)
+      ORDER BY s.day`, this.cfg.tzOffsetMin * 60e3, T.today()).map((r) => r.day);
+  }
+
   start() {
     const run = async () => {
       try {
@@ -206,6 +227,12 @@ class Analytics {
         }
         await this.rollup(T.today());
         this.h.kvSet('rollup_at', Date.now());
+        if (!this.h.kvGet('fuel_reread')) { // once: days read before each read kept the latest litres (16 Dec 2026)
+          const days = this.fuelMismatchDays();
+          for (const d of days) await this.rollup(d);
+          this.h.kvSet('fuel_reread', Date.now());
+          if (days.length) this.log.info?.(`fuel amounts read again for ${days.length} days`);
+        }
       } catch (e) {
         this.log.warn?.(`rollup failed: ${e.message}`);
       }
