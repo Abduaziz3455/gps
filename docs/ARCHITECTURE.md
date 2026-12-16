@@ -550,6 +550,20 @@ form) and stores the Telegram id on the user. One Telegram account per user and 
 and ends the sessions the move takes away. Unlinking (the person in the app, or the owner in Settings → Users) ends the
 mini app's sessions and leaves the site login alone. Disabling a user ends both.
 
+**Opening fast.** Each request goes through the tunnel to the home server and back (250-400 ms), so opening takes two in a
+row: the page, then one that brings the login and the whole first screen (`screen: true`, `firstScreen` in `src/api.js`;
+a map group member gets the map's data only). `js/tg/early.js` sends it without waiting for Telegram's script or our own
+files. The page names its files under `/tg/v/<version>/`, a hash of their content (`filesVersion` in `src/http.js`), so
+phones keep them for good and never mix two versions: Cloudflare has browsers keep `/js/` and `/css/` for 4 hours
+whatever our header says. Leaflet and the other tabs' files load after the first screen. Measured 16 Dec 2026 on simulated data with
+250 ms per round trip: first opening 3.1 s before, about 1.1 s after; later ones 2.1 s and 1.1 s. A screen opened again draws its
+last answer at once and then asks for news (`keep`/`last` in `parts.js`).
+
+**Looks like Telegram.** No header of our own. The colours are Telegram's (`--tg-theme-*`, `css/tg.css`); status colours
+stay the site's. Telegram's own back button, big bottom button (all alerts seen), dialogs (which maps app, confirm),
+"Settings" in its ⋮ menu (account, full site, unlink), vibration, and the home screen icon, offered once from the third
+opening. What an old Telegram lacks does nothing or has a plain substitute (`js/tg/telegram.js`).
+
 **Serving.** `/tg/` gets its own Content-Security-Policy, which also allows `https://telegram.org` (Telegram asks for its
 script to be loaded from there). Every other page keeps `script-src 'self'`. Frames stay forbidden, so Telegram Web in
 a browser (which shows mini apps in a frame) is not supported; Telegram's apps open the page directly.
@@ -573,6 +587,11 @@ timed out behind them, for minutes after the tile requests had stopped. Three th
   after 60 s; after an hour the resolver is waited for. If the resolver fails, the last answer keeps working.
 - `docker-compose.yml`: the container uses 1.1.1.1 and 8.8.8.8 (about 60 ms) instead of the machine's Tailscale
   resolver (about 560 ms). The app has no Tailscale names to resolve; if one is ever added, this has to change.
+
+**The look.** `js/tg/art.js` draws the trucks (one picture for each kind, coloured by status through `--art`) and number
+plates as SVG and CSS in the page itself, so they cost no request and follow the theme. `parts.js` has the icon patches,
+the figure tiles and the columns by hour (`outByHour` in `/api/today`: the same exits as `tripsOut`). The bar on a
+truck's page is its day from the track; more than 10 minutes without a point is left empty, not counted as driving.
 
 ## 8. Security
 

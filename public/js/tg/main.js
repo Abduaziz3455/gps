@@ -1,8 +1,8 @@
 // The Telegram mini app (docs/telegram-mini-app-plan.md): a small, mostly read-only TBB Dispatcher inside the bot.
 // Same server, same API and live stream as the site; Telegram's signed data stands in for the password.
-import { api, get, post, del, state, connectStream } from '../api.js';
+import { ApiError, get, post, del, state, connectStream } from '../api.js';
 import { $, $$, html, icon, setHtml, esc, when, modal, toastError } from '../ui.js';
-import { loadPlaces } from '../places.js';
+import { keep } from './parts.js';
 import * as tg from './telegram.js';
 
 // Tabs in the bottom bar, then the screens opened from them. `path` is the first part of the address after #/.
@@ -29,7 +29,7 @@ function routeFor(param) {
 // --- getting in -------------------------------------------------------------------------------------
 
 async function boot() {
-  tg.ready();
+  tg.open();
   tg.onTheme(applyTheme);
   const data = tg.initData();
   // Telegram's data is in the address now; the app's own addresses replace it.
@@ -40,16 +40,25 @@ async function boot() {
       [{ label: "Saytni ochish", href: '/' }]);
   }
   try {
-    const r = await post('/api/auth/telegram', { initData: data });
-    if (r.linked) return start();
-    if (r.viewer) return start({ viewer: true });
+    const r = await login(data);
+    if (r.linked) return await start(r.screen);
+    if (r.viewer) return await start(r.screen, { viewer: true });
     showLink(data, r.telegram?.name);
   } catch (e) {
     message(e.status === 0 ? "Server bilan aloqa yo'q" : 'Kirib bo\'lmadi', e.message, [{ label: 'Qayta urinish', onClick: () => location.reload() }]);
   }
 }
 
+/** The server's answer to Telegram's signed data, with the first screen in it. early.js has usually asked already. */
+async function login(data) {
+  const early = window.tgLogin?.initData === data ? await window.tgLogin.answer : null;
+  if (!early) return post('/api/auth/telegram', { initData: data, screen: true });
+  if (!early.ok) throw new ApiError(early.data.error || `Xatolik (${early.status})`, early.status);
+  return early.data;
+}
+
 function message(title, text, actions = []) {
+  tg.ready();
   $('#boot').hidden = true;
   $('#app').hidden = true;
   $('#link').hidden = true;
@@ -69,6 +78,7 @@ function message(title, text, actions = []) {
 
 /** First time on this Telegram account: the site's login and password, once. */
 function showLink(data, name) {
+  tg.ready();
   $('#boot').hidden = true;
   $('#message').hidden = true;
   $('#link').hidden = false;
@@ -81,11 +91,11 @@ function showLink(data, name) {
     const btn = form.querySelector('button');
     btn.disabled = true;
     try {
-      await post('/api/auth/telegram/link', { initData: data, username: form.username.value.trim(), password: form.password.value });
+      const r = await post('/api/auth/telegram/link', { initData: data, username: form.username.value.trim(), password: form.password.value, screen: true });
       form.password.value = '';
       tg.haptic('success');
       $('#link').hidden = true;
-      await start();
+      await start(r.screen);
     } catch (ex) {
       tg.haptic('error');
       err.textContent = ex.message;
@@ -100,59 +110,44 @@ let started = false;
 // A map group member without an account (src/telegram/mapgroups.js): the map alone, no tabs, alerts or other screens.
 let viewer = false;
 
-async function start({ viewer: asViewer = false } = {}) {
-  if (started && viewer !== asViewer) return location.reload(); // signed in from the map: start over as the user
+/** `screen`: everything the first screen shows, from the login's answer (firstScreen in src/api.js). */
+async function start(screen, { viewer: asViewer = false } = {}) {
+  if (started) return location.reload(); // signed in from the map: start over as the user
+  started = true;
   viewer = asViewer;
-  state.me = await get('/api/me');
+  state.me = screen.me;
+  setVehicles(screen.vehicles);
+  state.places = screen.places;
+  if (viewer) {
+    document.body.classList.add('tg-viewer');
+    if (!location.hash.startsWith('#/xarita')) history.replaceState(null, '', `${location.pathname}#/xarita`);
+  } else {
+    state.health = screen.health;
+    keep('home', { at: Date.now(), today: screen.today, alerts: screen.alerts, events: screen.events });
+    setHtml($('#tabbar'), html`${PAGES.filter((p) => p.tab).map((p) => html`<a href="#/${p.path}" data-path="${p.path}">${icon(p.icon)}<span>${p.title}</span></a>`)}`);
+    $('#tabbar a').insertAdjacentHTML('beforeend', '<span id="alertCount" class="badge" hidden></span>');
+    for (const a of $$('#tabbar a')) a.addEventListener('click', () => tg.haptic('select'));
+    setUnacked(screen.unacked);
+  }
+  const menu = viewer ? viewerMenu : userMenu;
+  tg.settings(menu);
+  document.addEventListener('click', (e) => { if (e.target.closest('#userBtn')) menu(); });
   $('#boot').hidden = true;
   $('#message').hidden = true;
   $('#link').hidden = true;
   $('#app').hidden = false;
-  if (started) return route();
-  started = true;
-  if (viewer) return startViewer();
-  const u = state.me.user;
-  $('#userBtn').textContent = (u.name || u.username).slice(0, 1).toUpperCase();
-  $('#userBtn').onclick = userMenu;
-  setHtml($('#bell'), html`${icon('bell')}<span id="bellCount" class="badge" hidden>0</span>`);
-  setHtml($('#tabbar'), html`${PAGES.filter((p) => p.tab).map((p) => html`<a href="#/${p.path}" data-path="${p.path}">${icon(p.icon)}<span>${p.title}</span></a>`)}`);
-  for (const a of $$('#tabbar a')) a.addEventListener('click', () => tg.haptic('select'));
-  await Promise.all([loadVehicles(), loadPlaces().catch(() => {})]);
+  window.addEventListener('hashchange', route);
+  await route();
+  tg.ready();
   connectStream();
   wireLive();
-  window.addEventListener('hashchange', route);
-  route();
-}
-
-async function startViewer() {
-  document.body.classList.add('tg-viewer');
-  $('#bell').hidden = true;
-  $('#tabbar').hidden = true;
-  setHtml($('#userBtn'), html`${icon('info')}`);
-  $('#userBtn').setAttribute('aria-label', 'Ma\'lumot');
-  $('#userBtn').onclick = viewerMenu;
-  if (!location.hash.startsWith('#/xarita')) history.replaceState(null, '', `${location.pathname}#/xarita`);
-  await Promise.all([loadVehicles(), loadPlaces().catch(() => {})]);
-  connectStream();
-  state.on('positions', (list) => {
-    for (const p of list) {
-      const cur = state.vehicles.get(p.id);
-      if (cur) state.vehicles.set(p.id, { ...cur, ...p });
-    }
-    state.emit('vehicles:changed', list.map((p) => p.id));
-  });
-  state.on('vehicles', () => loadVehicles().catch(() => {}));
-  state.on('places', () => loadPlaces().catch(() => {}));
-  state.on('stream', (ok) => { $('#live').classList.toggle('down', !ok); $('#live').title = ok ? 'Jonli aloqa' : 'Qayta ulanmoqda…'; if (ok) loadVehicles().catch(() => {}); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadVehicles().catch(() => {}); });
-  state.on('unauthorized', reauth);
-  window.addEventListener('hashchange', route);
-  route();
+  // The other tabs' files, so each opens at once when tapped.
+  setTimeout(() => { for (const p of viewer ? [] : PAGES) p.load().catch(() => {}); import('./leaflet.js').then((m) => m.loadLeaflet()).catch(() => {}); }, 300);
 }
 
 function viewerMenu() {
   const m = modal({
-    title: 'Mashinalar xaritasi', size: 'modal-sm tg-sheet',
+    title: 'Mashinalar xaritasi', size: 'modal-sm',
     body: html`<p class="small muted" style="margin:0">Xaritani guruh a'zosi sifatida ko'ryapsiz. Guruhdan chiqsangiz, xarita ham yopiladi.</p>
       <p class="small muted" style="margin:0">Saytda hisobingiz bo'lsa, u bilan kirib, darvoza, ogohlantirishlar va hisobotlarni ham ko'rishingiz mumkin.</p>
       <button class="btn btn-block tg-big" data-login type="button">Hisob bilan kirish</button>`,
@@ -165,10 +160,14 @@ function viewerMenu() {
   };
 }
 
+const setVehicles = (list) => { state.vehicles = new Map(list.map((v) => [v.id, v])); };
 async function loadVehicles() {
-  const list = await get('/api/vehicles');
-  state.vehicles = new Map(list.map((v) => [v.id, v]));
+  setVehicles(await get('/api/vehicles'));
   state.emit('vehicles:changed', null);
+}
+async function loadPlaces() { // the names only: the site's suggestions (places.js) are no use here
+  state.places = await get('/api/places');
+  state.emit('places:changed');
 }
 
 function wireLive() {
@@ -180,28 +179,26 @@ function wireLive() {
     state.emit('vehicles:changed', list.map((p) => p.id));
   });
   state.on('vehicles', () => loadVehicles().catch(() => {}));
-  state.on('stats', () => loadVehicles().catch(() => {}));
   state.on('places', () => loadPlaces().catch(() => {}));
+  state.on('unauthorized', reauth);
+  const refresh = () => { loadVehicles().catch(() => {}); if (!viewer) refreshAlerts(); };
   let wasDown = false;
   state.on('stream', (ok) => {
     state.streamOk = ok;
-    $('#live').classList.toggle('down', !ok);
-    $('#live').title = ok ? 'Jonli aloqa' : 'Qayta ulanmoqda…';
     if (!ok) { wasDown = true; if (!lostAt) { lostAt = Date.now(); setTimeout(renderBanner, 16e3); } }
-    else { lostAt = null; if (wasDown) { wasDown = false; loadVehicles().catch(() => {}); refreshAlerts(); } }
+    else { lostAt = null; if (wasDown) { wasDown = false; refresh(); state.emit('woke'); } }
     renderBanner();
   });
   // A phone puts the app to sleep: everything may have changed when it wakes.
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadVehicles().catch(() => {}); refreshAlerts(); } });
-  state.on('alert', () => { state.unacked++; renderBell(); });
-  state.on('alert:update', refreshAlerts);
-  state.on('health', (h) => { state.health = h; renderBanner(); });
-  state.on('unauthorized', reauth);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); state.emit('woke'); } });
   window.addEventListener('online', renderBanner);
   window.addEventListener('offline', renderBanner);
-  setInterval(() => get('/api/health').then((h) => { state.health = h; renderBanner(); }).catch(() => {}), 60e3);
-  get('/api/health').then((h) => { state.health = h; renderBanner(); }).catch(() => {});
-  refreshAlerts();
+  renderBanner();
+  if (viewer) return;
+  state.on('stats', () => loadVehicles().catch(() => {}));
+  state.on('alert', () => setUnacked(state.unacked + 1));
+  state.on('alert:update', refreshAlerts);
+  state.on('health', (h) => { state.health = h; renderBanner(); }); // the server sends it every 30 s
 }
 
 /** The session ended (it lasts a day, or the owner unlinked this account): Telegram's data gets a new one. */
@@ -223,17 +220,14 @@ function reauth() {
 }
 
 async function refreshAlerts() {
-  try {
-    state.unacked = (await get('/api/alerts?state=open&limit=500')).length;
-    renderBell();
-  } catch { /* ignore */ }
+  try { setUnacked((await get('/api/alerts?count=1')).count); } catch { /* the next change asks again */ }
 }
-function renderBell() {
-  const b = $('#bellCount');
-  if (!b) return;
-  b.textContent = state.unacked > 99 ? '99+' : String(state.unacked);
-  b.hidden = !state.unacked;
-  state.emit('unacked', state.unacked);
+function setUnacked(n) {
+  state.unacked = n;
+  const b = $('#alertCount');
+  b.textContent = n > 99 ? '99+' : String(n);
+  b.hidden = !n;
+  b.setAttribute('aria-label', `${n} ta ochiq ogohlantirish`);
 }
 
 let lostAt = null;
@@ -249,17 +243,21 @@ function renderBanner() {
   setHtml(el, html`${items.slice(0, 2).map((i) => html`<div class="sys-item ${i.cls}">${icon('alert')}<div><b>${i.title}</b>${i.since ? html` <span class="sys-since">· ${when(i.since)} dan beri</span>` : ''}<div class="sys-text">${i.text}</div></div></div>`)}`);
 }
 
-function userMenu() {
+async function userMenu() {
   const u = state.me.user;
+  const home = await tg.canAddToHome();
   const m = modal({
-    title: u.name, size: 'modal-sm tg-sheet',
-    body: html`<p class="muted" style="margin:0">${u.username} · ${u.role === 'owner' ? 'Rahbar' : 'Dispetcher'}${u.telegram ? html`<br>Telegram: ${u.telegram.name}` : ''}</p>
-      <p class="small muted" style="margin:0">Bu ilovada ko'rish va ogohlantirishlarni belgilash mumkin. Tuzatishlar, tahlil, joylar va sozlamalar to'liq saytda.</p>
-      <button class="btn btn-block tg-big" data-site type="button">${icon('map')} To'liq saytni ochish</button>
-      <button class="btn btn-danger btn-block tg-big" data-unlink type="button">Telegramni uzish</button>`,
+    title: u.name, size: 'modal-sm',
+    body: html`<p class="small muted" style="margin:0">${u.role === 'owner' ? 'Rahbar' : 'Dispetcher'} · ${u.username}${u.telegram ? html` · Telegram: ${u.telegram.name}` : ''}</p>
+      <div class="tg-list">
+        <button class="tg-line" data-site type="button"><span>To'liq sayt</span><span class="muted">tahlil, sozlamalar</span></button>
+        ${home ? html`<button class="tg-line" data-home type="button"><span>Telefon ekraniga qo'shish</span></button>` : ''}
+        <button class="tg-line bad-text" data-unlink type="button"><span>Telegramni uzish</span></button>
+      </div>`,
     foot: null,
   });
   m.body.querySelector('[data-site]').onclick = () => tg.openLink(`${location.origin}/`);
+  m.body.querySelector('[data-home]')?.addEventListener('click', () => { m.close(); tg.addToHome(); });
   m.body.querySelector('[data-unlink]').onclick = async () => {
     if (!await tg.confirm("Telegram hisobingiz uziladi. Ilovani keyingi safar ochganda login va parol kerak bo'ladi.")) return;
     try {
@@ -272,10 +270,12 @@ function userMenu() {
 }
 
 function applyTheme(scheme) {
-  document.documentElement.dataset.theme = scheme === 'dark' ? 'dark' : 'light';
-  state.emit('theme', document.documentElement.dataset.theme);
-  const css = getComputedStyle(document.documentElement);
-  tg.colors(css.getPropertyValue('--surface').trim() || 'bg_color', css.getPropertyValue('--bg').trim() || 'bg_color');
+  const root = document.documentElement;
+  root.dataset.theme = scheme === 'dark' ? 'dark' : 'light';
+  root.classList.toggle('tg-themed', tg.themed());
+  state.emit('theme', root.dataset.theme);
+  const css = getComputedStyle(document.body);
+  tg.colors({ page: css.getPropertyValue('--bg').trim(), bar: css.getPropertyValue('--surface').trim() });
 }
 
 // --- screens ---------------------------------------------------------------------------------------
@@ -283,6 +283,8 @@ function applyTheme(scheme) {
 let cleanup = null;
 let seq = 0;
 const trail = []; // the screens opened on top of a tab, for Telegram's back button
+const scrolled = new Map(); // how far down each screen was left: going back returns there
+let current = null;
 
 async function route() {
   const n = ++seq;
@@ -290,21 +292,24 @@ async function route() {
   const [pathPart, q = ''] = hash.split('?');
   const [path, ...params] = pathPart.split('/');
   const page = viewer ? PAGES.find((p) => p.path === 'xarita') : PAGES.find((p) => p.path === path) || PAGES[0];
-  const key = `#/${hash}`;
+  const key = `#/${pathPart}`; // without the ?tab or ?day, which a screen changes by itself
+  const goingBack = trail.at(-2) === key;
+  if (current) scrolled.set(current, $('#main').scrollTop);
+  current = key;
   if (page.tab) trail.splice(0, trail.length, key);
   else if (trail.at(-2) === key) trail.pop();
   else if (trail.at(-1) !== key) trail.push(key);
   tg.back(page.tab || viewer ? null : () => { if (trail.length > 1) history.back(); else location.hash = HOME; });
 
   for (const a of $$('#tabbar a')) a.setAttribute('aria-current', a.dataset.path === path ? 'page' : 'false');
-  $('#bell').setAttribute('aria-current', path === 'ogohlantirish' ? 'page' : 'false');
   $('#pageTitle').textContent = page.title;
   $('#modalRoot').innerHTML = '';
   try { cleanup?.(); } catch (e) { console.error(e); }
   cleanup = null;
   const main = $('#main');
   main.className = `tg-main page-${page.path}`;
-  main.innerHTML = '<div class="tg-loading"><div class="spinner"></div></div>';
+  main.replaceChildren();
+  tg.mainButton(null);
   try {
     const mod = await page.load();
     if (n !== seq) return;
@@ -318,11 +323,12 @@ async function route() {
     });
     if (n !== seq) { try { done?.(); } catch (e) { console.error(e); } return; }
     cleanup = done;
+    if (goingBack) main.scrollTop = scrolled.get(key) || 0;
   } catch (e) {
     console.error(e);
-    if (n === seq) main.innerHTML = `<div class="tg-page"><div class="notice bad">Ochib bo'lmadi: ${esc(e.message)}</div></div>`;
+    if (n === seq) main.innerHTML = `<div class="tg-page"><div class="notice bad">${esc(e.message)}</div><button class="btn btn-block tg-big" type="button" data-retry>Qayta urinish</button></div>`;
+    $('[data-retry]')?.addEventListener('click', route);
   }
 }
 
 boot();
-export { api };

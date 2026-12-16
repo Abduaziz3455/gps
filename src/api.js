@@ -72,10 +72,12 @@ function buildApi(ctx) {
     });
   };
 
+  /** For a map group member: no day's figures, no passes. */
+  const vehiclesMap = () => vehicleRows().filter((v) => v.active).map((v) => liveView(v, poller?.live.get(v.id)));
+
   r.get('/api/vehicles', (req) => {
     mapView(req);
-    if (!req.user) return vehicleRows().filter((v) => v.active).map((v) => liveView(v, poller?.live.get(v.id))); // no day's figures, no passes
-    return vehiclesLive();
+    return req.user ? vehiclesLive() : vehiclesMap();
   });
 
   r.get('/api/tiles/:z/:x/:y', (req, res, p) => { mapView(req); return serveTile(req, res, p, ctx); });
@@ -258,9 +260,7 @@ function buildApi(ctx) {
   r.delete('/api/plates/:plate/link', (req, res, p) => { owner(req); return plateLinks.undo(p.plate); });
 
   // --- gate ------------------------------------------------------------------------------------
-  r.get('/api/gate-events', (req) => {
-    user(req);
-    const q = req.query;
+  const gateEvents = (q) => {
     const where = [], args = [];
     if (T.isDay(q.from)) { where.push('t >= ?'); args.push(T.dayStart(q.from)); }
     if (T.isDay(q.to)) { where.push('t < ?'); args.push(T.dayStart(q.to) + T.DAY); }
@@ -283,7 +283,8 @@ function buildApi(ctx) {
       rows.push(...ties.filter((g) => !seen.has(g.id)));
     }
     return rows.map((g) => gateView(g, h));
-  });
+  };
+  r.get('/api/gate-events', (req) => { user(req); return gateEvents(req.query); });
 
   r.get('/api/gate-events/:id', (req, res, p) => {
     user(req);
@@ -394,21 +395,20 @@ function buildApi(ctx) {
   };
   r.get('/api/yard', (req) => { user(req); return yard(); });
 
-  r.get('/api/today', (req) => {
-    user(req);
+  const todayNow = () => {
     const y = yard();
-    const live = [...(poller?.live.values() || [])];
-    const active = new Set(h.all('SELECT id FROM vehicles WHERE active = 1').map((v) => v.id));
     const counts = { moving: 0, idle: 0, stopped: 0, offline: 0 };
     for (const v of vehiclesLive()) if (v.inGps) counts[v.status]++; // not camera-only ones, nor ones removed from GoGPS
-    void live; void active;
     return { ...analytics.today(), insideFleet: y.fleet, insideOutside: y.inside.filter((x) => !x.fleet).length, status: counts };
-  });
+  };
+  r.get('/api/today', (req) => { user(req); return todayNow(); });
 
   // --- alerts ----------------------------------------------------------------------------------
+  const openAlerts = () => h.get('SELECT COUNT(*) n FROM alerts WHERE acked_at IS NULL').n;
   r.get('/api/alerts', (req) => {
     user(req);
     const q = req.query;
+    if (q.count) return { count: openAlerts() };
     const where = [], args = [];
     if (q.state === 'open') where.push('acked_at IS NULL');
     if (q.type) { where.push('type = ?'); args.push(String(q.type)); }
@@ -470,20 +470,30 @@ function buildApi(ctx) {
   // --- Telegram mini app (docs/telegram-mini-app-plan.md): Telegram's signed initData instead of the password ----
   const tgCookie = (res, s) => cookie(res, s.token, Math.floor((s.expires - Date.now()) / 1000));
   const tgUser = (req) => verifyInitData(req.body.initData, config.telegram.token);
+  /**
+   * What the mini app's first screen shows, in the answer to its login: one round trip instead of five in a row, each
+   * through the tunnel to the home server. `u` null: a map group member, who gets the map's data and nothing else.
+   */
+  const firstScreen = (u) => (u
+    ? { me: meView(u), vehicles: vehiclesLive(), places: places.list(), today: todayNow(), health: health(), unacked: openAlerts(),
+      alerts: h.all('SELECT * FROM alerts WHERE acked_at IS NULL ORDER BY t DESC LIMIT 3').map((a) => rules.view(a)),
+      events: gateEvents({ from: T.today(), limit: 3 }) }
+    : { me: meView(null), vehicles: vehiclesMap(), places: places.list() });
+  const withScreen = (req, answer, u) => (req.body.screen ? { ...answer, screen: firstScreen(u) } : answer);
   const endViewer = (req, res) => { if (req.cookies[MAP_COOKIE]) { auth.endViewer(req.cookies[MAP_COOKIE]); setCookie(res, MAP_COOKIE, '', 0); } };
   r.post('/api/auth/telegram', async (req, res) => {
     const tg = tgUser(req);
     auth.logout(req.cookies[COOKIE]); // this phone may still hold another Telegram account's session
     endViewer(req, res);
     const s = auth.telegramLogin(tg, { ip: clientIp(req), ua: req.headers['user-agent'] });
-    if (s) { tgCookie(res, s); return { linked: true, user: s.user, startParam: tg.startParam }; }
+    if (s) { tgCookie(res, s); return withScreen(req, { linked: true, user: s.user, startParam: tg.startParam }, s.user); }
     cookie(res, '', 0);
     // No account, but a member of a map group: the map alone.
     const group = ctx.telegram ? await ctx.telegram.mapAccess(tg.id) : null;
     if (group) {
       const v = auth.startViewer(tg.id, group);
       setCookie(res, MAP_COOKIE, v.token, Math.floor((v.expires - Date.now()) / 1000));
-      return { linked: false, viewer: true, telegram: { name: tg.name }, startParam: tg.startParam };
+      return withScreen(req, { linked: false, viewer: true, telegram: { name: tg.name }, startParam: tg.startParam }, null);
     }
     return { linked: false, telegram: { name: tg.name }, startParam: tg.startParam };
   });
@@ -492,7 +502,7 @@ function buildApi(ctx) {
     const s = auth.telegramLink(tg, req.body.username, req.body.password, { ip: clientIp(req), ua: req.headers['user-agent'] });
     endViewer(req, res);
     tgCookie(res, s);
-    return { linked: true, user: s.user, startParam: tg.startParam };
+    return withScreen(req, { linked: true, user: s.user, startParam: tg.startParam }, s.user);
   });
   r.delete('/api/me/telegram', (req, res) => {
     user(req);
@@ -501,11 +511,11 @@ function buildApi(ctx) {
     return u;
   });
 
-  r.get('/api/me', (req) => {
-    mapView(req);
-    if (!req.user) return { user: null, viewer: true, yard: config.yard, gps: !!poller, offlineMinutes: config.gps.offlineMinutes };
+  /** The signed-in user, or null for a map group member. */
+  const meView = (u) => {
+    if (!u) return { user: null, viewer: true, yard: config.yard, gps: !!poller, offlineMinutes: config.gps.offlineMinutes };
     return {
-      user: req.user,
+      user: u,
       yard: config.yard,
       pushKey: push.publicKey,
       cameras: !!gate,
@@ -513,7 +523,8 @@ function buildApi(ctx) {
       offlineMinutes: config.gps.offlineMinutes,
       mock: config.mock,
     };
-  });
+  };
+  r.get('/api/me', (req) => { mapView(req); return meView(req.user); });
   r.post('/api/me/password', (req) => {
     user(req);
     auth.checkPassword(req.user.id, req.body.current);

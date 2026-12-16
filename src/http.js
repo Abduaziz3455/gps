@@ -1,5 +1,6 @@
 'use strict';
 /** Minimal HTTP toolkit: router with :params, JSON bodies, cookies, static files, security headers. */
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -114,6 +115,17 @@ function serveFile(req, res, root, rel, { cache = 'no-cache' } = {}) {
   return true;
 }
 
+/** A short name for what the files under `dirs` hold now: it changes when any of them does. */
+function filesVersion(dirs) {
+  const hash = crypto.createHash('sha256');
+  for (const dir of dirs) {
+    for (const f of fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((x) => x.isFile()).map((x) => path.join(x.parentPath, x.name)).sort()) {
+      hash.update(path.relative(dir, f)).update(fs.readFileSync(f));
+    }
+  }
+  return hash.digest('hex').slice(0, 12);
+}
+
 function clientIp(req) {
   // A Cloudflare tunnel (cloudflared on this machine) sets CF-Connecting-IP, nginx sets X-Real-IP; only trust them from
   // the local proxy. Without this every visitor behind the tunnel is 127.0.0.1 and shares one login throttle.
@@ -126,4 +138,4 @@ function clientIp(req) {
   return remote;
 }
 
-module.exports = { Router, parseCookies, readJson, json, serveFile, securityHeaders, clientIp, MIME, CSP_MINI_APP };
+module.exports = { Router, parseCookies, readJson, json, serveFile, filesVersion, securityHeaders, clientIp, MIME, CSP_MINI_APP };

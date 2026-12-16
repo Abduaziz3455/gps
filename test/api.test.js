@@ -188,6 +188,18 @@ test('Telegram mini app: link once with the password, then open without it; unli
   assert.equal(s.expires_at - s.created_at, 86400e3, 'a mini app session lasts a day');
   assert.equal((await call('/api/analytics/overview', { cookie: linked.cookie })).status, 403, 'the same role checks as the site');
 
+  // The mini app asks for its first screen with the login: the same answers as the separate requests, and only for a user.
+  const ask = (id) => call('/api/auth/telegram', { method: 'POST', body: { initData: initData(id), screen: true } });
+  assert.equal((await ask(999)).data.screen, undefined, 'not linked: nothing but the question who they are');
+  const { screen } = (await ask(111)).data;
+  assert.equal(screen.me.user.username, 'disp');
+  assert.deepEqual(screen.vehicles, (await call('/api/vehicles', { cookie: linked.cookie })).data);
+  assert.deepEqual(screen.today, (await call('/api/today', { cookie: linked.cookie })).data);
+  assert.equal(screen.today.outByHour.reduce((n, x) => n + x, 0), screen.today.tripsOut, 'the exits by the hour add up to the exits');
+  assert.deepEqual(screen.places, (await call('/api/places', { cookie: linked.cookie })).data);
+  assert.equal(screen.unacked, (await call('/api/alerts?state=open', { cookie: linked.cookie })).data.length);
+  assert.equal((await call('/api/alerts?count=1', { cookie: linked.cookie })).data.count, screen.unacked);
+
   // Next time: no password. The phone's previous session is replaced.
   const again = await open(ali, linked.cookie);
   assert.equal(again.data.linked, true);
@@ -288,6 +300,11 @@ test('Telegram mini app: a map group member without an account gets the live map
   const me = await call('/api/me', { cookie });
   assert.deepEqual([me.data.viewer, me.data.user], [true, null]);
   assert.ok(me.data.yard);
+
+  // The first screen that comes with the login holds the map's data and nothing more.
+  const { screen } = (await call('/api/auth/telegram', { method: 'POST', body: { initData: initData(222), screen: true } })).data;
+  assert.deepEqual(Object.keys(screen).sort(), ['me', 'places', 'vehicles']);
+  assert.deepEqual([screen.me, screen.vehicles], [me.data, vehicles.data]);
 
   // Everything else stays closed.
   for (const path of ['/api/gate-events', '/api/alerts', '/api/today', '/api/yard', '/api/health', '/api/trips', '/api/vehicles/1/days', '/api/reports/vehicles', '/api/users', '/api/system']) {

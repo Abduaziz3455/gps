@@ -26,7 +26,7 @@ const { Push } = require('./src/push');
 const { Health, gpsFresh } = require('./src/health');
 const { Outbox } = require('./src/notify/outbox');
 const { buildApi, apiHandler } = require('./src/api');
-const { serveFile, securityHeaders, json, CSP_MINI_APP } = require('./src/http');
+const { serveFile, filesVersion, securityHeaders, json, CSP_MINI_APP } = require('./src/http');
 
 const log = {
   info: (m) => process.stdout.write(`${new Date().toISOString()} INFO ${m}\n`),
@@ -129,6 +129,14 @@ async function start() {
   const leafletDir = path.join(__dirname, 'node_modules', 'leaflet', 'dist');
   const version = require('./package.json').version;
 
+  // The mini app's page with its files' version in it. In development the files change under a running server.
+  const readMiniApp = () => {
+    const v = filesVersion([path.join(publicDir, 'css'), path.join(publicDir, 'js'), leafletDir]);
+    return { version: v, html: fs.readFileSync(path.join(publicDir, 'tg', 'index.html'), 'utf8').replaceAll('{{v}}', v) };
+  };
+  const miniApp = cfg.env === 'production' ? readMiniApp() : null;
+  const miniAppPage = () => miniApp || readMiniApp();
+
   const badRequest = (res) => { res.statusCode = 400; res.end('Bad request'); };
   const handle = async (req, res) => {
     securityHeaders(res, cfg.env === 'production');
@@ -147,8 +155,22 @@ async function start() {
     // The Telegram mini app (docs/telegram-mini-app-plan.md): its own page, with Telegram's script allowed.
     if (url.pathname === '/tg') { res.statusCode = 301; res.setHeader('Location', `/tg/${url.search}`); return res.end(); }
     if (url.pathname === '/tg/' || url.pathname === '/tg/index.html') {
+      const page = miniAppPage();
       res.setHeader('Content-Security-Policy', CSP_MINI_APP);
-      return serveFile(req, res, publicDir, 'tg/index.html', { cache: 'no-cache' });
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      return res.end(req.method === 'HEAD' ? undefined : page.html);
+    }
+    // Its files, at an address that changes with their content: a phone keeps them for good, and never mixes the files
+    // of two versions (Cloudflare has browsers keep /js/ and /css/ for 4 hours, whatever we ask).
+    const filed = /^\/tg\/v\/([0-9a-f]+)\/(css|js|vendor\/leaflet)\/([\w./-]+)$/.exec(url.pathname);
+    if (filed) {
+      const cache = filed[1] === miniAppPage().version ? 'public, max-age=31536000, immutable' : 'no-store'; // a page open since before an update
+      const leaflet = filed[2] === 'vendor/leaflet';
+      if (serveFile(req, res, leaflet ? leafletDir : path.join(publicDir, filed[2]), filed[3], { cache })) return;
+      res.statusCode = 404;
+      res.setHeader('Cache-Control', 'no-store');
+      return res.end('Not found');
     }
     if (url.pathname !== '/' && url.pathname !== '/index.html') {
       let rel;

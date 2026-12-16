@@ -20,9 +20,9 @@ test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true
 
 let nextId = 700000 + Math.floor(Math.random() * 90000);
 /** Open the mini app as a fresh Telegram account; link it to `role` unless told not to. */
-async function openApp(page, context, server, { role = 'owner', link = true, startParam = '', id = nextId++ } = {}) {
+async function openApp(page, context, server, { role = 'owner', link = true, startParam = '', id = nextId++, homeScreen } = {}) {
   const data = initData({ id, startParam });
-  await routeTelegram(context, { data, startParam });
+  await routeTelegram(context, { data, startParam, homeScreen });
   await page.goto(`${server.url}/tg/#tgWebAppData=${encodeURIComponent(data)}&tgWebAppVersion=8.0`);
   if (!link) return { id, data };
   await expect(page.locator('#linkForm')).toBeVisible();
@@ -55,7 +55,7 @@ test('first time: the site login once; then straight in; unlinked by the owner, 
   await page.click('#linkForm button');
   await expect(page.locator('#app')).toBeVisible();
   await expect(page.locator('#pageTitle')).toHaveText('Bugun');
-  await expect(page.locator('.tg-tiles.four .tg-tile')).toHaveCount(4);
+  await expect(page.locator('.tg-fleet .tg-figure')).toHaveCount(4);
 
   // Opened again: no form.
   await page.reload();
@@ -75,15 +75,14 @@ test('every screen opens; the back button shows on screens opened from a tab', a
   const ev = gateEvent(server, { direction: 'out', plate: '85450KBA', vehicleId: FLEET.fuel, status: 'confirmed', by: 'plate', stay: 1800 });
   await openApp(page, context, server);
   const screens = [
-    ['bugun', '.tg-tiles.four .tg-tile', false],
+    ['bugun', '.tg-fleet .tg-figure', false],
     ['xarita', '.leaflet-marker-pane .vm', false],
-    ['xarita?view=list', '.tg-vlist .tg-veh', false],
     ['darvoza', '.tg-ev', false],
     ['darvoza?tab=hovli', '.tg-h', false],
     ['hisobot', '.tg-tiles .tg-tile', false],
     ['ogohlantirish', '.tg-seg', true],
     [`v/${FLEET.fuel}`, '.tg-minimap.leaflet-container', true],
-    [`e/${ev}`, '.tg-dl', true],
+    [`e/${ev}`, '.tg-facts', true],
   ];
   for (const [hash, sel, back] of screens) {
     await page.evaluate((h) => { location.hash = `#/${h}`; }, hash);
@@ -100,7 +99,7 @@ test('every screen opens; the back button shows on screens opened from a tab', a
   // Telegram's back button goes back to where the screen was opened from.
   await page.evaluate(() => { location.hash = '#/darvoza'; });
   await page.locator(`.tg-ev[data-id="${ev}"]`).click();
-  await expect(page.locator('.tg-dl')).toBeVisible();
+  await expect(page.locator('.tg-facts')).toBeVisible();
   await page.evaluate(() => window.__tgBack());
   await expect(page.locator('#pageTitle')).toHaveText('Darvoza');
 });
@@ -113,15 +112,24 @@ test('the map: status filter and search narrow the trucks; a tap opens the card'
   await page.locator('.tg-chip[data-s="offline"]').click();
   const offline = Number(await page.locator('.tg-chip[data-s="offline"] b').textContent());
   await expect(markers).toHaveCount(offline);
-  await page.locator('.tg-chip[data-s=""]').click();
+  await page.locator('.tg-chip[data-s="offline"]').click(); // again: all of them
+  await expect(markers).toHaveCount(FLEET.total);
+  // The list: a bar under the map; a row shows that truck on the map.
+  await page.locator('[data-drawer-toggle]').click();
+  await expect(page.locator('.tg-drawer-list .tg-veh')).toHaveCount(FLEET.total);
+  await page.locator('.tg-drawer-list .tg-veh', { hasText: '85 159 YAA' }).click();
+  await expect(page.locator('.tg-sheet .plate')).toHaveText('85 159 YAA');
+  // A search with one answer goes straight to it.
   await page.fill('.tg-search input', '85 450');
   await expect(markers).toHaveCount(1);
-  await markers.first().click();
   await expect(page.locator('.tg-sheet')).toBeVisible();
   await expect(page.locator('.tg-sheet .plate')).toHaveText('85 450 KBA');
+  // "Yo'l": Telegram's own dialog asks which maps app; cancelling opens nothing.
   await page.locator('.tg-sheet [data-nav]').click();
-  await page.locator('.tg-pick [data-y]').click();
-  expect((await page.evaluate(() => window.__tg.opened)).at(-1)).toMatch(/^https:\/\/yandex\.uz\/maps\/\?pt=/);
+  expect(await page.evaluate(() => [window.__tg.popups.length, window.__tg.opened.length])).toEqual([1, 0]);
+  await page.evaluate(() => { window.__tg.choose = 'yandex'; });
+  await page.locator('.tg-sheet [data-nav]').click();
+  await expect.poll(() => page.evaluate(() => window.__tg.opened.at(-1))).toMatch(/^https:\/\/yandex\.uz\/maps\/\?pt=/);
   await page.locator('.tg-sheet a', { hasText: 'Batafsil' }).click();
   await expect(page.locator('#pageTitle')).toHaveText('85 450 KBA');
 });
@@ -130,9 +138,8 @@ test('a t.me link with a start parameter opens that pass', async ({ page, contex
   const plate = `01${String(uid()).replace(/\D/g, '').slice(0, 3).padEnd(3, '7')}TTA`;
   const ev = gateEvent(server, { direction: 'in', plate, vehicleId: null, status: 'outside' });
   await openApp(page, context, server, { startParam: `e${ev}` });
-  await expect(page.locator('.tg-dl')).toBeVisible();
   await expect(page.locator('#pageTitle')).toHaveText('Kirdi');
-  await expect(page.locator('.tg-dl')).toContainText("Begona: GPS ro'yxatida yo'q");
+  await expect(page.locator('#main')).toContainText('begona');
   expect(await page.evaluate(() => window.__tg.back)).toBe(true);
   await page.evaluate(() => window.__tgBack());
   await expect(page.locator('#pageTitle')).toHaveText('Bugun');
@@ -145,7 +152,7 @@ test('two yards: the "Hovlida" tab lists each yard apart, and the home tile coun
   try {
     const y = (await owner.get('/api/yard')).data;
     await openApp(page, context, server);
-    await expect(page.locator('.tg-tile', { hasText: 'Hovlida' }).locator('b')).toHaveText(String(y.fleet));
+    await expect(page.locator('.tg-tile[href="#/darvoza?tab=hovli"] b')).toHaveText(String(y.fleet));
     await page.evaluate(() => { location.hash = '#/darvoza?tab=hovli'; });
     await expect(page.locator('.tg-h').first(), 'the main yard by its name once there are two').toHaveText(new RegExp(`^${y.main} · `));
     const other = page.locator('.tg-section', { has: page.locator('.tg-h', { hasText: r.data.name }) });
@@ -158,7 +165,8 @@ test('alerts: acknowledged from the app, the site sees it', async ({ page, conte
   const title = `Uzoq to'xtash: sinov ${uid()}`;
   const id = alert(server, { type: 'long_stop', severity: 'info', vehicleId: FLEET.parked, title, key: `e2e-tg-${uid()}` });
   await openApp(page, context, server, { role: 'dispatcher' });
-  await page.locator('#bell').click();
+  await expect(page.locator('#alertCount')).not.toHaveText('0');
+  await page.evaluate(() => { location.hash = '#/ogohlantirish'; });
   const row = page.locator(`.tg-alert[data-id="${id}"]`);
   await expect(row).toContainText(title);
   await row.locator('[data-ack]').click();
@@ -169,11 +177,83 @@ test('alerts: acknowledged from the app, the site sees it', async ({ page, conte
 
 test('unlinking from inside the app closes it and asks for the login next time', async ({ page, context, server }) => {
   const { data } = await openApp(page, context, server, { role: 'dispatcher' });
-  await page.locator('#userBtn').click();
+  await page.evaluate(() => window.__tgSettings()); // "Settings" in Telegram's menu
   await page.locator('[data-unlink]').click();
   await expect.poll(() => page.evaluate(() => window.__tg.closed)).toBe(true);
   await expect(page.locator('#messageTitle')).toHaveText('Telegram uzildi');
   await routeTelegram(context, { data });
   await page.reload();
   await expect(page.locator('#linkForm')).toBeVisible();
+});
+
+test('alerts: all seen at once with Telegram\'s own button, gone when there is nothing to mark', async ({ page, context, server }) => {
+  for (let i = 0; i < 2; i++) alert(server, { type: 'long_stop', severity: 'info', vehicleId: FLEET.parked, title: `Sinov ${uid()}` });
+  await openApp(page, context, server);
+  await page.evaluate(() => { location.hash = '#/ogohlantirish'; });
+  await expect.poll(() => page.evaluate(() => window.__tg.main)).toContain("o'qildi");
+  await page.evaluate(() => window.__tgMain());
+  await expect(page.locator('#main')).toContainText("Ochiq ogohlantirish yo'q");
+  expect(await page.evaluate(() => window.__tg.main)).toBe(null);
+  await expect(page.locator('#alertCount')).toBeHidden();
+  await page.evaluate(() => { location.hash = '#/bugun'; });
+  await expect(page.locator('.tg-fine')).toContainText("ogohlantirish yo'q");
+});
+
+test('opening: one request brings the login and the first screen; files are kept for good; no map library yet', async ({ page, context, server }) => {
+  const { data } = await openApp(page, context, server);
+  const asked = [];
+  const fresh = await context.newPage();
+  fresh.on('request', (r) => asked.push(new URL(r.url()).pathname));
+  await fresh.goto(`${server.url}/tg/#tgWebAppData=${encodeURIComponent(data)}&tgWebAppVersion=8.0`);
+  await expect(fresh.locator('.tg-fleet')).toBeVisible();
+  const before = asked.slice(0, asked.indexOf('/api/stream') < 0 ? undefined : asked.indexOf('/api/stream'));
+  expect(before.filter((p) => p.startsWith('/api/'))).toEqual(['/api/auth/telegram']);
+  expect(before.filter((p) => p.includes('leaflet/'))).toEqual([]);
+  const file = asked.find((p) => p.endsWith('/js/tg/main.js'));
+  expect((await fetch(server.url + file)).headers.get('cache-control')).toContain('immutable');
+  const old = await fetch(server.url + file.replace(/\/v\/[0-9a-f]+\//, '/v/000000000000/'));
+  expect([old.status, old.headers.get('cache-control')], 'a page open since before an update still gets its files, not kept').toEqual([200, 'no-store']);
+  expect((await fetch(`${server.url}/tg/v/000000000000/js/%2e%2e/%2e%2e/server.js`)).status).toBe(404);
+  await fresh.close();
+});
+
+test('the home screen icon is offered from the third opening, once', async ({ page, context, server }) => {
+  await openApp(page, context, server, { homeScreen: 'missed' });
+  await expect(page.locator('.tg-fleet')).toBeVisible();
+  await expect(page.locator('.tg-offer')).toHaveCount(0);
+  await page.evaluate(() => localStorage.setItem('tgOpened', '2'));
+  await page.reload();
+  await page.locator('.tg-offer [data-home]').click();
+  expect(await page.evaluate(() => window.__tg.added)).toBe(true);
+  await expect(page.locator('.tg-offer')).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.tg-fleet')).toBeVisible();
+  await expect(page.locator('.tg-offer')).toHaveCount(0);
+});
+
+test('the look: trucks as pictures, plates as plates, exits by the hour', async ({ page, context, server, owner }) => {
+  await openApp(page, context, server);
+  const t = (await owner.get('/api/today')).data;
+  expect(t.outByHour.reduce((a, n) => a + n, 0)).toBe(t.tripsOut);
+  await expect(page.locator('.tg-hero .art')).toBeVisible();
+  if (t.outByHour.length > 7 && t.tripsOut) { // the chart needs a few hours of the day
+    await page.locator('.tg-col').last().click();
+    await expect(page.locator('[data-said]')).toContainText('ta chiqdi');
+  }
+  await page.evaluate(() => { location.hash = '#/darvoza'; });
+  await expect(page.locator('.tg-ev .plate.uz').first()).toBeVisible();
+  await expect(page.locator('.tg-ev .art').first()).toBeVisible();
+  expect(await page.evaluate(() => [...document.querySelectorAll('.art use')].every((u) => document.querySelector(u.getAttribute('href'))))).toBe(true);
+});
+
+test('back returns to where the list was left', async ({ page, context, server }) => {
+  await openApp(page, context, server);
+  await page.evaluate(() => { location.hash = '#/darvoza'; });
+  await expect(page.locator('.tg-ev').nth(20)).toBeAttached();
+  await page.evaluate(() => { document.querySelector('#main').scrollTop = 600; });
+  await page.locator('.tg-ev').nth(14).click();
+  await expect(page.locator('.tg-photos')).toBeVisible();
+  await page.evaluate(() => window.__tgBack());
+  await expect(page.locator('#pageTitle')).toHaveText('Darvoza');
+  await expect.poll(() => page.evaluate(() => document.querySelector('#main').scrollTop)).toBeGreaterThan(500);
 });

@@ -20,11 +20,13 @@ export function startParam() {
 
 export const platform = () => W()?.platform || launch.get('tgWebAppPlatform') || 'unknown';
 
-export function ready() {
+/** The first screen is drawn: Telegram takes its own loading picture away. */
+export function ready() { try { W()?.ready(); } catch (e) { console.warn(e); } }
+
+export function open() {
   const w = W();
   if (!w) return;
   try {
-    w.ready();
     w.expand();
     if (at('7.7')) w.disableVerticalSwipes(); // the map and the lists scroll; a swipe down must not close the app
   } catch (e) { console.warn(e); }
@@ -33,16 +35,20 @@ export function ready() {
 /** Light or dark as Telegram shows it; follows changes. */
 export function onTheme(fn) {
   const w = W();
-  const apply = () => fn(w?.colorScheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  const apply = () => fn(w?.colorScheme || document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   apply();
   w?.onEvent?.('themeChanged', apply);
 }
 
-/** Telegram's own header and background in the page's colours. */
-export function colors(header, background) {
+/** Whether Telegram told us its colours: its script keeps them in the page as --tg-theme-* (css/tg.css uses them). */
+export const themed = () => !!document.documentElement.style.getPropertyValue('--tg-theme-bg-color');
+
+/** Telegram's header, background and bottom bar in the page's colours, so the app and Telegram look like one. */
+export function colors({ page, bar }) {
   const w = W();
   if (!at('6.1')) return;
-  try { w.setHeaderColor(header); w.setBackgroundColor(background); if (at('7.10')) w.setBottomBarColor(background); } catch { /* old client */ }
+  // Before 6.9 the header takes only Telegram's own colour names.
+  try { w.setHeaderColor(at('6.9') ? page : 'secondary_bg_color'); w.setBackgroundColor(page); if (at('7.10')) w.setBottomBarColor(bar); } catch { /* old client */ }
 }
 
 let backFn = null;
@@ -54,6 +60,42 @@ export function back(fn) {
   backFn = fn;
   if (fn) { w.BackButton.onClick(fn); w.BackButton.show(); } else w.BackButton.hide();
 }
+
+/** "Settings" in Telegram's ⋮ menu. */
+export function settings(fn) {
+  const b = W()?.SettingsButton;
+  if (!b || !at('7.0')) return;
+  b.onClick(fn);
+  b.show();
+}
+
+let mainFn = null;
+/** Telegram's big button under the app: shown with a text and a handler, hidden with null. False when there is none. */
+export function mainButton(text, fn) {
+  const b = W()?.MainButton;
+  if (!b) return false;
+  if (mainFn) b.offClick(mainFn);
+  mainFn = text ? fn : null;
+  if (text) { b.setText(text); b.onClick(fn); b.show(); } else b.hide();
+  return true;
+}
+
+/** A choice of up to two buttons [{id, text}] in Telegram's own dialog; the id, or null. The first one on old clients. */
+export function choose(message, buttons) {
+  const w = W();
+  if (!w?.showPopup || !at('6.2')) return Promise.resolve(buttons[0].id);
+  return new Promise((resolve) => {
+    try { w.showPopup({ message, buttons: [...buttons.map((b) => ({ id: b.id, type: 'default', text: b.text })), { type: 'cancel' }] }, (id) => resolve(buttons.some((b) => b.id === id) ? id : null)); } catch { resolve(null); } // one is already open
+  });
+}
+
+/** Whether this phone could get the app's icon on its home screen and, as far as Telegram knows, has none yet. */
+export function canAddToHome() {
+  const w = W();
+  if (!w?.checkHomeScreenStatus || !at('8.0')) return Promise.resolve(false);
+  return new Promise((resolve) => { try { w.checkHomeScreenStatus((s) => resolve(s === 'missed' || s === 'unknown')); } catch { resolve(false); } });
+}
+export function addToHome() { try { W()?.addToHomeScreen?.(); } catch (e) { console.warn(e); } }
 
 export function haptic(kind = 'light') {
   const h = W()?.HapticFeedback;
@@ -72,6 +114,14 @@ export function confirm(text) {
 export function openLink(url) {
   const w = W();
   if (w?.openLink) w.openLink(url); else window.open(url, '_blank', 'noopener');
+}
+
+/** A point in a maps app: Yandex (most used here) or Google, the person picks. */
+export async function openMaps(v) {
+  const lat = v.lat.toFixed(6), lng = v.lng.toFixed(6);
+  const app = await choose("Qaysi xaritada ochilsin?", [{ id: 'yandex', text: 'Yandex' }, { id: 'google', text: 'Google' }]);
+  if (app === 'yandex') openLink(`https://yandex.uz/maps/?pt=${lng},${lat}&z=16&l=map`);
+  if (app === 'google') openLink(`https://www.google.com/maps/search/?api=1&query=${lat},${lng}`);
 }
 
 export function close() { W()?.close?.(); }

@@ -6,18 +6,28 @@
   <title>TBB Dispatcher</title>
   <meta name="robots" content="noindex" />
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css" />
-  <link rel="stylesheet" href="/css/app.css?v=2.0.0" />
-  <link rel="stylesheet" href="/css/tg.css?v=2.0.0" />
+  <!-- {{v}}: the version of the files, put in by the server (server.js). Everything the first screen needs is named
+       here, so it is fetched at once; the map's files come after the first screen (js/tg/leaflet.js). -->
+  <script src="/tg/v/{{v}}/js/tg/early.js" async></script>
+  <link rel="stylesheet" href="/tg/v/{{v}}/css/app.css" />
+  <link rel="stylesheet" href="/tg/v/{{v}}/css/tg.css" />
+  <link rel="modulepreload" href="/tg/v/{{v}}/js/api.js" />
+  <link rel="modulepreload" href="/tg/v/{{v}}/js/ui.js" />
+  <link rel="modulepreload" href="/tg/v/{{v}}/js/places.js" />
+  <link rel="modulepreload" href="/tg/v/{{v}}/js/tg/telegram.js" />
+  <link rel="modulepreload" href="/tg/v/{{v}}/js/tg/art.js" />
+  <link rel="modulepreload" href="/tg/v/{{v}}/js/tg/parts.js" />
+  <link rel="modulepreload" href="/tg/v/{{v}}/js/tg/pages/home.js" />
   <!-- Telegram's own script: who opened the app, the back button, colours. Telegram asks for it to be loaded from here. -->
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
+  <script type="module" src="/tg/v/{{v}}/js/tg/main.js"></script>
 </head>
 <body class="tg">
-  <div id="boot" class="boot"><div class="spinner" aria-hidden="true"></div><span>Yuklanmoqda…</span></div>
+  <div id="boot" class="boot"><div class="spinner" role="status" aria-label="Yuklanmoqda"></div></div>
 
   <section id="message" class="tg-screen" hidden>
     <div class="tg-screen-card">
-      <img class="brand-mark" src="/icons/icon.svg" alt="" width="48" height="48" />
+      <img class="brand-mark" src="/icons/icon.svg" alt="" width="48" height="48" loading="lazy" />
       <h1 id="messageTitle"></h1>
       <p id="messageText" class="muted"></p>
       <div id="messageActions" class="tg-actions"></div>
@@ -26,25 +36,21 @@
 
   <section id="link" class="tg-screen" hidden>
     <form id="linkForm" class="tg-screen-card" autocomplete="on">
-      <img class="brand-mark" src="/icons/icon.svg" alt="" width="48" height="48" />
+      <img class="brand-mark" src="/icons/icon.svg" alt="" width="48" height="48" loading="lazy" />
       <h1>TBB Dispatcher</h1>
-      <p class="muted">Telegram hisobingizni saytdagi hisobingizga bir marta ulang. Keyin ilova parolsiz ochiladi.</p>
+      <p class="muted">Saytdagi login va parol bilan bir marta kiring. Keyin ilova parolsiz ochiladi.</p>
       <p id="linkWho" class="tg-who"></p>
       <label class="field"><span>Login</span><input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required /></label>
       <label class="field"><span>Parol</span><input name="password" type="password" autocomplete="current-password" required /></label>
       <p id="linkError" class="form-error" role="alert" hidden></p>
-      <button class="btn btn-primary btn-block tg-big" type="submit">Ulash va kirish</button>
+      <button class="btn btn-primary btn-block tg-big" type="submit">Kirish</button>
       <p class="muted small">Hisobingiz yo'qmi? Rahbaringizga murojaat qiling.</p>
     </form>
   </section>
 
+  <!-- No header of our own: Telegram's is right above, with the back button and the settings in its menu. -->
   <div id="app" class="tg-app" hidden>
-    <header class="tg-top">
-      <h1 id="pageTitle" class="tg-title"></h1>
-      <span id="live" class="tg-live" title="Jonli aloqa"></span>
-      <a id="bell" class="icon-btn bell" href="#/ogohlantirish" aria-label="Ogohlantirishlar"><span id="bellCount" class="badge" hidden>0</span></a>
-      <button id="userBtn" class="tg-avatar" type="button" aria-label="Hisob"></button>
-    </header>
+    <h1 id="pageTitle" class="tg-sr"></h1>
     <div id="sysBanner" class="sys-banner" role="alert" hidden></div>
     <main id="main" class="tg-main"></main>
     <nav id="tabbar" class="tg-tabs" aria-label="Bo'limlar"></nav>
@@ -52,7 +58,5 @@
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
   <div id="modalRoot"></div>
-  <script src="/vendor/leaflet/leaflet.js"></script>
-  <script type="module" src="/js/tg/main.js?v=2.0.0"></script>
 </body>
 </html>

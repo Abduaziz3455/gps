@@ -421,9 +421,15 @@ class Analytics {
       WHERE t >= ? AND status IN ('confirmed','unconfirmed','outside','history','pending')`, start);
     const tr = this.h.get(`SELECT COUNT(CASE WHEN start_t >= ? THEN 1 END) out_fleet, COUNT(CASE WHEN end_t >= ? THEN 1 END) in_fleet
       FROM (${TRIPS_IN})`, start, start, start, start + T.DAY, start, start + T.DAY);
+    // The same exits by the hour of the day, for the mini app's chart: one number for each hour so far.
+    const outByHour = Array(Math.min(24, Math.floor((Date.now() - start) / 3600e3) + 1)).fill(0);
+    for (const x of this.h.all(`SELECT start_t FROM (${TRIPS_IN}) WHERE start_t >= ?`, start, start + T.DAY, start, start + T.DAY, start)) {
+      const i = Math.floor((x.start_t - start) / 3600e3);
+      if (i < outByHour.length) outByHour[i]++;
+    }
     const s = this.h.get('SELECT COALESCE(SUM(km),0) km, SUM(fuel_used) fuel FROM daily_stats WHERE day = ?', day);
     const unacked = this.h.get('SELECT COUNT(*) n FROM alerts WHERE acked_at IS NULL AND t >= ?', Date.now() - 7 * T.DAY).n;
-    return { day, tripsOut: tr.out_fleet || 0, tripsIn: tr.in_fleet || 0, outsideIn: g.in_outside || 0, gateTotal: g.total || 0, km: r1(s.km), fuel: r1(s.fuel), unackedAlerts: unacked };
+    return { day, tripsOut: tr.out_fleet || 0, tripsIn: tr.in_fleet || 0, outByHour, outsideIn: g.in_outside || 0, gateTotal: g.total || 0, km: r1(s.km), fuel: r1(s.fuel), unackedAlerts: unacked };
   }
 }
 

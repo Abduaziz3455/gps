@@ -4,6 +4,8 @@ Status: built 13 Nov 2026, as planned below. How it works now: docs/ARCHITECTURE
 `test/webapp.test.js`, the mini app tests in `test/api.test.js` and `test/telegram.test.js`, and
 `test/e2e/ui/tg.spec.js` (Chromium and iPhone WebKit). One addition to the plan: `sessions.via`, so unlinking ends the
 mini app's sessions and leaves the site's alone. Written 13 Nov 2026.
+Redesigned 16 Dec 2026: lighter screens, Telegram's own colours and controls, one request to open; the screens below are
+the first version's, ARCHITECTURE.md 7c says how it is now.
 
 A small version of TBB Dispatcher that opens inside the existing Telegram bot, for the owner and the dispatchers.
 It answers "what is happening now" in a few taps: where the trucks are, who passed the gate, what needs attention,

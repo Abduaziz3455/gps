@@ -14,23 +14,29 @@ function initData({ id = 555001, first = 'Ali', last = 'Valiyev', startParam = n
   return sign(fields, token);
 }
 
-function stub({ data = '', startParam = '', scheme = 'light' } = {}) {
+function stub({ data = '', startParam = '', scheme = 'light', homeScreen = 'unsupported' } = {}) {
   return `(() => {
-    const rec = { back: false, opened: [], closed: false, confirms: [] };
+    const rec = { back: false, opened: [], closed: false, confirms: [], popups: [], choose: null, main: null, added: false };
     window.__tg = rec;
-    let backFn = null;
+    let backFn = null, mainFn = null, settingsFn = null;
     window.Telegram = { WebApp: {
       initData: ${JSON.stringify(data)}, initDataUnsafe: { start_param: ${JSON.stringify(startParam)} || undefined },
       version: '8.0', platform: 'ios', colorScheme: ${JSON.stringify(scheme)}, themeParams: {},
       isVersionAtLeast: () => true, ready() {}, expand() {}, disableVerticalSwipes() {}, onEvent() {},
       setHeaderColor() {}, setBackgroundColor() {}, setBottomBarColor() {},
       BackButton: { onClick(f) { backFn = f; }, offClick() { backFn = null; }, show() { rec.back = true; }, hide() { rec.back = false; } },
+      SettingsButton: { onClick(f) { settingsFn = f; }, offClick() { settingsFn = null; }, show() {}, hide() {} },
+      MainButton: { setText(t) { this.text = t; }, onClick(f) { mainFn = f; }, offClick() { mainFn = null; }, show() { rec.main = this.text; }, hide() { rec.main = null; } },
+      showPopup(p, cb) { rec.popups.push(p); cb(rec.choose); },
+      checkHomeScreenStatus(cb) { cb(${JSON.stringify(homeScreen)}); }, addToHomeScreen() { rec.added = true; },
       HapticFeedback: { impactOccurred() {}, notificationOccurred() {}, selectionChanged() {} },
       showConfirm(text, cb) { rec.confirms.push(text); cb(true); },
       openLink(u) { rec.opened.push(u); },
       close() { rec.closed = true; },
     } };
     window.__tgBack = () => backFn && backFn();
+    window.__tgMain = () => mainFn && mainFn();
+    window.__tgSettings = () => settingsFn && settingsFn();
   })();`;
 }
 
