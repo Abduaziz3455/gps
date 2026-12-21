@@ -398,7 +398,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .vm.selected .vm-body { box-shadow: 0 0 0 4px rgba(42, 120, 214, .55), 0 2px 6px rgba(0,0,0,.35); }
 .vm-arrow { position: absolute; inset: 0; display: none; }
 .vm.moving .vm-arrow { display: block; }
-.vm-arrow::before { content: ""; position: absolute; left: 50%; top: -6px; transform: translateX(-50%); border: 6px solid transparent; border-bottom: 9px solid var(--st-moving); border-top: 0; }
+.vm-arrow::before { content: ""; position: absolute; left: 50%; top: -9px; transform: translateX(-50%); border: 8px solid transparent; border-bottom: 12px solid var(--st-moving); border-top: 0; }
 .vm-label { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); white-space: nowrap; font: 700 11px/1 var(--mono); background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); padding: 3px 5px; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
 .vm.moving .vm-label { background: var(--st-moving); border-color: transparent; color: #fff; }
 .vm.idle .vm-label { background: var(--st-idle); border-color: transparent; color: #241800; }
@@ -411,6 +411,10 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .vm.moving .vm-pulse { position: absolute; inset: 2px; border-radius: 50%; border: 2px solid var(--st-moving); animation: pulse 2s ease-out infinite; }
 @keyframes pulse { from { transform: scale(1); opacity: .7; } to { transform: scale(1.8); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .vm.moving .vm-pulse { animation: none; opacity: 0; } }
+/* the road a working truck has just driven (Trails in map.js) */
+.leaflet-trails-pane { z-index: 430; pointer-events: none; }
+.trail { stroke: var(--st-moving); stroke-width: 4.5; }
+.trail-edge { stroke: #fff; stroke-width: 8; stroke-opacity: .9; }
 /* the yard: its true area on the map, plus a marker that keeps it findable when that area is only a few pixels */
 .yard-area { stroke: var(--yard); stroke-width: 3; fill: var(--yard); fill-opacity: .2; }
 /* Zoomed out, a mark stands for the area: a dot in its middle instead of a tiny circle inside it (drawYard, drawPlaces). */
@@ -448,6 +452,15 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .place-label[data-side="right"] { left: calc(var(--place-r, 12px) + 4px); }
 .place-label[data-side="left"] { left: auto; right: calc(var(--place-r, 12px) + 4px); }
 .place-mark.can-edit .place-label, .place-mark.can-edit .place-halo { pointer-events: auto; cursor: pointer; }
+/* On the dark map the places are lit: light names and rings. */
+:root[data-theme="dark"] :is(.place-mark, .place-area):not(.is-yard) { --place: #c3cfdc; --surface: #dde4ec; --text-2: #1a222c; }
+:root[data-theme="dark"] .trail-edge { stroke: #06090d; }
+:root[data-theme="dark"] .place-mark:not(.is-yard) .place-label .i { color: #55616e; }
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) :is(.place-mark, .place-area):not(.is-yard) { --place: #c3cfdc; --surface: #dde4ec; --text-2: #1a222c; }
+  :root:where(:not([data-theme="light"])) .trail-edge { stroke: #06090d; }
+  :root:where(:not([data-theme="light"])) .place-mark:not(.is-yard) .place-label .i { color: #55616e; }
+}
 /* A place marked as a yard (TBB Hovli-2) looks like the main yard. */
 .place-area.is-yard { stroke: var(--yard); stroke-width: 3; fill: var(--yard); fill-opacity: .2; }
 .place-mark.is-yard .place-halo { background: color-mix(in srgb, var(--yard) 20%, transparent); border: 2.5px solid var(--yard); }

@@ -38,7 +38,7 @@ export default {
       </div>`);
 
     const { map, destroy } = createMap($('#map', main));
-    const layer = new VehicleLayer(map, { onClick: (id) => select(id, false), filter: (v) => !filter || v.status === filter });
+    const layer = new VehicleLayer(map, { onClick: (id) => select(id, false), filter: (v) => !filter || v.status === filter, trails: true });
     layer.sync();
     let fitted = false;
     if (!selected && layer.markers.size) { layer.fitWork(); fitted = true; }

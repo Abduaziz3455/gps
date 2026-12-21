@@ -18,6 +18,7 @@ const { verify: verifyInitData } = require('./telegram/webapp');
 
 const VEHICLE_TYPES = ['auto', 'mixer', 'dump', 'excavator', 'car', 'other'];
 const CAPACITY_UNITS = ['m3', 't'];
+const TRAIL_MS = 10 * 60e3;
 /** What the owner wrote about a truck: model, one full load, driver. */
 const details = (v) => ({ make: v.make || '', capacity: v.capacity ?? null, capacityUnit: v.capacity_unit || null, driver: v.driver || '' });
 
@@ -80,6 +81,17 @@ function buildApi(ctx) {
   r.get('/api/vehicles', (req) => {
     mapView(req);
     return req.user ? vehiclesLive() : vehiclesMap();
+  });
+
+  /** The road each working truck has just driven: its positions of the last 10 minutes, for the line behind it on the map. */
+  r.get('/api/trails', (req) => {
+    mapView(req);
+    const out = {};
+    for (const p of poller?.live.values() ?? []) {
+      if (p.status !== 'moving' && p.status !== 'idle') continue;
+      out[p.id] = h.all('SELECT t, lat, lng FROM positions WHERE vehicle_id = ? AND t > ? ORDER BY t', p.id, Date.now() - TRAIL_MS).map((x) => [x.t, x.lat, x.lng]);
+    }
+    return out;
   });
 
   r.get('/api/tiles/:z/:x/:y', (req, res, p) => { mapView(req); return serveTile(req, res, p, ctx); });

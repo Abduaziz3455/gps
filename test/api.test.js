@@ -13,7 +13,7 @@ const { Push } = require('../src/push');
 const { buildApi, apiHandler } = require('../src/api');
 const T = require('../src/time');
 
-async function server({ telegramToken = null, telegram = null } = {}) {
+async function server({ telegramToken = null, telegram = null, poller = null } = {}) {
   const db = open(':memory:');
   const h = helpers(db);
   const cfg = telegramToken ? { ...config, telegram: { ...config.telegram, token: telegramToken } } : config;
@@ -31,7 +31,7 @@ async function server({ telegramToken = null, telegram = null } = {}) {
   for (const [place, vid, hh] of [[1, 1, 8], [1, 1, 10], [1, 1, 12], [1, 2, 9], [2, 1, 14], [2, 2, 15]]) {
     h.run('INSERT INTO place_visits (place_id, vehicle_id, enter_t, exit_t, stopped_s) VALUES (?, ?, ?, ?, 600)', place, vid, at(hh), at(hh) + 900e3);
   }
-  const ctx = { h, db, config: cfg, auth, gps: null, nvr: null, poller: null, gate: null, telegram, log: { error() {} } };
+  const ctx = { h, db, config: cfg, auth, gps: null, nvr: null, poller, gate: null, telegram, log: { error() {} } };
   ctx.analytics = new Analytics({ h, gps: null, config });
   ctx.rules = new Rules({ h, config });
   ctx.push = new Push({ h, config, sender: async () => {} });
@@ -151,6 +151,19 @@ test('a vehicle removed from GoGPS stays in the list (for its history) but not i
   assert.deepEqual(list.map((v) => [v.id, v.inGps]).sort(), [[1, true], [2, false], [3, false]]);
   const { status } = (await call('/api/today', { cookie: disp })).data;
   assert.equal(status.moving + status.idle + status.stopped + status.offline, 1);
+});
+
+test('the road behind each working truck: the last 10 minutes, oldest first; none for a parked one', async (t) => {
+  const live = new Map([[1, { id: 1, status: 'moving' }], [2, { id: 2, status: 'stopped' }]]);
+  const { srv, call, login, h } = await server({ poller: { live } });
+  t.after(() => srv.close());
+  const now = Date.now();
+  for (const [vid, ago] of [[1, 11], [1, 1], [1, 9], [1, 5], [2, 2]]) {
+    h.run("INSERT INTO positions (vehicle_id, t, lat, lng, speed, course, status) VALUES (?, ?, 41.3, ?, 30, 0, 'moving')", vid, now - ago * 60e3, 69 + ago / 100);
+  }
+  assert.equal((await call('/api/trails')).status, 401);
+  const { data } = await call('/api/trails', { cookie: await login('disp', 'disp-pass-1') });
+  assert.deepEqual(data, { 1: [9, 5, 1].map((ago) => [now - ago * 60e3, 41.3, 69 + ago / 100]) });
 });
 
 test('Telegram mini app: link once with the password, then open without it; unlink, move, disable', async (t) => {

@@ -10,10 +10,13 @@ const LIGHT = {
   street: '#ffffff', streetEdge: '#d5d0c5', main: '#ffeaa3', mainEdge: '#e0c878', highway: '#ffd46b', highwayEdge: '#d9a83c', path: '#ffffff', rail: '#b9b6b0', railGap: '#f3f1ec',
   text: '#4d4b46', halo: '#ffffff', place: '#1f2225', quarter: '#77736a', district: '#8a7f9c', waterText: '#2f7dac', number: '#8a857a', arrow: '#9d988d',
 };
+// By night the map steps back further: zoomed out only the big roads show, dimly, and they brighten as the map comes
+// closer and the street a truck is on matters. The trucks, yards and places are what is lit.
+const lit = (far, near) => ['interpolate', ['linear'], ['zoom'], 11, far, 14, near];
 const DARK = {
-  land: '#18202a', built: '#1d2631', industry: '#212a36', airport: '#222c3b', runway: '#3a4658', green: '#1d3b32', water: '#184869', house: '#2b3644', houseEdge: '#3a4757',
-  street: '#435063', streetEdge: '#121820', main: '#5d6f8a', mainEdge: '#121820', highway: '#7f93b2', highwayEdge: '#121820', path: '#344050', rail: '#4b5868', railGap: '#18202a',
-  text: '#c3cedb', halo: '#18202a', place: '#f1f5f9', quarter: '#94a2b3', district: '#a79cc0', waterText: '#7cc0ea', number: '#8291a5', arrow: '#9fb0c5',
+  land: '#141a22', built: '#161d26', industry: '#181f29', airport: '#1b232e', runway: '#2a3442', green: '#172a27', water: '#143349', house: '#1b242f', houseEdge: '#232d39',
+  street: lit('#262f3b', '#2f3a48'), streetEdge: '#10151c', main: lit('#2f3a48', '#5b6d88'), mainEdge: '#10151c', highway: lit('#46546a', '#7b90af'), highwayEdge: '#10151c', path: '#2a3441', rail: '#36414f', railGap: '#141a22',
+  text: '#c3cedb', halo: '#141a22', place: '#c9d2dc', quarter: '#76838f', district: '#7f7a94', waterText: '#5b9cc4', number: '#7a8798', arrow: '#9fb0c5',
 };
 
 /** Pixels by zoom: [[zoom, width], …]. Roads grow with the map, so close up a road is as wide as it is. */
@@ -77,7 +80,7 @@ export function basemapStyle(dark, tiles) {
         { 'fill-color': c.green, 'fill-opacity': linear(6, 0.4, 11, 1) }),
       layer('lawn', 'fill', 'landuse', is('kind', 'grass', 'pitch', 'meadow', 'scrub', 'stadium'), { 'fill-color': c.green, 'fill-opacity': 0.55 }, { minzoom: 13 }),
       layer('water', 'fill', 'water', area, { 'fill-color': c.water }),
-      layer('river', 'line', 'water', ['all', flow, is('kind', 'river', 'canal')], { 'line-color': c.water, 'line-width': grow([[8, 0.8], [12, 2], [16, 8]]) }),
+      layer('river', 'line', 'water', ['all', flow, dark ? ['any', is('kind', 'river'), ['>=', ['zoom'], 12.5]] : is('kind', 'river', 'canal'), is('kind', 'river', 'canal')], { 'line-color': c.water, 'line-width': grow([[8, 0.8], [12, 2], [16, 8]]) }),
       layer('stream', 'line', 'water', ['all', flow, not(is('kind', 'river', 'canal'))], { 'line-color': c.water, 'line-width': grow([[12, 0.6], [16, 3]]) }, { minzoom: 13 }),
       layer('runway', 'line', 'roads', is('kind_detail', 'runway'), { 'line-color': c.runway, 'line-width': grow([[10, 1.5], [13, 8], [16, 50]]) }, { minzoom: 10 }),
 
@@ -86,12 +89,12 @@ export function basemapStyle(dark, tiles) {
       line('path', path, [[15, 0.8], [17, 4]], c.path, 15),
       line('yard-edge', yard, wider(YARD, 1), c.streetEdge, 14.5),
       line('street-edge', street, wider(STREET, 1.2), c.streetEdge, 12.5),
-      line('second-edge', second, wider(SECOND, 1.4), c.streetEdge, 11),
+      line('second-edge', second, wider(SECOND, 1.4), c.streetEdge, dark ? 12 : 11),
       line('main-edge', main, wider(MAIN, 1.6), c.mainEdge, 10),
       line('highway-edge', highway, wider(HIGHWAY, 1.6), c.highwayEdge, 8),
       line('yard', yard, YARD, c.street, 13.5),
-      line('street', street, STREET, c.street, 11.5),
-      line('second', second, SECOND, c.street, 9),
+      line('street', street, STREET, c.street, dark ? 13 : 11.5),
+      line('second', second, SECOND, c.street, dark ? 12 : 9),
       line('main', main, MAIN, c.main, 7),
       line('highway', highway, HIGHWAY, c.highway, 4),
       // The railway as on paper maps: a grey line with light gaps. The sidings of goods yards only close up.

@@ -174,7 +174,7 @@ Each page keeps its own address.
 
 | Page | Dispatcher | Owner | What it shows |
 |---|:-:|:-:|---|
-| **Xarita** (live map) | ✓ | ✓ | All vehicles live; status filters and search; vehicle card (speed, address, signal age, today's km / trips, last gate event); follow mode; today's track; the yard on the map |
+| **Xarita** (live map) | ✓ | ✓ | All vehicles live; status filters and search; vehicle card (speed, address, signal age, today's km / trips, last gate event); follow mode; today's track; the road each working truck just drove; the yard on the map |
 | **Darvoza** (gate & yard) | ✓ | ✓ | Live feed of entries/exits with photos and the GPS check; who is inside now and for how long; today's counts; filters; photo viewer |
 | **Ogohlantirishlar** (alerts) | ✓ | ✓ | Rule hits (section 7), acknowledge, filter |
 | **Transport** (vehicle page) | ✓ | ✓ | One vehicle over a date range: track replay with stops, gate events, daily km / fuel / trips, refuels and drains; average L/100 km and utilization over 14 days; the owner marks a stop as a place here |
@@ -592,6 +592,11 @@ borders. The data is OpenStreetMap's, free and without a key; nothing is asked o
 - **Drawing:** `public/js/basemap.js` holds the style, light and dark. MapLibre GL JS draws it on the graphics chip, as one
   layer under Leaflet's (`maplibre-gl-leaflet`), so trucks, places and tracks are the same Leaflet code as before. Names use
   the phone's own font, so there are no font files. The districts' names are in that file: the data has none.
+- **By night** the map steps back: zoomed out only the big roads show, dimly, and they brighten close up. The trucks, the
+  yards and the places are what is lit (since 21 Dec 2026: with the same detail as by day, trucks and places got lost in it).
+- **The road just driven:** a green line behind each moving or idling truck shows its last 10 minutes (`Trails` in
+  `public/js/map.js`), so which road it is on shows without zooming in. `GET /api/trails` gives the start, the live stream
+  the rest. No line across 4 minutes or more without a signal.
 - **Size:** MapLibre is 415 KB compressed, once per phone; the mini app fetches it after its first screen. A view is 50-450 KB
   the first time and nothing after.
 - **Without it:** no file, no WebGL 2 on a real graphics chip, or MapLibre not loading: the map shows OpenStreetMap's

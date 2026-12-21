@@ -1,6 +1,6 @@
 // Leaflet helpers: themed base map, the yard circle, vehicle markers.
 /* global L */
-import { state } from './api.js';
+import { get, state } from './api.js';
 import { esc, icon } from './ui.js';
 import { closePanelOf, placePanel } from './places.js';
 import { addBasemap, canDraw } from './basemap.js';
@@ -283,24 +283,84 @@ function circleHits(c, r, box) {
   return dx * dx + dy * dy < r * r;
 }
 
-/** Keeps one marker per vehicle in sync with state.vehicles. */
+const TRAIL_MS = 10 * 60e3; // as in src/api.js
+const TRAIL_GAP_MS = 4 * 60e3; // no signal this long: the truck's way in between is not known, so no line
+
+/** The road each working truck has just driven, as a line behind it: which street it is on shows without zooming in. */
+class Trails {
+  constructor(map) {
+    this.map = map;
+    this.points = new Map(); // vehicle id -> [[t, lat, lng], …], oldest first
+    this.lines = new Map();
+    map.createPane('trails'); // over the areas, under the names and the trucks (app.css)
+    this.load();
+    // The live stream is back after a break: what was missed is on the server.
+    map.once('unload', state.on('hello', () => { if (Date.now() - this.loadedAt > 5000) this.load(); }));
+  }
+
+  async load() {
+    this.loadedAt = Date.now();
+    let all;
+    try { all = await get('/api/trails'); } catch { return; } // extra: the map works without it
+    if (!this.map.getPane('trails')?.isConnected) return; // left meanwhile
+    for (const [id, pts] of Object.entries(all)) {
+      const newest = pts.at(-1)?.[0] ?? 0;
+      this.points.set(Number(id), [...pts, ...(this.points.get(Number(id)) || []).filter((p) => p[0] > newest)]);
+    }
+    for (const id of this.lines.keys()) this.draw(id);
+  }
+
+  /** The truck is on the map now; its line is drawn while it works. */
+  show(v) {
+    if (v.status !== 'moving' && v.status !== 'idle') { this.hide(v.id); this.points.delete(v.id); return; }
+    const pts = this.points.get(v.id) || [];
+    const t = v.recordTime || Date.now();
+    if (!pts.length || t > pts.at(-1)[0]) pts.push([t, v.lat, v.lng]);
+    this.points.set(v.id, pts);
+    if (!this.lines.has(v.id)) {
+      const line = (className) => L.polyline([], { pane: 'trails', className, interactive: false, smoothFactor: 0.5 }).addTo(this.map);
+      this.lines.set(v.id, [line('trail-edge'), line('trail')]);
+    }
+    this.draw(v.id);
+  }
+
+  draw(id) {
+    const pts = this.points.get(id) || [];
+    while (pts.length && pts[0][0] < Date.now() - TRAIL_MS) pts.shift();
+    const parts = [];
+    pts.forEach((p, i) => {
+      if (!i || p[0] - pts[i - 1][0] > TRAIL_GAP_MS) parts.push([]);
+      parts.at(-1).push([p[1], p[2]]);
+    });
+    for (const l of this.lines.get(id) || []) l.setLatLngs(parts);
+  }
+
+  hide(id) {
+    for (const l of this.lines.get(id) || []) l.remove();
+    this.lines.delete(id);
+  }
+}
+
+/** Keeps one marker per vehicle in sync with state.vehicles. `trails`: with the road each has just driven. */
 export class VehicleLayer {
-  constructor(map, { onClick, filter = () => true } = {}) {
+  constructor(map, { onClick, filter = () => true, trails = false } = {}) {
     this.map = map;
     this.onClick = onClick;
     this.filter = filter;
     this.markers = new Map();
     this.selected = null;
+    this.trails = trails ? new Trails(map) : null;
     map.on('zoomend', () => this.declutter());
   }
 
   sync(ids = null) {
     const list = ids ? ids.map((id) => state.vehicles.get(id)).filter(Boolean) : [...state.vehicles.values()];
-    if (!ids) for (const id of this.markers.keys()) if (!state.vehicles.has(id)) { this.markers.get(id).remove(); this.markers.delete(id); }
+    if (!ids) for (const id of this.markers.keys()) if (!state.vehicles.has(id)) { this.markers.get(id).remove(); this.markers.delete(id); this.trails?.hide(id); }
     for (const v of list) {
       const show = v.lat != null && this.filter(v);
       let m = this.markers.get(v.id);
-      if (!show) { if (m) { m.remove(); this.markers.delete(v.id); } continue; }
+      if (!show) { if (m) { m.remove(); this.markers.delete(v.id); } this.trails?.hide(v.id); continue; }
+      this.trails?.show(v);
       const key = `${v.status}|${Math.round(v.course / 10)}|${v.label}|${v.type}|${this.selected === v.id}`;
       if (!m) {
         m = L.marker([v.lat, v.lng], { icon: L.divIcon({ className: '', html: markerHtml(v, this.selected === v.id), iconSize: [40, 40], iconAnchor: [20, 20] }), zIndexOffset: markerZ(v, this.selected === v.id), keyboard: false });

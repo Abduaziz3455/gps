@@ -32,6 +32,31 @@ test.describe('live map', () => {
     void server;
   });
 
+  test('a working truck has the road it just drove behind it, broken where its signal was lost; a parked one has none', async ({ page, signIn }) => {
+    let ids = [];
+    await page.route(/\/api\/stream/, (r) => r.abort()); // the positions stay as set here, and in view: Leaflet leaves out what is off the map
+    await page.route(/\/api\/vehicles$/, async (r) => {
+      const list = await (await r.fetch()).json();
+      ids = list.slice(0, 2).map((v) => v.id);
+      list.forEach((v, i) => Object.assign(v, { lat: 41.3, lng: 69.3 + i / 1000, status: i ? 'stopped' : 'moving', recordTime: Date.now() }));
+      await r.fulfill({ json: list });
+    });
+    await page.route(/\/api\/trails$/, (r) => {
+      const at = (min, lng) => [Date.now() - min * 60e3, 41.3, lng];
+      return r.fulfill({ json: { [ids[0]]: [at(9, 69.289), at(8.5, 69.291), at(2, 69.295), at(1, 69.297)], [ids[1]]: [at(2, 69.298), at(1, 69.299)] } });
+    });
+    test.info().annotations.push({ type: 'allow-errors' });
+    await signIn('dispatcher');
+    await ready(page);
+    const line = page.locator('.leaflet-trails-pane path.trail');
+    await expect(line).toHaveCount(1);
+    await expect.poll(async () => ((await line.getAttribute('d')).match(/M/g) || []).length, 'two pieces: 6.5 minutes without a signal between them').toBe(2);
+    await page.click('.fchip[data-f=stopped]');
+    await expect(line, 'gone with its truck').toHaveCount(0);
+    await page.click('.fchip[data-f=stopped]');
+    await expect(line).toHaveCount(1);
+  });
+
   test('status filter: list and markers follow; click again clears', async ({ page, signIn }) => {
     await signIn('dispatcher');
     await ready(page);
