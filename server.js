@@ -138,14 +138,21 @@ async function start() {
   const vendorFile = (lib, file) => (lib === 'maplibre' ? file.replace(/\.js$/, '.mjs') : file);
   const version = require('./package.json').version;
 
-  // The mini app's page with its files' version in it. In development the files change under a running server.
+  // The site's and the mini app's page, with their files' version in it. In development the files change under a running server.
   const maplibreVersion = require('maplibre-gl/package.json').version; // its files are too big to read on every page view
-  const readMiniApp = () => {
+  const readPages = () => {
     const v = filesVersion([path.join(publicDir, 'css'), path.join(publicDir, 'js'), vendor.leaflet], maplibreVersion);
-    return { version: v, html: fs.readFileSync(path.join(publicDir, 'tg', 'index.html'), 'utf8').replaceAll('{{v}}', v) };
+    const page = (...file) => fs.readFileSync(path.join(publicDir, ...file), 'utf8').replaceAll('{{v}}', v);
+    return { version: v, site: page('index.html'), miniApp: page('tg', 'index.html') };
   };
-  const miniApp = cfg.env === 'production' ? readMiniApp() : null;
-  const miniAppPage = () => miniApp || readMiniApp();
+  const ready = cfg.env === 'production' ? readPages() : null;
+  const pages = () => ready || readPages();
+  const sendPage = (req, res, html) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Content-Length', Buffer.byteLength(html));
+    res.end(req.method === 'HEAD' ? undefined : html);
+  };
 
   const badRequest = (res) => { res.statusCode = 400; res.end('Bad request'); };
   const handle = async (req, res) => {
@@ -166,17 +173,15 @@ async function start() {
     // The Telegram mini app (docs/telegram-mini-app-plan.md): its own page, with Telegram's script allowed.
     if (url.pathname === '/tg') { res.statusCode = 301; res.setHeader('Location', `/tg/${url.search}`); return res.end(); }
     if (url.pathname === '/tg/' || url.pathname === '/tg/index.html') {
-      const page = miniAppPage();
       res.setHeader('Content-Security-Policy', CSP_MINI_APP);
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache');
-      return res.end(req.method === 'HEAD' ? undefined : page.html);
+      return sendPage(req, res, pages().miniApp);
     }
-    // Its files, at an address that changes with their content: a phone keeps them for good, and never mixes the files
-    // of two versions (Cloudflare has browsers keep /js/ and /css/ for 4 hours, whatever we ask).
-    const filed = /^\/tg\/v\/([0-9a-f]+)\/(css|js|vendor\/(?:leaflet|maplibre|maplibre-leaflet))\/([\w./-]+)$/.exec(url.pathname);
+    // Both pages' files, at an address that changes with their content: a browser keeps them for good, shows an update at
+    // the next page load, and never mixes the files of two versions (Cloudflare has browsers keep /js/ and /css/ for
+    // 4 hours, whatever we ask: on 21 Dec 2026 the site showed the old map with the new labels).
+    const filed = /^(?:\/tg)?\/v\/([0-9a-f]+)\/(css|js|vendor\/(?:leaflet|maplibre|maplibre-leaflet))\/([\w./-]+)$/.exec(url.pathname);
     if (filed) {
-      const cache = filed[1] === miniAppPage().version ? 'public, max-age=31536000, immutable' : 'no-store'; // a page open since before an update
+      const cache = filed[1] === pages().version ? 'public, max-age=31536000, immutable' : 'no-store'; // a page open since before an update
       const name = filed[2].startsWith('vendor/') ? filed[2].slice('vendor/'.length) : null;
       if (serveFile(req, res, name ? vendor[name] : path.join(publicDir, filed[2]), name ? vendorFile(name, filed[3]) : filed[3], { cache })) return;
       res.statusCode = 404;
@@ -190,7 +195,7 @@ async function start() {
       if (serveFile(req, res, publicDir, rel, { cache })) return;
       if (path.extname(rel)) { res.statusCode = 404; return res.end('Not found'); }
     }
-    serveFile(req, res, publicDir, 'index.html', { cache: 'no-cache' });
+    sendPage(req, res, pages().site);
   };
   // A request must never be able to take the process down: nothing may escape as an unhandled rejection.
   const server = http.createServer((req, res) => {

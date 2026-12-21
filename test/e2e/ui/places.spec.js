@@ -122,7 +122,7 @@ test.describe('marking', () => {
   test('stops in the yard cannot be marked', async ({ page, signIn }) => {
     await signIn('owner', `transport/${FLEET.fuel}?day=${yesterday()}`);
     const n = await page.evaluate(async ({ id, day }) => {
-      const { inYard } = await import('/js/places.js');
+      const { inYard } = await import(new URL('places.js', document.querySelector('script[type=module]').src).href);
       const r = await fetch(`/api/vehicles/${id}/track?day=${day}`).then((x) => x.json());
       return r.stops.findIndex((s) => inYard(s.lat, s.lng));
     }, { id: FLEET.fuel, day: yesterday() });

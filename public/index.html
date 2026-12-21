@@ -11,9 +11,10 @@
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css" />
-  <link rel="stylesheet" href="/css/app.css?v=2.0.0" />
-  <script src="/js/theme.js"></script>
+  <!-- {{v}}: the version of the files, put in by the server (server.js), so an update shows at the next page load -->
+  <link rel="stylesheet" href="/v/{{v}}/vendor/leaflet/leaflet.css" />
+  <link rel="stylesheet" href="/v/{{v}}/css/app.css" />
+  <script src="/v/{{v}}/js/theme.js"></script>
 </head>
 <body>
   <div id="boot" class="boot"><div class="spinner" aria-hidden="true"></div><span>Yuklanmoqda…</span></div>
@@ -94,7 +95,7 @@
   <div id="toasts" class="toasts" aria-live="polite"></div>
   <div id="modalRoot"></div>
 
-  <script src="/vendor/leaflet/leaflet.js"></script>
-  <script type="module" src="/js/main.js?v=2.0.0"></script>
+  <script src="/v/{{v}}/vendor/leaflet/leaflet.js"></script>
+  <script type="module" src="/v/{{v}}/js/main.js"></script>
 </body>
 </html>

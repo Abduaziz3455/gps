@@ -255,7 +255,7 @@ test.describe('losing the connection', () => {
     await s.start();
     await expect(page.locator('#sysBanner')).toBeHidden({ timeout: 45_000 });
     await expect(page.locator('#healthBox .dot.bad')).toHaveCount(0);
-    const stamp = async () => page.evaluate(async () => { const { state } = await import('/js/api.js'); return Math.max(...[...state.vehicles.values()].map((v) => v.recordTime || 0)); });
+    const stamp = async () => page.evaluate(async () => { const { state } = await import(new URL('api.js', document.querySelector('script[type=module]').src).href); return Math.max(...[...state.vehicles.values()].map((v) => v.recordTime || 0)); });
     const t0 = await stamp();
     await expect.poll(stamp, { timeout: 30_000, message: 'live data flows again' }).toBeGreaterThan(t0);
   });

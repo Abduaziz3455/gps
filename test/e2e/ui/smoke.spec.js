@@ -28,7 +28,7 @@ test('every section opens without an error', async ({ page, signIn }) => {
 test('live stream connects and delivers', async ({ page, signIn }) => {
   await signIn('owner');
   await expect(page.locator('#healthBox .dot.bad')).toHaveCount(0);
-  const stamp = async () => page.evaluate(async () => { const { state } = await import('/js/api.js'); return Math.max(...[...state.vehicles.values()].map((v) => v.recordTime || 0)); });
+  const stamp = async () => page.evaluate(async () => { const { state } = await import(new URL('api.js', document.querySelector('script[type=module]').src).href); return Math.max(...[...state.vehicles.values()].map((v) => v.recordTime || 0)); });
   const t0 = await stamp();
   await expect.poll(stamp, { timeout: 30_000 }).toBeGreaterThan(t0);
 });

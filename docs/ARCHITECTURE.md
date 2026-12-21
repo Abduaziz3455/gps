@@ -598,6 +598,12 @@ borders. The data is OpenStreetMap's, free and without a key; nothing is asked o
   pictures through `src/tiles.js`, as before Dec 2026. Removing the file switches everybody back at their next opening.
   The pictures in Telegram alerts (`src/trackmap.js`) always use those.
 
+### An update shows at the next page load
+
+The site's page names its files under `/v/<version>/` in the same way as the mini app's (`readPages` in `server.js`), since
+21 Dec 2026: before, browsers kept `/js/` for 4 hours, and one showed the old map with the new labels. The plain
+addresses (`/js/main.js`) still work, for pages opened before that. A page left open keeps its old files until it is loaded again.
+
 ### Map tiles must not hold up the GPS polls
 
 On 5 Nov 2026 live GPS stopped for 12 minutes while the map was in heavy use, although GoGPS and our internet were

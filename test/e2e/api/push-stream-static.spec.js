@@ -278,6 +278,22 @@ test.describe('static files', () => {
     expect(r.text).toBe('');
   });
 
+  test("the page's own files are kept for good, at an address that changes with them", async ({ anon }) => {
+    const html = (await anon.get('/')).text;
+    expect(html).not.toContain('{{');
+    const files = [...html.matchAll(/(?:src|href)="(\/[^"]+\.(?:js|css))"/g)].map((m) => m[1]);
+    expect(files).toHaveLength(5);
+    for (const f of files) {
+      expect(f).toMatch(/^\/v\/[0-9a-f]{12}\//);
+      const r = await anon.get(f);
+      expect([r.status, r.headers.get('cache-control')], f).toEqual([200, 'public, max-age=31536000, immutable']);
+      const old = await anon.get(f.replace(/^\/v\/[0-9a-f]+\//, '/v/000000000000/'));
+      expect([old.status, old.headers.get('cache-control')], 'a page open since before an update still gets its files, not kept').toEqual([200, 'no-store']);
+    }
+    expect((await anon.get('/some/deep/path')).text).toBe(html);
+    expect((await anon.get('/v/000000000000/js/nope.js')).status).toBe(404);
+  });
+
   test('HEAD works; other methods on pages: 405', async ({ anon }) => {
     const h = await anon.call('HEAD', '/css/app.css');
     expect(h.status).toBe(200);
