@@ -238,13 +238,13 @@ CREATE TABLE IF NOT EXISTS tg_recipients (     -- Telegram chats added with bot 
   title    TEXT NOT NULL,
   added_at INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS tg_map_groups (     -- groups whose members may open the mini app's map, and nothing else (/xarita)
+CREATE TABLE IF NOT EXISTS tg_map_groups (     -- groups whose members may open the mini app with no account: the map alone (/xarita) or all of it (/ilova)
   chat_id    TEXT PRIMARY KEY,
   title      TEXT NOT NULL,
   message_id INTEGER,                        -- the pinned message with the map button
   added_at   INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS map_sessions (      -- a map group member in the mini app: the map only, no user account
+CREATE TABLE IF NOT EXISTS map_sessions (      -- a member of such a group in the mini app, no user account
   token_hash TEXT PRIMARY KEY,
   tg_id      TEXT NOT NULL,
   chat_id    TEXT NOT NULL,                  -- the map group that let them in
@@ -271,6 +271,15 @@ const ADDED_COLUMNS = {
   },
   sessions: {
     via: 'TEXT',             // NULL: the login form. telegram: the mini app (ends when Telegram is unlinked)
+  },
+  tg_map_groups: {
+    access: "TEXT NOT NULL DEFAULT 'map'", // map: the live map alone (/xarita). full: everything a dispatcher sees (/ilova)
+  },
+  map_sessions: {
+    name: 'TEXT',            // the member's name in Telegram: who marked an alert as seen
+  },
+  alerts: {
+    acked_name: 'TEXT',      // who marked it as seen, when it was a group member without an account (acked_by is NULL)
   },
   vehicles: {
     camera_only: 'INTEGER NOT NULL DEFAULT 0', // 1: our truck with no GPS tracker, known by its plate alone

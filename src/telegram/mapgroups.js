@@ -1,12 +1,13 @@
 'use strict';
 /**
- * Map groups: Telegram groups whose members may open the mini app's map without a site account (/xarita). They get
- * nothing else: no gate alerts, reports or outage notices (those go to the alert groups, src/telegram/recipients.js),
- * and in the mini app only the live map, without the day's figures or the passes.
+ * Groups whose members may open the mini app without a site account. `access` says how much of it:
+ *   map  (/xarita)  the live map alone, without the day's figures or the passes;
+ *   full (/ilova)   what a dispatcher sees and does there: passes with photos, alerts, reports.
+ * This is apart from who is sent gate alerts, reports and outage notices (src/telegram/recipients.js).
  *
  * Membership is Telegram's: whoever is in the group now. A mini app opened from a t.me link doesn't say which chat it
- * came from, so it is asked of each map group with getChatMember, which Telegram promises only to a bot that is an
- * administrator there. The bot is one anyway: it pins the map button.
+ * came from, so it is asked of each of these groups with getChatMember, which Telegram promises only to a bot that is an
+ * administrator there. The bot should be one anyway: it pins the button.
  */
 const { escape } = require('./format');
 
@@ -21,17 +22,18 @@ class MapGroups {
     this.cache = new Map(); // telegram user id -> {chatId|null, until}
   }
 
-  list() { return this.h.all('SELECT chat_id, title, message_id FROM tg_map_groups ORDER BY added_at'); }
+  list() { return this.h.all('SELECT chat_id, title, message_id, access FROM tg_map_groups ORDER BY added_at'); }
 
   has(chatId) { return !!this.h.get('SELECT 1 FROM tg_map_groups WHERE chat_id = ?', String(chatId)); }
 
-  add(chatId, title, now = Date.now()) {
-    this.h.run(`INSERT INTO tg_map_groups (chat_id, title, added_at) VALUES (?, ?, ?)
-      ON CONFLICT(chat_id) DO UPDATE SET title = excluded.title`, String(chatId), title, now);
+  /** `access`: map | full. Writing the other command changes it, for the sessions already open too (src/auth.js). */
+  add(chatId, title, access = 'map', now = Date.now()) {
+    this.h.run(`INSERT INTO tg_map_groups (chat_id, title, access, added_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(chat_id) DO UPDATE SET title = excluded.title, access = excluded.access`, String(chatId), title, access, now);
     this.cache.clear();
   }
 
-  /** The group no longer has the map: its members' sessions end with it. */
+  /** The group's members may no longer open the app: its members' sessions end with it. */
   remove(chatId) {
     const id = String(chatId);
     const gone = this.h.tx(() => {
@@ -52,7 +54,7 @@ class MapGroups {
   }
 
   /**
-   * The map group this Telegram user is in, or null. Remembered for a minute: the mini app asks again each time it
+   * The group that lets this Telegram user in, or null; one with full access before one with the map alone. Remembered for a minute: the mini app asks again each time it
    * opens and every hour while open.
    */
   async memberOf(tgId, now = Date.now()) {
@@ -60,7 +62,8 @@ class MapGroups {
     const hit = this.cache.get(key);
     if (hit && hit.until > now) return hit.chatId;
     let found = null;
-    for (const g of this.list()) {
+    const groups = this.list();
+    for (const g of [...groups.filter((x) => x.access === 'full'), ...groups.filter((x) => x.access !== 'full')]) {
       const chat = await this.isMember(g.chat_id, key);
       if (chat) { found = chat; break; }
     }
@@ -87,14 +90,16 @@ class MapGroups {
   }
 
   /**
-   * Posts the map button in the group and pins it, replacing the one pinned before. Returns what to tell the admin
+   * Posts the button that opens the app in the group and pins it, replacing the one pinned before. Returns what to tell the admin
    * when pinning wasn't allowed, or null.
    */
-  async post(chatId, link) {
+  async post(chatId, link, { full = false } = {}) {
     const id = String(chatId);
     const old = this.h.get('SELECT message_id FROM tg_map_groups WHERE chat_id = ?', id)?.message_id;
-    const text = "🗺 <b>Mashinalar xaritasi</b>\n\nHamma mashinalar hozir qayerda: harakatda, turibdi yoki aloqasiz. Xarita har 10 soniyada yangilanadi.\n\nPastdagi tugmani bosing. Faqat Telegram ilovasida ochiladi (telefon yoki kompyuter).";
-    const msg = await this.tg.sendText(text, id, { reply_markup: { inline_keyboard: [[{ text: '🗺 Xaritani ochish', url: link }]] } });
+    const text = full
+      ? "📱 <b>TBB Dispatcher</b>\n\nXarita, darvoza, ogohlantirishlar va hisobot bitta ilovada. Guruh a'zolari login va parolsiz kiradi.\n\nPastdagi tugmani bosing. Faqat Telegram ilovasida ochiladi (telefon yoki kompyuter)."
+      : "🗺 <b>Mashinalar xaritasi</b>\n\nHamma mashinalar hozir qayerda: harakatda, turibdi yoki aloqasiz. Xarita har 10 soniyada yangilanadi.\n\nPastdagi tugmani bosing. Faqat Telegram ilovasida ochiladi (telefon yoki kompyuter).";
+    const msg = await this.tg.sendText(text, id, { reply_markup: { inline_keyboard: [[{ text: full ? '📱 Ilovani ochish' : '🗺 Xaritani ochish', url: link }]] } });
     this.h.run('UPDATE tg_map_groups SET message_id = ? WHERE chat_id = ?', msg.message_id, id);
     if (old) await this.tg.call('unpinChatMessage', { chat_id: id, message_id: old }).catch(() => {});
     try {
@@ -102,11 +107,11 @@ class MapGroups {
       return null;
     } catch (e) {
       this.log.warn?.(`map group ${id}: pin failed: ${e.message}`);
-      return "⚠️ Xabarni qadab bo'lmadi: botni guruh administratori qiling (xabarlarni qadash va a'zolarni ko'rish huquqi bilan), keyin /xarita ni qayta yozing.";
+      return "⚠️ Xabarni qadab bo'lmadi: botni guruh administratori qiling (xabarlarni qadash va a'zolarni ko'rish huquqi bilan), keyin buyruqni qayta yozing.";
     }
   }
 
-  /** The pinned button goes when the group loses the map. Best effort: the bot may already be out of the group. */
+  /** The pinned button goes when the group loses the app. Best effort: the bot may already be out of the group. */
   async unpin(chatId, messageId) {
     if (!messageId) return;
     await this.tg.call('unpinChatMessage', { chat_id: String(chatId), message_id: messageId }).catch(() => {});
@@ -116,7 +121,8 @@ class MapGroups {
   text() {
     const rows = this.list();
     if (!rows.length) return '';
-    return [`🗺 <b>Faqat xarita — ${rows.length} ta guruh</b>`, ...rows.map((r) => `👥 ${escape(r.title)} — <code>${escape(r.chat_id)}</code>`)].join('\n');
+    const part = (head, list) => (list.length ? [`${head} — ${list.length} ta guruh</b>`, ...list.map((r) => `👥 ${escape(r.title)} — <code>${escape(r.chat_id)}</code>`)].join('\n') : '');
+    return [part("📱 <b>Butun ilova, loginsiz", rows.filter((r) => r.access === 'full')), part('🗺 <b>Faqat xarita', rows.filter((r) => r.access !== 'full'))].filter(Boolean).join('\n\n');
   }
 }
 

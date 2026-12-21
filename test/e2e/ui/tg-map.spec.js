@@ -89,6 +89,28 @@ test('someone not in the group gets the login form, not the map', async ({ page,
   await expect(page.locator('#app')).toBeHidden();
 });
 
+test('a group with /ilova: its members get the whole app without a login', async ({ page, context, server, tgApi }) => {
+  tgApi.say('/ilova', { user: 100, chat: GROUP, type: 'supergroup', title: 'Hammasi' });
+  await expect.poll(() => tgApi.sent('sendMessage').some((c) => /Ilovani ochish/.test(c.fields.reply_markup || '')), { timeout: 20_000 }).toBe(true);
+  try {
+    await open(page, context, server, MEMBER, '');
+    await expect(page.locator('.tg-fleet')).toBeVisible();
+    await expect(page.locator('#link')).toBeHidden();
+    await expect(page.locator('#tabbar a')).toHaveCount(4);
+    await page.locator('#tabbar a[data-path="darvoza"]').click();
+    await expect(page.locator('.tg-ev').first()).toBeVisible();
+    await page.locator('#tabbar a[data-path="hisobot"]').click();
+    await expect(page.locator('.tg-tiles .tg-tile').first()).toBeVisible();
+    await page.evaluate(() => window.__tgSettings());
+    await expect(page.locator('[data-login]')).toBeVisible();
+    await expect(page.locator('[data-unlink], [data-site]')).toHaveCount(0);
+  } finally {
+    const n = tgApi.sent('pinChatMessage').length;
+    tgApi.say('/xarita', { user: 100, chat: GROUP, type: 'supergroup', title: 'Xarita' });
+    await expect.poll(() => tgApi.sent('pinChatMessage').length, { timeout: 20_000 }).toBeGreaterThan(n);
+  }
+});
+
 test('a member with a site account signs in from the map and gets the whole app', async ({ page, context, server }) => {
   await open(page, context, server, MEMBER, '');
   await expect(page.locator('#app')).toBeVisible();

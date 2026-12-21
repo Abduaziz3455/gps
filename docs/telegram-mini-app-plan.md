@@ -153,3 +153,10 @@ with Telegram's data, so someone who left the group loses the map within the hou
 (positions, vehicles and places events only). A linked account always gets the full app instead.
 
 `/uzish` in the group, or removing the bot from it, takes the map away and ends its members' sessions.
+
+**The whole app for a group (added 2026-12-21).** `/ilova` in a group, written by an admin, gives its members everything a
+dispatcher sees and does in the mini app, with no login (`tg_map_groups.access = 'full'`; `/xarita` sets it back to the
+map alone). They get the same one-hour session, but the server treats it as a dispatcher without an account: `req.user`
+has `id: null` and `group: true`. An alert they mark as seen carries their Telegram name (`alerts.acked_name`). What needs
+an account stays closed (password, unlinking, browser notifications), and so does everything of the owner's. A user the
+owner disabled does not get back in through a group. Someone in several groups gets the most any of them gives.

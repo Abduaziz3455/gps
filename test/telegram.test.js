@@ -993,12 +993,37 @@ test('map groups: /xarita pins the map in a group that gets no alerts; members o
   await say('/uzish', 100, -100900);
   assert.ok(!mapGroups.has('-100900'));
   assert.equal(api.sent('deleteMessage').at(-1).fields.chat_id, '-100900');
-  assert.match(api.sent('sendMessage').filter((c) => c.fields.chat_id === '-100900').at(-1).fields.text, /xaritani endi ocha olmaydi/);
+  assert.match(api.sent('sendMessage').filter((c) => c.fields.chat_id === '-100900').at(-1).fields.text, /ilovani endi loginsiz ocha olmaydi/);
   assert.equal(await r.telegram.mapAccess('7'), null);
 
   // The bot removed from a map group: the map goes too.
   await bot.membership({ chat: { id: -901, type: 'supergroup', title: 'B' }, new_chat_member: { status: 'kicked' } });
   assert.equal(mapGroups.list().length, 0);
+});
+
+test('/ilova: the whole app for a group; /xarita afterwards takes it back to the map; full access is asked first', async () => {
+  const { MapGroups } = require('../src/telegram/mapgroups');
+  const { open, helpers } = require('../src/db');
+  const { Auth } = require('../src/auth');
+  const h = helpers(open(':memory:'));
+  const sent = [];
+  const groups = new MapGroups({ h, tg: { getChatMember: async () => ({ status: 'member' }), sendText: async (text, chat, extra) => { sent.push([text, extra]); return { message_id: 5 }; }, call: async () => ({}) }, log: {} });
+  const { registerCommands } = require('../src/telegram/commands');
+  const cmds = {};
+  const bot = { command(c) { cmds[c.name] = c; return bot; } };
+  registerCommands(bot, { h, tg: {}, mapGroups: groups, reports: {}, recipients: { groups: () => [] }, miniApp: { url: 'u', link: (p) => `https://t.me/b?startapp${p ? `=${p}` : ''}` } });
+  const chat = { id: -5, type: 'supergroup', title: 'Hammasi' };
+  assert.ok(!cmds.ilova.access, 'admins only, like /ulash');
+  groups.add(-1, 'Xarita');
+  assert.equal(await cmds.ilova.run({ chat }), null);
+  assert.match(sent[0][0], /login va parolsiz/);
+  assert.equal(await groups.memberOf(7), '-5', 'in both groups: the one with more');
+  assert.match(groups.text(), /Butun ilova, loginsiz — 1 ta guruh[\s\S]*Faqat xarita — 1 ta guruh/);
+  const auth = new Auth({ h, config: { sessionDays: 1 } });
+  const { token } = auth.startViewer('7', '-5', { name: 'Ali' });
+  assert.deepEqual(auth.viewer(token).user, { id: null, username: '', name: 'Ali', role: 'dispatcher', group: true });
+  await cmds.xarita.run({ chat });
+  assert.equal(auth.viewer(token).user, null, 'the open session has the map alone now');
 });
 
 test('map groups: without the mini app there is no /xarita and no map access', async (t) => {

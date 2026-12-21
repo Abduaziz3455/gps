@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 
 const ROLES = ['owner', 'dispatcher'];
 const COOKIE = 'tbb_session';
-const MAP_COOKIE = 'tbb_map'; // a map group member's session in the mini app (src/telegram/mapgroups.js)
+const MAP_COOKIE = 'tbb_map'; // a group member's session in the mini app (src/telegram/mapgroups.js)
 const VIEWER_MS = 3600e3;
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 };
 
@@ -216,26 +216,32 @@ class Auth {
     return this.user(userId);
   }
 
-  // --- map viewers: a member of a map group (/xarita) sees the map in the mini app, with no account ---------------
+  // --- group members: they open the mini app with no account, the map alone (/xarita) or all of it (/ilova) ---------
 
   /**
    * An hour at a time: when it ends the mini app asks again with Telegram's data, and the membership is checked again.
-   * Someone who left the group loses the map within the hour.
+   * Someone who left the group loses the app within the hour.
    */
-  startViewer(tgId, chatId, now = Date.now()) {
+  startViewer(tgId, chatId, { name = '', now = Date.now() } = {}) {
     const token = crypto.randomBytes(32).toString('base64url');
     const expires = now + VIEWER_MS;
-    this.h.run('INSERT INTO map_sessions (token_hash, tg_id, chat_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)', sha256(token), String(tgId), String(chatId), now, expires);
+    this.h.run('INSERT INTO map_sessions (token_hash, tg_id, chat_id, created_at, expires_at, name) VALUES (?, ?, ?, ?, ?, ?)', sha256(token), String(tgId), String(chatId), now, expires, String(name).slice(0, 80));
     this.h.run('DELETE FROM map_sessions WHERE expires_at < ?', now);
     return { token, expires };
   }
 
-  /** {tgId, chatId} while the session lasts and its group still has the map; otherwise null. */
+  /**
+   * {tgId, chatId, user} while the session lasts and its group is still on the list; otherwise null. `user`: in a group
+   * with full access, a dispatcher without an account (`id` null, `group` true); null where the group has the map alone.
+   * Read from the group each time, so changing its access changes the open sessions too.
+   */
   viewer(token, now = Date.now()) {
     if (!token) return null;
-    const s = this.h.get(`SELECT m.tg_id, m.chat_id, m.expires_at FROM map_sessions m JOIN tg_map_groups g ON g.chat_id = m.chat_id
+    const s = this.h.get(`SELECT m.tg_id, m.chat_id, m.expires_at, m.name, g.access FROM map_sessions m JOIN tg_map_groups g ON g.chat_id = m.chat_id
       WHERE m.token_hash = ?`, sha256(token));
-    return s && s.expires_at >= now ? { tgId: s.tg_id, chatId: s.chat_id } : null;
+    if (!s || s.expires_at < now) return null;
+    const user = s.access === 'full' ? { id: null, username: '', name: s.name || "Guruh a'zosi", role: 'dispatcher', group: true } : null;
+    return { tgId: s.tg_id, chatId: s.chat_id, user };
   }
 
   endViewer(token) {

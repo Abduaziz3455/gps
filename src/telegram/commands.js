@@ -57,6 +57,18 @@ function recipientsText(recipients, mapGroups = null) {
 /** /ulash, /uzish, /qoshish: who gets the alerts. */
 function manage({ recipients, mapGroups, tg, miniApp }) {
   const isGroup = (chat) => chat.type === 'group' || chat.type === 'supergroup';
+  /** Lets the group's members into the mini app without an account: the map alone, or all of it. */
+  async function openTo(chat, access) {
+    const full = access === 'full';
+    if (!miniApp) return "Ilova yoqilmagan (TELEGRAM_MINI_APP): uni guruhga ochib bo'lmaydi.";
+    if (!isGroup(chat)) return `Botni guruhga qo'shing, uni administrator qiling va /${full ? 'ilova' : 'xarita'} ni o'sha guruhda yozing: guruh a'zolari ${full ? 'butun ilovani loginsiz' : 'xaritani'} ocha oladi.`;
+    const link = miniApp.link(full ? '' : 'm');
+    if (!link) return "Bot hali ishga tushmoqda, bir daqiqadan keyin qayta yozing.";
+    mapGroups.add(chat.id, chat.title || '', access);
+    const problem = await mapGroups.post(chat.id, link, { full });
+    if (problem) return problem;
+    return !full && recipients.groups().includes(String(chat.id)) ? '✅ Xarita qadaldi. Eslatma: bu guruh kamera xabarlarini ham oladi (/ulash).' : null;
+  }
   return {
     async ulash({ chat, bot }) {
       if (!isGroup(chat)) return "Guruhni ulash uchun botni guruhga qo'shing va /ulash ni o'sha guruhda yozing.";
@@ -65,16 +77,10 @@ function manage({ recipients, mapGroups, tg, miniApp }) {
       return `✅ <b>${escape(chat.title || '')}</b> guruhi ulandi. Mashina kirib-chiqishi haqidagi xabarlar va kunlik hisobot shu yerga keladi.\nGuruhda hamma /bugun, /kecha va /hovli dan foydalana oladi.`;
     },
     /** /xarita in a group: its members may open the map (only the map), and the button is pinned there. */
-    async xarita({ chat }) {
-      if (!miniApp) return "Ilova yoqilmagan (TELEGRAM_MINI_APP): xaritani guruhga ochib bo'lmaydi.";
-      if (!isGroup(chat)) return "Botni guruhga qo'shing, uni administrator qiling va /xarita ni o'sha guruhda yozing: guruh a'zolari xaritani ocha oladi.";
-      const link = miniApp.link('m');
-      if (!link) return "Bot hali ishga tushmoqda, bir daqiqadan keyin qayta yozing.";
-      mapGroups.add(chat.id, chat.title || '');
-      const problem = await mapGroups.post(chat.id, link);
-      if (problem) return problem;
-      return recipients.groups().includes(String(chat.id)) ? '✅ Xarita qadaldi. Eslatma: bu guruh kamera xabarlarini ham oladi (/ulash).' : null;
-    },
+    xarita: ({ chat }) => openTo(chat, 'map'),
+    /** /ilova in a group: its members open the whole app as dispatchers, with no login. */
+    ilova: ({ chat }) => openTo(chat, 'full'),
+
     async uzish({ args, chat, bot }) {
       const target = args[0] ?? (isGroup(chat) ? String(chat.id) : null);
       if (target === null) return 'Kimni olib tashlash kerak? /uzish ID (guruhda esa shunchaki /uzish).';
@@ -83,9 +89,9 @@ function manage({ recipients, mapGroups, tg, miniApp }) {
       if (mapGone) await mapGroups.unpin(target, pinned.message_id);
       if (recipients.remove(target)) {
         if (String(target).startsWith('-')) await bot.groupMenu(target, false);
-        return `🔕 <code>${escape(target)}</code> ga xabar yuborish to'xtatildi.${mapGone ? " Xarita ham o'chirildi." : ''}`;
+        return `🔕 <code>${escape(target)}</code> ga xabar yuborish to'xtatildi.${mapGone ? " Ilova ham yopildi." : ''}`;
       }
-      if (mapGone) return `🗺 <code>${escape(target)}</code> guruhi a'zolari xaritani endi ocha olmaydi.`;
+      if (mapGone) return `📱 <code>${escape(target)}</code> guruhi a'zolari ilovani endi loginsiz ocha olmaydi.`;
       if (recipients.isConfigured(target)) return 'Bu chat .env faylidagi TELEGRAM_CHAT_IDS da yozilgan: o\'sha yerdan olib tashlang.';
       return "Bu chat ro'yxatda yo'q. /oluvchilar";
     },
@@ -110,14 +116,14 @@ function manage({ recipients, mapGroups, tg, miniApp }) {
 function appAnswer(miniApp, isPrivate) {
   const button = isPrivate ? { text: '📱 Ochish', web_app: { url: miniApp.url } } : { text: '📱 Ochish', url: miniApp.link('') };
   if (!button.url && !button.web_app) return "Ilova hali tayyor emas, birozdan keyin qayta urinib ko'ring.";
-  return { text: "📱 <b>TBB Dispatcher</b>: xarita, darvoza, ogohlantirishlar va hisobot. Birinchi marta saytdagi login va parol bilan kirasiz.", keyboard: [[button]] };
+  return { text: "📱 <b>TBB Dispatcher</b>: xarita, darvoza, ogohlantirishlar va hisobot. Ilova ochib berilgan guruh a'zolari darhol kiradi, boshqalar birinchi marta saytdagi login va parol bilan.", keyboard: [[button]] };
 }
 
 function registerCommands(bot, ctx) {
   const { reports, recipients, miniApp } = ctx;
   const m = manage(ctx);
   const help = miniApp ? HELP.replace('ℹ️ /holat — tizim holati', 'ℹ️ /holat — tizim holati\n📱 /app — ilovani ochish')
-    .replace("/uzish ID — foydalanuvchini olib tashlash", "/uzish ID — foydalanuvchini olib tashlash\n/xarita — guruhda yozing: a'zolar faqat xaritani ko'radi, xabarlar kelmaydi (bot guruh administratori bo'lsin)") : HELP;
+    .replace("/uzish ID — foydalanuvchini olib tashlash", "/uzish ID — foydalanuvchini olib tashlash\n/ilova — guruhda yozing: a'zolar butun ilovani dispetcher kabi, loginsiz ochadi (bot guruh administratori bo'lsin)\n/xarita — guruhda yozing: a'zolar faqat xaritani ko'radi, xabarlar kelmaydi (bot guruh administratori bo'lsin)") : HELP;
   const today = () => T.today();
   bot
     .command({ name: 'bugun', access: 'group', slow: true, aliases: ['today'], description: "📊 Bugungi hisobot: km, yoqilg'i, reyslar", run: () => reports.daily(today()) })
@@ -136,7 +142,7 @@ function registerCommands(bot, ctx) {
       : `🆔 Sizning Telegram ID raqamingiz: <code>${user}</code>\n\nMashina kirib-chiqishi haqida xabar olish uchun shu raqamni administratorga yuboring.`) })
     .command({ name: 'start', access: 'public', hidden: true, run: ({ user, isAdmin }) => (isAdmin ? help
       : `🆔 Sizning Telegram ID raqamingiz: <code>${user}</code>\n\nMashina kirib-chiqishi haqida xabar olish uchun shu raqamni administratorga yuboring.`) });
-  if (miniApp) bot.command({ name: 'xarita', run: m.xarita });
+  if (miniApp) bot.command({ name: 'xarita', run: m.xarita }).command({ name: 'ilova', run: m.ilova });
   if (miniApp) bot.command({ name: 'app', access: 'any', description: '📱 Ilovani ochish', run: ({ isPrivate }) => appAnswer(miniApp, isPrivate) });
 }
 

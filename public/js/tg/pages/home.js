@@ -54,7 +54,7 @@ export default {
           <div class="tg-list">${events.map((ev) => eventRow(ev))}</div>
         </section>` : ''}
         ${offer ? html`<div class="tg-offer"><button type="button" data-home>${icon('download')} Telefon ekraniga qo'shish</button><button class="icon-btn" type="button" data-no aria-label="Kerak emas">${icon('close')}</button></div>` : ''}
-        <button id="userBtn" class="tg-quiet" type="button">Hisob va to'liq sayt</button>`);
+        <button id="userBtn" class="tg-quiet" type="button">${state.me.user.group ? 'Hisob' : "Hisob va to'liq sayt"}</button>`);
     };
 
     const load = async () => {

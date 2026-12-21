@@ -360,3 +360,51 @@ test('Telegram mini app: a map group member without an account gets the live map
   assert.deepEqual([linked.data.linked, linked.data.viewer], [true, undefined]);
   assert.ok(owner);
 });
+
+test('Telegram mini app: a member of a group with full access is a dispatcher without an account', async (t) => {
+  const { sign } = require('../src/telegram/webapp');
+  const TOKEN = '123456:TEST-token';
+  const members = new Map([['222', '-900']]);
+  const { srv, call, login, h } = await server({ telegramToken: TOKEN, telegram: { mapAccess: async (id) => members.get(id) || null, summary: () => ({}) } });
+  t.after(() => srv.close());
+  h.run("INSERT INTO tg_map_groups (chat_id, title, access, added_at) VALUES ('-900', 'Hammasi', 'full', 0)");
+  h.run("INSERT INTO alerts (id, key, type, severity, t, title, body) VALUES (1, 'a', 'x', 'info', 1, 'Bir', ''), (2, 'b', 'x', 'info', 2, 'Ikki', '')");
+  const open = (id, cookie) => call('/api/auth/telegram', { method: 'POST', body: { initData: sign({ auth_date: Math.floor(Date.now() / 1000), user: { id, first_name: 'Ali' } }, TOKEN), screen: true }, cookie });
+  const cookieOf = (r) => r.cookies.find((c) => c.startsWith('tbb_map=')) || '';
+
+  assert.equal((await open(333)).data.linked, false, 'not in the group: the login form');
+  const r = await open(222);
+  assert.deepEqual([r.data.linked, r.data.viewer, r.data.user.role, r.data.user.name], [true, undefined, 'dispatcher', 'Ali']);
+  assert.ok(r.data.screen.today && r.data.screen.alerts.length === 2);
+  const cookie = cookieOf(r);
+  for (const path of ['/api/me', '/api/gate-events', '/api/alerts', '/api/today', '/api/yard', '/api/trips', '/api/vehicles/1/days', `/api/reports/vehicles?from=${T.today()}&to=${T.today()}`]) {
+    assert.equal((await call(path, { cookie })).status, 200, path);
+  }
+  assert.ok('today' in (await call('/api/vehicles', { cookie })).data[0]);
+
+  // Who marked an alert as seen is their Telegram name.
+  assert.equal((await call('/api/alerts/1/ack', { method: 'POST', body: {}, cookie })).data.ackedBy, 'Ali');
+  assert.equal((await call('/api/alerts/ack-all', { method: 'POST', body: {}, cookie })).data.acked, 1);
+  assert.deepEqual((await call('/api/alerts', { cookie: await login('boss', 'owner-pass-1') })).data.map((a) => a.ackedBy), ['Ali', 'Ali']);
+
+  // The owner's part stays closed, and so does what needs an account.
+  for (const path of ['/api/users', '/api/system', '/api/analytics/overview']) assert.equal((await call(path, { cookie })).status, 403, path);
+  assert.equal((await call('/api/vehicles/1', { method: 'PATCH', body: { name: 'x' }, cookie })).status, 403);
+  assert.equal((await call('/api/me/telegram', { method: 'DELETE', cookie })).status, 403);
+  assert.equal((await call('/api/me/password', { method: 'POST', body: { current: 'x', password: 'yyyyyyyy' }, cookie })).status, 403);
+  assert.equal((await call('/api/push/subscribe', { method: 'POST', body: {}, cookie })).status, 403);
+
+  // The group goes back to the map alone, then off the list: the open session follows at once.
+  h.run("UPDATE tg_map_groups SET access = 'map'");
+  assert.deepEqual([(await call('/api/alerts', { cookie })).status, (await call('/api/vehicles', { cookie })).status], [401, 200]);
+  h.run("UPDATE tg_map_groups SET access = 'full'");
+  h.run('UPDATE map_sessions SET expires_at = 1');
+  assert.equal((await call('/api/alerts', { cookie })).status, 401, 'an hour at a time');
+  members.delete('222');
+  assert.equal((await open(222, cookie)).data.linked, false, 'left the group');
+
+  // Someone the owner disabled does not come back in through the group.
+  members.set('222', '-900');
+  h.run("UPDATE users SET telegram_id = '222', disabled = 1 WHERE username = 'disp'");
+  assert.equal((await open(222)).status, 403);
+});

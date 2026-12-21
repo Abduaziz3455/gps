@@ -550,6 +550,9 @@ form) and stores the Telegram id on the user. One Telegram account per user and 
 and ends the sessions the move takes away. Unlinking (the person in the app, or the owner in Settings → Users) ends the
 mini app's sessions and leaves the site login alone. Disabling a user ends both.
 
+**Groups.** Members of a Telegram group can open it without an account: the map alone (`/xarita`) or all of it as a
+dispatcher (`/ilova`), an hour at a time, their membership asked again each time (docs/telegram-mini-app-plan.md, section 9).
+
 **Opening fast.** Each request goes through the tunnel to the home server and back (250-400 ms), so opening takes two in a
 row: the page, then one that brings the login and the whole first screen (`screen: true`, `firstScreen` in `src/api.js`;
 a map group member gets the map's data only). `js/tg/early.js` sends it without waiting for Telegram's script or our own

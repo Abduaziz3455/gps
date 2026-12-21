@@ -30,6 +30,8 @@ function buildApi(ctx) {
 
   // --- guards ----------------------------------------------------------------------------------
   const user = (req) => { if (!req.user) throw httpError(401, 'Tizimga kiring'); };
+  /** Someone with an account of their own: a group member (src/telegram/mapgroups.js) has no password, link or push. */
+  const account = (req) => { user(req); if (!req.user.id) throw httpError(403, "Buning uchun saytda hisob kerak"); };
   const owner = (req) => { user(req); if (req.user.role !== 'owner') throw httpError(403, "Bu bo'lim faqat rahbar uchun"); };
   /** A user, or a map group member in the mini app (src/telegram/mapgroups.js): the live map and nothing more. */
   const mapView = (req) => { if (!req.user && !req.viewer) throw httpError(401, 'Tizimga kiring'); };
@@ -416,16 +418,17 @@ function buildApi(ctx) {
     const limit = limitParam(q.limit, 200);
     return h.all(`SELECT * FROM alerts ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY t DESC LIMIT ?`, ...args, limit).map((a) => rules.view(a));
   });
+  const acker = (req) => [req.user.id, req.user.id ? null : req.user.name];
   r.post('/api/alerts/:id/ack', (req, res, p) => {
     user(req);
-    h.run('UPDATE alerts SET acked_by = ?, acked_at = ? WHERE id = ? AND acked_at IS NULL', req.user.id, Date.now(), intParam(p.id, 'id'));
+    h.run('UPDATE alerts SET acked_by = ?, acked_name = ?, acked_at = ? WHERE id = ? AND acked_at IS NULL', ...acker(req), Date.now(), intParam(p.id, 'id'));
     const a = rules.view(h.get('SELECT * FROM alerts WHERE id = ?', intParam(p.id, 'id')) || httpErrorRow());
     bus.emit('alert:update', a);
     return a;
   });
   r.post('/api/alerts/ack-all', (req) => {
     user(req);
-    const n = h.run(`UPDATE alerts SET acked_by = ?, acked_at = ? WHERE acked_at IS NULL`, req.user.id, Date.now()).changes;
+    const n = h.run('UPDATE alerts SET acked_by = ?, acked_name = ?, acked_at = ? WHERE acked_at IS NULL', ...acker(req), Date.now()).changes;
     bus.emit('alert:update', null);
     return { acked: n };
   });
@@ -472,7 +475,7 @@ function buildApi(ctx) {
   const tgUser = (req) => verifyInitData(req.body.initData, config.telegram.token);
   /**
    * What the mini app's first screen shows, in the answer to its login: one round trip instead of five in a row, each
-   * through the tunnel to the home server. `u` null: a map group member, who gets the map's data and nothing else.
+   * through the tunnel to the home server. `u` null: a member of a map-only group, who gets the map's data and nothing else.
    */
   const firstScreen = (u) => (u
     ? { me: meView(u), vehicles: vehiclesLive(), places: places.list(), today: todayNow(), health: health(), unacked: openAlerts(),
@@ -488,11 +491,13 @@ function buildApi(ctx) {
     const s = auth.telegramLogin(tg, { ip: clientIp(req), ua: req.headers['user-agent'] });
     if (s) { tgCookie(res, s); return withScreen(req, { linked: true, user: s.user, startParam: tg.startParam }, s.user); }
     cookie(res, '', 0);
-    // No account, but a member of a map group: the map alone.
+    // No account, but in a group that may open the app: as a dispatcher, or the map alone.
     const group = ctx.telegram ? await ctx.telegram.mapAccess(tg.id) : null;
     if (group) {
-      const v = auth.startViewer(tg.id, group);
+      const v = auth.startViewer(tg.id, group, { name: tg.name });
       setCookie(res, MAP_COOKIE, v.token, Math.floor((v.expires - Date.now()) / 1000));
+      const member = auth.viewer(v.token)?.user;
+      if (member) return withScreen(req, { linked: true, user: member, startParam: tg.startParam }, member);
       return withScreen(req, { linked: false, viewer: true, telegram: { name: tg.name }, startParam: tg.startParam }, null);
     }
     return { linked: false, telegram: { name: tg.name }, startParam: tg.startParam };
@@ -505,7 +510,7 @@ function buildApi(ctx) {
     return withScreen(req, { linked: true, user: s.user, startParam: tg.startParam }, s.user);
   });
   r.delete('/api/me/telegram', (req, res) => {
-    user(req);
+    account(req);
     const u = auth.telegramUnlink(req.user.id);
     if (!auth.session(req.cookies[COOKIE])) cookie(res, '', 0); // it was the mini app's own session
     return u;
@@ -526,19 +531,19 @@ function buildApi(ctx) {
   };
   r.get('/api/me', (req) => { mapView(req); return meView(req.user); });
   r.post('/api/me/password', (req) => {
-    user(req);
+    account(req);
     auth.checkPassword(req.user.id, req.body.current);
     auth.updateUser(req.user.id, { password: req.body.password ?? null }); // missing: refused by the password rules
     return { ok: true, relogin: true };
   });
 
   // --- push ------------------------------------------------------------------------------------
-  r.post('/api/push/subscribe', (req) => { user(req); return push.subscribe(req.user, req.body.subscription, req.body.prefs, req.headers['user-agent']); });
-  r.post('/api/push/prefs', (req) => { user(req); return push.updatePrefs(req.user, String(req.body.endpoint || ''), req.body.prefs); });
-  r.post('/api/push/status', (req) => { user(req); return push.get(String(req.body.endpoint || ''), req.user) || { endpoint: null }; });
-  r.post('/api/push/unsubscribe', (req) => { user(req); push.unsubscribe(req.user, String(req.body.endpoint || '')); return { ok: true }; });
+  r.post('/api/push/subscribe', (req) => { account(req); return push.subscribe(req.user, req.body.subscription, req.body.prefs, req.headers['user-agent']); });
+  r.post('/api/push/prefs', (req) => { account(req); return push.updatePrefs(req.user, String(req.body.endpoint || ''), req.body.prefs); });
+  r.post('/api/push/status', (req) => { account(req); return push.get(String(req.body.endpoint || ''), req.user) || { endpoint: null }; });
+  r.post('/api/push/unsubscribe', (req) => { account(req); push.unsubscribe(req.user, String(req.body.endpoint || '')); return { ok: true }; });
   r.post('/api/push/test', async (req) => {
-    user(req);
+    account(req);
     const ep = String(req.body.endpoint || '');
     await push.broadcast({ title: '🔔 Sinov xabari', body: 'Bildirishnomalar ishlayapti', tag: 'test', url: '/#/sozlamalar', kind: 'test' },
       (prefs, role, sub) => sub.user_id === req.user.id && (!ep || sub.endpoint === ep));
@@ -596,8 +601,11 @@ function buildApi(ctx) {
     for (const [k, fn] of Object.entries(handlers)) bus.on(k, fn);
     const ping = setInterval(() => res.write(': ping\n\n'), 25e3);
     const healthTick = viewer ? null : setInterval(() => send('health', health()), 30e3);
-    const token = req.cookies[viewer ? MAP_COOKIE : COOKIE];
-    const sessionTick = setInterval(() => { if (!(viewer ? auth.viewer(token) : auth.session(token))) { cleanup(); res.end(); } }, 5e3);
+    // Ends with the session, and when the group's access changes: the app then asks again who it is.
+    const grouped = viewer || !!req.user.group;
+    const token = req.cookies[grouped ? MAP_COOKIE : COOKIE];
+    const allowed = () => { if (!grouped) return auth.session(token); const g = auth.viewer(token); return g && !g.user === viewer; };
+    const sessionTick = setInterval(() => { if (!allowed()) { cleanup(); res.end(); } }, 5e3);
     const cleanup = () => {
       clearInterval(ping);
       clearInterval(healthTick);
@@ -624,6 +632,7 @@ function apiHandler(ctx, router) {
       req.cookies = parseCookies(req.headers.cookie);
       req.user = auth.session(req.cookies[COOKIE]);
       req.viewer = req.user ? null : auth.viewer(req.cookies[MAP_COOKIE]);
+      if (req.viewer?.user) { req.user = req.viewer.user; req.viewer = null; } // a group with full access: a dispatcher
       const m = router.match(req.method, url.pathname);
       if (!m) return json(res, 404, { error: 'Topilmadi' });
       if (req.method !== 'GET' && req.method !== 'HEAD') {

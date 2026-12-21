@@ -106,7 +106,7 @@ class Telegram {
     return `https://t.me/${bot}?startapp${param ? `=${param}` : ''}`;
   }
 
-  /** The map group (/xarita) this Telegram user is in, so the mini app shows them the map; null when none. */
+  /** The group (/ilova, /xarita) that lets this Telegram user into the mini app without an account; null when none. */
   mapAccess(tgId) {
     return this.miniAppUrl ? this.mapGroups.memberOf(tgId) : Promise.resolve(null);
   }

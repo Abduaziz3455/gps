@@ -237,7 +237,7 @@ class Bot {
     } else if (status === 'left' || status === 'kicked') {
       const removed = this.recipients.remove(chat.id);
       const mapGone = this.mapGroups?.remove(chat.id);
-      text = `👥 Bot <b>${title}</b> guruhidan chiqarildi.${removed ? " Xabar yuborish to'xtatildi." : ''}${mapGone ? ' Guruh a\'zolari xaritani endi ocha olmaydi.' : ''}`;
+      text = `👥 Bot <b>${title}</b> guruhidan chiqarildi.${removed ? " Xabar yuborish to'xtatildi." : ''}${mapGone ? ' Guruh a\'zolari ilovani endi loginsiz ocha olmaydi.' : ''}`;
     } else return;
     this.log.info?.(`telegram: membership in ${chat.id}: ${status}`);
     for (const admin of this.admins) await this.reply(admin, text);

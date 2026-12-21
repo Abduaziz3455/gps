@@ -129,7 +129,7 @@ async function start(screen, { viewer: asViewer = false } = {}) {
     for (const a of $$('#tabbar a')) a.addEventListener('click', () => tg.haptic('select'));
     setUnacked(screen.unacked);
   }
-  const menu = viewer ? viewerMenu : userMenu;
+  const menu = viewer ? viewerMenu : state.me.user.group ? memberMenu : userMenu;
   tg.settings(menu);
   document.addEventListener('click', (e) => { if (e.target.closest('#userBtn')) menu(); });
   $('#boot').hidden = true;
@@ -153,11 +153,30 @@ function viewerMenu() {
       <button class="btn btn-block tg-big" data-login type="button">Hisob bilan kirish</button>`,
     foot: null,
   });
+  wireLogin(m);
+}
+const wireLogin = (m) => {
   m.body.querySelector('[data-login]').onclick = () => {
     m.close();
     $('#app').hidden = true;
     showLink(tg.initData(), null);
   };
+};
+
+/** Someone let in by their group (/ilova): there is no account to unlink, and the full site would ask for one. */
+async function memberMenu() {
+  const home = await tg.canAddToHome();
+  const m = modal({
+    title: state.me.user.name, size: 'modal-sm',
+    body: html`<p class="small muted" style="margin:0">Ilovaga Telegram guruhi a'zosi sifatida kirdingiz. Guruhdan chiqsangiz, ilova ham yopiladi.</p>
+      <div class="tg-list">
+        ${home ? html`<button class="tg-line" data-home type="button"><span>Telefon ekraniga qo'shish</span></button>` : ''}
+        <button class="tg-line" data-login type="button"><span>Saytdagi hisob bilan kirish</span></button>
+      </div>`,
+    foot: null,
+  });
+  m.body.querySelector('[data-home]')?.addEventListener('click', () => { m.close(); tg.addToHome(); });
+  wireLogin(m);
 }
 
 const setVehicles = (list) => { state.vehicles = new Map(list.map((v) => [v.id, v])); };
@@ -211,6 +230,10 @@ function reauth() {
       if (r.linked || r.viewer) { location.reload(); return; }
       if (viewer) {
         message('Xarita yopildi', "Xarita faqat guruh a'zolari uchun. Guruhga qayta qo'shilsangiz, uni yana ochishingiz mumkin.", [{ label: 'Qayta ochish', onClick: () => location.reload() }]);
+        return;
+      }
+      if (state.me.user.group) {
+        message('Ilova yopildi', "Ilova guruh a'zolari uchun ochiq. Guruhga qayta qo'shilsangiz yoki saytda hisobingiz bo'lsa, uni qayta oching.", [{ label: 'Qayta ochish', onClick: () => location.reload() }]);
         return;
       }
       message("Telegram hisobingiz uzilgan", "Ilovani qayta oching va saytdagi login va parol bilan kiring.", [{ label: 'Qayta ochish', onClick: () => location.reload() }]);
