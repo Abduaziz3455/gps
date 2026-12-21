@@ -38,7 +38,7 @@ export default {
       && (!text || plateKeyOf(v.label).includes(text) || plateKeyOf(v.gpsName || '').includes(text) || plateKeyOf(v.plate || '').includes(text));
 
     const { map, destroy } = createMap(host.querySelector('[data-map]'), { editPlaces: false });
-    const layer = new VehicleLayer(map, { onClick: (id) => select(id), filter: match, trails: true });
+    const layer = new VehicleLayer(map, { onClick: (id) => select(id), filter: match, trail: true });
     layer.sync();
 
     const chips = () => {

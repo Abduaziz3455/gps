@@ -594,9 +594,9 @@ borders. The data is OpenStreetMap's, free and without a key; nothing is asked o
   the phone's own font, so there are no font files. The districts' names are in that file: the data has none.
 - **By night** the map steps back: zoomed out only the big roads show, dimly, and they brighten close up. The trucks, the
   yards and the places are what is lit (since 21 Dec 2026: with the same detail as by day, trucks and places got lost in it).
-- **The road just driven:** a green line behind each moving or idling truck shows its last 10 minutes (`Trails` in
+- **The road just driven:** press a moving or idling truck and a green line behind it shows its last 10 minutes (`Trail` in
   `public/js/map.js`), so which road it is on shows without zooming in. `GET /api/trails` gives the start, the live stream
-  the rest. No line across 4 minutes or more without a signal.
+  the rest. No line across 4 minutes or more without a signal, and none until a truck is pressed (since 21 Dec 2026).
 - **Size:** MapLibre is 415 KB compressed, once per phone; the mini app fetches it after its first screen. A view is 50-450 KB
   the first time and nothing after.
 - **Without it:** no file, no WebGL 2 on a real graphics chip, or MapLibre not loading: the map shows OpenStreetMap's

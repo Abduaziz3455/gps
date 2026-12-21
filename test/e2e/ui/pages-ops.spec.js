@@ -32,7 +32,7 @@ test.describe('live map', () => {
     void server;
   });
 
-  test('a working truck has the road it just drove behind it, broken where its signal was lost; a parked one has none', async ({ page, signIn }) => {
+  test('a pressed truck shows the road it just drove, broken where its signal was lost; no lines before, none for a parked one', async ({ page, signIn }) => {
     let ids = [];
     await page.route(/\/api\/stream/, (r) => r.abort()); // the positions stay as set here, and in view: Leaflet leaves out what is off the map
     await page.route(/\/api\/vehicles$/, async (r) => {
@@ -49,12 +49,21 @@ test.describe('live map', () => {
     await signIn('dispatcher');
     await ready(page);
     const line = page.locator('.leaflet-trails-pane path.trail');
+    const press = (i) => page.locator(`.vrow[data-id="${ids[i]}"]`).click();
+    await expect(page.locator('.vrow')).toHaveCount(FLEET.total);
+    await expect(line, 'nothing pressed yet').toHaveCount(0);
+    await press(1);
+    await expect(page.locator('#drawer')).toBeVisible();
+    await expect(line, 'parked').toHaveCount(0);
+    await press(0);
     await expect(line).toHaveCount(1);
     await expect.poll(async () => ((await line.getAttribute('d')).match(/M/g) || []).length, 'two pieces: 6.5 minutes without a signal between them').toBe(2);
     await page.click('.fchip[data-f=stopped]');
     await expect(line, 'gone with its truck').toHaveCount(0);
     await page.click('.fchip[data-f=stopped]');
     await expect(line).toHaveCount(1);
+    await page.click('#dClose');
+    await expect(line, 'gone with the card').toHaveCount(0);
   });
 
   test('status filter: list and markers follow; click again clears', async ({ page, signIn }) => {

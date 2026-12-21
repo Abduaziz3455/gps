@@ -83,7 +83,7 @@ function buildApi(ctx) {
     return req.user ? vehiclesLive() : vehiclesMap();
   });
 
-  /** The road each working truck has just driven: its positions of the last 10 minutes, for the line behind it on the map. */
+  /** The road each working truck has just driven: its positions of the last 10 minutes, for the line behind the one chosen on the map. */
   r.get('/api/trails', (req) => {
     mapView(req);
     const out = {};
