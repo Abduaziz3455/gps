@@ -33,6 +33,9 @@ test('diagnosis names the broken link', () => {
   assert.deepEqual(keys({ cameras: cams }), ['camera_offline:4']);
   assert.deepEqual(keys({ cameras: cams, nvr: { ok: false, kind: 'refused' } }), ['nvr_down']);
   assert.deepEqual(keys({ diskFreeBytes: 0.5 * 1024 ** 3, diskFreeShare: 0.01 }), ['disk_low']);
+  // the nightly backup: one missed night (the server was off) says nothing, two do; none ever: not set up here
+  const hours = (n) => keys({ backupAgeMs: n * 3600e3 });
+  assert.deepEqual([hours(20), hours(47), hours(55), keys({ backupAgeMs: null })], [[], [], ['backup_old'], []]);
 });
 
 test('our own internet: GoGPS, the plant and Telegram silent together, even while a probe host answers', () => {

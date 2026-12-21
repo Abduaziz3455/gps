@@ -69,6 +69,39 @@ test('rollup reads the three GoGPS reports and the gate events', async () => {
   assert.equal(byV[0].fuelPer100, Math.round((60 / 120.5) * 1000) / 10);
 });
 
+test('a truck whose tracker says the engine is always on has no engine hours, not 24 a day', () => {
+  const h = helpers(open(':memory:'));
+  h.run("INSERT INTO vehicles (id, name, in_gps, updated_at) VALUES (1, 'HDA', 1, 0), (2, 'YAA', 1, 0), (3, 'KBA', 1, 0)");
+  const today = T.today(), y = T.addDays(today, -1), before = T.addDays(today, -2);
+  const row = (day, id, engine, idle, fuel = null) => h.run('INSERT INTO daily_stats (day, vehicle_id, km, engine_s, idle_s, fuel_used, updated_at) VALUES (?, ?, 50, ?, ?, ?, 0)', day, id, engine, idle, fuel);
+  row(before, 1, 86400, 80000); row(y, 1, 86400, 80000); row(today, 1, 30000, 20000); // today: only so many hours have passed
+  row(before, 2, 36000, 3600); row(y, 2, 86000, 80000); row(before, 3, 18000, 0, 40); // truck 2: one such day
+  const a = new Analytics({ h, gps: null, config });
+  const by = (from, to) => new Map(a.byVehicle(from, to).map((v) => [v.id, [v.engineHours, v.idleShare]]));
+  assert.deepEqual([...by(before, today)].sort(), [[1, [null, null]], [2, [10, 10]], [3, [5, 0]]]);
+  assert.deepEqual(by(today, today).get(1), [null, null], 'today too, after such a yesterday');
+  assert.deepEqual(by(today, today).get(3), [0, null], 'nothing known of the day yet: 0 as before');
+  assert.deepEqual(a.vehicleDays(1, before, today).map((d) => [d.km, d.engineHours, d.idleHours]), [[50, null, null], [50, null, null], [50, null, null]], 'its km stay');
+  const c = a.overview(before, today).current;
+  assert.deepEqual([c.engineHours, c.idleShare, c.km, c.fuelTrucks], [15, 7, 300, 1], "the fleet's hours are the trucks' that are known");
+  assert.deepEqual(a.series(before, y).map((d) => d.engineHours), [15, 0]);
+});
+
+test('a truck that drove and used no fuel at all has a stuck sensor: its fuel is unknown, not 0', () => {
+  const h = helpers(open(':memory:'));
+  h.run("INSERT INTO vehicles (id, name, in_gps, updated_at) VALUES (1, 'KBA', 1, 0), (2, 'YAA', 1, 0), (3, 'RAA', 1, 0)");
+  const today = T.today(), y = T.addDays(today, -1);
+  const row = (day, id, km, fuel) => h.run('INSERT INTO daily_stats (day, vehicle_id, km, fuel_used, updated_at) VALUES (?, ?, ?, ?, 0)', day, id, km, fuel);
+  row(y, 1, 100, 60); row(today, 1, 220, 0); row(today, 2, 100, 75); row(today, 3, 2, 0); // truck 3 hardly moved: 0 L is true
+  const a = new Analytics({ h, gps: null, config });
+  const now = a.today();
+  assert.deepEqual([now.km, now.fuel, now.fuelTrucks], [322, 75, 2]);
+  const by = new Map(a.byVehicle(y, today).map((v) => [v.id, [v.fuelUsed, v.fuelPer100]]));
+  assert.deepEqual(by.get(1), [60, 60], 'over two days: the day its sensor worked');
+  const c = a.overview(today, today).current;
+  assert.deepEqual([c.fuelUsed, c.fuelTrucks, c.fuelPer100], [75, 2, 73.5]);
+});
+
 test('a refuel or drain read while still going on gets its final litres from later reads', async (t) => {
   const bus = require('../src/bus');
   const h = helpers(open(':memory:'));

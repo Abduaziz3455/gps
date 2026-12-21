@@ -26,7 +26,7 @@ function trend(cur, prev, { pp, good }) {
 function tile(def, cur, prev, days) {
   const v = cur[def.k], was = prev[def.k];
   return html`<div class="tile" title="${was == null ? null : `Oldingi ${days} kun: ${num(was)} ${def.unit || ''}`}">${patch(def.icon, def.tone)}
-    <span><b class="tile-value">${v == null ? '—' : num(v)}${v != null && def.unit ? html`<small>${def.unit}</small>` : ''}</b><span class="tile-sub">${def.label}</span>${was == null ? '' : html`<span class="tile-sub tile-was">oldin ${num(was)}</span>`}</span>
+    <span><b class="tile-value">${v == null ? '—' : num(v)}${v != null && def.unit ? html`<small>${def.unit}</small>` : ''}</b><span class="tile-sub">${def.k === 'fuelUsed' && cur.fuelTrucks ? `Yoqilg'i, ${cur.fuelTrucks} ta mashina` : def.label}</span>${was == null ? '' : html`<span class="tile-sub tile-was">oldin ${num(was)}</span>`}</span>
     ${trend(v, was, def)}</div>`;
 }
 

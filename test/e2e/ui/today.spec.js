@@ -25,15 +25,13 @@ test('the numbers agree: the fleet by status, and everyone is either in a yard o
   const figures = (await page.locator('.figure b').allTextContents()).map(Number);
   expect(figures.reduce((a, b) => a + b, 0)).toBe(FLEET.total);
   await expect(page.locator('.hero-text b')).toHaveText(String(figures[0]));
-  await expect(page.locator('#tdTiles .tile-sub')).toHaveText(['Hozir hovlida', 'Bugungi reys', 'Mashina ishladi', 'Yurgan masofa', "Yoqilg'i sarfi"]);
+  await expect(page.locator('#tdTiles .tile-sub')).toHaveText(['Hozir hovlida', 'Bugungi reys', 'Mashina ishladi', 'Yurgan masofa', /^Yoqilg'i(, \d+ ta mashina| sarfi)$/]);
   const inYards = String((await owner.get('/api/yard')).data.fleet);
   await expect(page.locator('#tdTiles .tile-value').first()).toHaveText(inYards);
   await expect(page.locator('#tdYardN'), 'the card and the tile say the same').toHaveText(inYards === '0' ? '' : inYards);
-  const plates = [...await page.locator('#tdAway .plate').allTextContents(), ...await page.locator('.yard-truck .plate').allTextContents()];
+  const plates = [...await page.locator('#tdAway .plate').allTextContents(), ...await page.locator('.yard-truck[href*="/transport/"] .plate').allTextContents()]; // ours: not the visitors
   expect(new Set(plates).size, 'nobody twice').toBe(plates.length);
-  // A truck with no signal, last seen in a yard: nobody knows, so it is in neither list.
-  const unknown = (await owner.get('/api/vehicles')).data.filter((v) => v.status === 'offline' && v.yard).length;
-  expect(plates.length).toBeGreaterThanOrEqual(FLEET.total - unknown);
+  expect(plates.length, 'a truck with no signal too: where it was last seen').toBe(FLEET.total);
 });
 
 test('a status opens those trucks; a truck opens its own page', async ({ page, signIn }) => {

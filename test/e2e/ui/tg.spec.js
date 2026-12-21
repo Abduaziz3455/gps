@@ -183,12 +183,34 @@ test('alerts: acknowledged from the app, the site sees it', async ({ page, conte
   await expect(page.locator('.tg-bell .badge')).toHaveText(String((await owner.get('/api/alerts?count=1')).data.count));
   await expect(page.locator('#main .tg-alert')).toHaveCount(0);
   await page.locator('.tg-bell').click();
-  const row = page.locator(`.tg-alert[data-id="${id}"]`);
-  await expect(row).toContainText(title);
+  const row = page.locator(`[data-kind=long_stop] .tg-alert[data-id="${id}"]`);
+  await expect(row.locator('.plate')).toBeVisible();
+  await expect(row).toContainText(/Bugun \d\d:\d\d|Kecha/);
   await row.locator('[data-ack]').click();
   await expect(row).toBeHidden();
   const a = (await owner.get('/api/alerts?limit=500')).data.find((x) => x.id === id);
   expect(a.ackedBy).toBe('Dispetcher (demo)');
+});
+
+test('alerts: a truck with several is one row that opens; its check marks them all, the others stay', async ({ page, context, server, owner }) => {
+  await owner.post('/api/alerts/ack-all');
+  const t = Date.now();
+  for (const [ago, litres] of [[3, 42], [2, 30], [1, 18]]) alert(server, { type: 'fuel_drain', severity: 'critical', vehicleId: FLEET.fuel, t: t - ago * 60e3, title: 'x', body: 'x', data: { litres, near: { name: 'Karyer', m: 0 } }, key: `e2e-tg-${uid()}` });
+  const other = alert(server, { type: 'system', severity: 'critical', title: "NVR javob bermayapti", body: "NVR o'chgan", key: `e2e-tg-${uid()}` });
+  await openApp(page, context, server, { role: 'dispatcher' });
+  await page.locator('.tg-bell').click();
+  const drains = page.locator('[data-kind=fuel_drain]');
+  await expect(drains.locator('.tg-h')).toContainText("Yoqilg'i to'kildi");
+  await expect(drains.locator('.tg-alert')).toHaveCount(1);
+  const times = drains.locator('.tg-times');
+  await expect(times).toHaveText(/3 marta/);
+  await times.click();
+  await expect(times).toHaveAttribute('aria-expanded', 'true');
+  await expect(drains.locator('.tg-times-list > div')).toHaveText([/−18 L.*Karyer/, /−30 L/, /−42 L/]);
+  await drains.locator('[data-ack]').click();
+  await expect(drains).toHaveCount(0);
+  await expect(page.locator(`[data-kind=system] .tg-alert[data-id="${other}"]`)).toContainText("NVR o'chgan");
+  await expect.poll(async () => (await owner.get('/api/alerts?count=1')).data.count).toBe(1);
 });
 
 test('unlinking from inside the app closes it and asks for the login next time', async ({ page, context, server }) => {
@@ -206,9 +228,9 @@ test('alerts: all seen at once with Telegram\'s own button, gone when there is n
   for (let i = 0; i < 2; i++) alert(server, { type: 'long_stop', severity: 'info', vehicleId: FLEET.parked, title: `Sinov ${uid()}` });
   await openApp(page, context, server);
   await page.evaluate(() => { location.hash = '#/ogohlantirish'; });
-  await expect.poll(() => page.evaluate(() => window.__tg.main)).toContain("o'qildi");
+  await expect.poll(() => page.evaluate(() => window.__tg.main)).toContain("ko'rildi");
   await page.evaluate(() => window.__tgMain());
-  await expect(page.locator('#main')).toContainText("Ochiq ogohlantirish yo'q");
+  await expect(page.locator('#main')).toContainText("Yangi ogohlantirish yo'q");
   expect(await page.evaluate(() => window.__tg.main)).toBe(null);
   await page.evaluate(() => { location.hash = '#/bugun'; });
   await expect(page.locator('.tg-bell')).toBeVisible();

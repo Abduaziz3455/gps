@@ -110,7 +110,7 @@ a.tg-row:active, a.tg-line:active, button.tg-line:active, a.tg-figure:active { b
 :root[data-theme="dark"] .tg-way.out { color: var(--bad); }
 .tg-way .i { width: 17px; height: 17px; }
 
-.tg-alert { align-items: flex-start; padding-right: 6px; }
+.tg-alert { padding-right: 6px; }
 .tg-alert.done { opacity: .6; }
 .tg-alert .tg-row-main b { font-weight: 600; }
 .tg-alert .tg-alert-body { white-space: normal; color: var(--text-2); overflow-wrap: anywhere; }
@@ -260,10 +260,14 @@ a.tg-row:active, a.tg-line:active, button.tg-line:active, a.tg-figure:active { b
 .tg-fleet .tg-figure { padding: 4px 8px; }
 .tg-fleet .tg-figure b { font-size: 24px; font-weight: 700; }
 
-/* alerts: a card each */
-.tg-cards { display: grid; gap: 10px; }
-.tg-alert { border-radius: 18px; background: var(--surface); box-shadow: var(--card); }
-.tg-alert.bad { background: color-mix(in srgb, var(--t-red) 7%, var(--surface)); }
+/* alerts: a card for each kind, a row for each truck */
+.tg-kind { display: flex; align-items: center; gap: 10px; }
+.tg-kind .patch { width: 32px; height: 32px; border-radius: 10px; } .tg-kind .patch .i { width: 18px; height: 18px; }
+.tg-alert-top { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.tg-times { display: inline-flex; align-items: center; height: 30px; padding: 0 3px 0 8px; font-size: 14px; border: 0; border-radius: 10px; background: var(--surface-2); color: var(--text); font-weight: 700; cursor: pointer; }
+.tg-times .i { width: 17px; height: 17px; color: var(--text-3); transition: transform .15s; } .tg-times[aria-expanded="true"] .i { transform: rotate(180deg); }
+.tg-list > .tg-times-list { display: grid; gap: 8px; margin: 0 14px 12px 78px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); font-variant-numeric: tabular-nums; }
+.tg-list > .tg-times-list::before { display: none; }
 .tg-ack { width: 40px; height: 40px; margin-right: 4px; background: var(--accent-soft); }
 
 /* figures as tiles */

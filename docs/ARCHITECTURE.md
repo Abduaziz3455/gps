@@ -244,6 +244,11 @@ Per day, per vehicle and for the fleet; ranges: today, yesterday, 7 / 30 days, t
 | Max speed | position samples | safety |
 | Data health | positions, NVR, GPS | vehicles without signal, camera reads not matched to GPS |
 
+What a tracker gets wrong is unknown on the pages ("—" or empty), never counted (`src/analytics.js`, constants with the
+measurements): 23 h or more of engine time in a day (three trucks whose ignition input isn't wired: 24 h every day), and
+a day's 20 km or more on 0 L (a stuck fuel sensor). Only a few trucks have a fuel sensor, so every fleet fuel figure says
+how many trucks it is ("Yoqilg'i, 4 ta mashina").
+
 The Umumiy tab keeps to the headline: reys, km, fuel and utilization against the previous period, one daily chart (a
 day's bar opens that day in Mashinalar), an attention list and the ten trucks that worked most. Per-vehicle detail
 (engine hours, idling, turnaround, refuels, max speed) is in the Mashinalar table.
@@ -298,7 +303,8 @@ gate cameras): main-yard stays of 5+ min fell from 25-70 a day to 0-7, while Hov
 (`places.yard` = 1; the owner chose this, 9 Dec 2026). A yard is home everywhere: never a reys (`counts_trip` forced to 0),
 trips start and end there (section 6b), no long-stop alert there (section 7), *Hovlida* on the live map and the vehicle
 pages, its own group in the Telegram `/hovli` list and on the Darvoza page and the mini app's *Hovlida* tab (`/api/yard`
-`others`, counted in "Hozir hovlida"; since when: the place visit going on, as in `/hovli`), "Hovlidan" on the Joylar
+`others`, counted in "Hozir hovlida"; since when: the place visit going on, as in `/hovli`; a truck last heard there is still in
+that yard's list, marked "signal yo'q", so the yards and "Hovlidan tashqarida" make up the whole fleet), "Hovlidan" on the Joylar
 page measured from the nearest yard, the map's *Hovli* button shows them all, and a house icon on maps. `yard_visits`
 and the gate check stay the main yard's: the cameras are there. Marking, unmarking, resizing or deleting a yard sends `yards`, and the trip
 record is worked out again (0.5 s on the real month).
@@ -442,7 +448,7 @@ from one truck and often while driving.
 | Gate entry / exit | every confirmed (or unconfirmable) pass | per device preference |
 | Fuel drain | any drain reported by GPS | always, and Telegram with where the truck was (below) |
 | Speeding | > 80 km/h in 2 consecutive samples | yes |
-| No GPS signal | > 30 min for a vehicle active in the last 7 days | once per outage |
+| No GPS signal | > 30 min for a vehicle active in the last 7 days; last seen in a yard: > 24 h (a parked truck's tracker sleeps: 69 of 110 alerts in 21 days, Dec 2026) | once per outage |
 | Long stop outside the yard | parked > 90 min at a named place that is not a yard, 06:00–22:00 (anywhere outside the yards when `UNKNOWN_STOP_MINUTES=0`) | yes |
 | Standing where nothing is named (section 6d) | 20 min outside the yards and every named place, day and night | yes, and Telegram |
 | System health (section 7a) | a problem lasting ~3 min; recovery with the period | the owner's devices, and the bot's admins in Telegram |
@@ -471,6 +477,7 @@ knows whom to call:
 | NVR refuses the password | "NVR parolni qabul qilmadi" | owner: update `NVR_PASSWORD` |
 | NVR says a camera channel is offline | "ANPR-1 kamerasi o'chgan" — camera power/cable | plant: camera |
 | Disk < 1 GB or < 5% | "Serverda joy tugayapti" | owner / hosting |
+| Two nights without a backup (`data/.backup-ok` older than 54 h) | "Zaxira nusxa olinmayapti" | owner: `~/backups/gps/backup.log` on the server |
 | This server was off (heartbeat gap > 3 min) | "Dispatcher tizimi ishlamay qoldi: 10:02–10:15", reported after restart | — |
 
 Our server's own internet is checked first; while it is down nothing else is judged (and no message can be
@@ -595,7 +602,8 @@ whatever our header says. Leaflet and the other tabs' files load after the first
 250 ms per round trip: first opening 3.1 s before, about 1.1 s after; later ones 2.1 s and 1.1 s. A screen opened again draws its
 last answer at once and then asks for news (`keep`/`last` in `parts.js`).
 
-**The first screen** (Bugun) has no list of alerts: a bell with how many are open. After the fleet come how many trucks are in the
+**The first screen** (Bugun) has no list of alerts: a bell with how many are open. Behind it they are as on the site, by
+kind and in it by truck (`public/js/alerts.js`, shared): a truck with several is one row, "3 marta". After the fleet come how many trucks are in the
 yards now, the reys done so far and how many trucks have worked (a reys or 5 km), then the road and the fuel. Exits and returns
 are not counted here (the owner, 21 Dec 2026: no use to them); the passes are on Darvoza. The site shows the same five;
 on a phone nothing more, on wider screens also who is out (as many as
@@ -697,6 +705,25 @@ password after v2 is deployed. The NVR's ports 8008 and 554 are open to the inte
 2. Check the map against GoGPS and the gate feed against the Telegram alerts for a day.
 3. Set vehicle types and real plates in Settings → Vehicles.
 4. Change the GoGPS password. Ask dispatchers to install the app on their phones and allow notifications.
+
+## 9a. Backup and restore
+
+`scripts/backup.sh` runs on the server at 03:30 every night (cron, installed as `~/bin/gps-backup.sh`: install it again after
+changing it). `~/backups/gps/YYYY-MM-DD` gets the database, copied by SQLite's own backup while the app runs, then opened
+and checked, and `.env`; 7 nights are kept. New gate photos go to `~/backups/gps/photos`. It takes 6 s, about 26 MB a
+night (21 Dec 2026). The copies are on the same disk as the data: they cover a bad update or a deletion by mistake, not a
+dead disk.
+
+To go back to a night's copy, on the server:
+
+```sh
+cd ~/Projects/gps && docker compose stop app
+mkdir -p ~/before-restore && mv data/dispatcher.db* ~/before-restore/     # keep what was there, with its -wal and -shm
+zcat ~/backups/gps/YYYY-MM-DD/dispatcher.db.gz > data/dispatcher.db
+docker compose up -d app                                                  # an older copy is brought up to date by itself
+```
+
+Lost photos: `cp -an ~/backups/gps/photos/. data/photos/`. Lost settings: `~/backups/gps/YYYY-MM-DD/env` is `.env`.
 
 ## 10. Later
 

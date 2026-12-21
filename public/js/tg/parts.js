@@ -1,6 +1,6 @@
-// Pieces several mini app screens draw: a gate pass, an alert, a truck, figures, a period switch.
-import { post, state } from '../api.js';
-import { html, icon, hm, shortDay, dayOf, dayLabel, today, addDays, when, dur, num, STATUS, ago, toastError } from '../ui.js';
+// Pieces several mini app screens draw: a gate pass, a truck, figures, a period switch.
+import { state } from '../api.js';
+import { html, icon, hm, dayOf, dayLabel, today, addDays, dur, num, STATUS, ago } from '../ui.js';
 import { shortAddress, whereText } from '../places.js';
 import { art, patch, plate } from '../art.js';
 import { speedText, statusCounts } from '../fleet.js';
@@ -44,43 +44,6 @@ export function eventsByDay(events) {
   const days = new Map();
   for (const ev of events) { const d = dayOf(ev.t); if (!days.has(d)) days.set(d, []); days.get(d).push(ev); }
   return [...days].map(([day, list]) => html`<section class="tg-section"><h2 class="tg-h">${dayName(day)}</h2><div class="tg-list">${list.map((ev) => eventRow(ev))}</div></section>`);
-}
-
-const SEV = { critical: 'bad', warning: 'warn', info: '' };
-const TONE = { critical: 'red', warning: 'amber', info: 'blue' };
-const ALERT_ICON = { fuel_drain: 'fuel', system: 'alert', long_stop: 'clock', unknown_stop: 'pin' };
-
-/** An alert's own words, its times as everywhere else in the app and without the one the line below says anyway. */
-const alertText = (a) => (a.body || '').replace(/(\D*?)(\d{4})-(\d\d)-(\d\d) (\d\d:\d\d)/g, (all, before, y, m, d, time) => {
-  const day = `${y}-${m}-${d}`;
-  if (day === dayOf(a.t) && time === hm(a.t)) return before.replace(/[,·\s]+$/, '');
-  return `${before}${day === today() ? '' : `${shortDay(day)} `}${time}`;
-});
-
-/** One alert, with its "seen" button while it is open. One about a truck opens the truck. */
-export function alertRow(a) {
-  const main = html`<b>${a.title}</b>
-      ${a.body ? html`<span class="small tg-alert-body">${alertText(a)}</span>` : ''}
-      <span class="small muted">${when(a.t)}${a.ackedAt ? html` · ✓ ${a.ackedBy || "o'qildi"}` : ''}</span>`;
-  return html`<div class="tg-row tg-alert ${SEV[a.severity] || ''}${a.ackedAt ? ' done' : ''}" data-id="${a.id}">
-    ${patch(ALERT_ICON[a.type] || 'info', TONE[a.severity])}
-    ${a.vehicleId ? html`<a class="tg-row-main" href="#/v/${a.vehicleId}">${main}</a>` : html`<div class="tg-row-main">${main}</div>`}
-    ${a.ackedAt ? '' : html`<button class="tg-ack" type="button" data-ack="${a.id}" aria-label="O'qildi">${icon('check')}</button>`}
-  </div>`;
-}
-
-/** The "seen" buttons in `root`. */
-export function wireAck(root, after) {
-  root.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-ack]');
-    if (!b) return;
-    b.disabled = true;
-    try {
-      await post(`/api/alerts/${b.dataset.ack}/ack`);
-      tg.haptic('success');
-      after?.();
-    } catch (err) { b.disabled = false; toastError(err); }
-  });
 }
 
 const FRESH_MS = 10 * 60e3;

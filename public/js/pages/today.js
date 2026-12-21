@@ -65,10 +65,16 @@ export default {
     </div>`);
     const at = (id) => $(`#${id}`, main);
     let day = null, yard = null, open = false;
+    // Each truck is in the yards' list or in the one beside it: once the yards are here, they say who isn't outside.
+    const inYards = () => (yard ? new Set([yard.inside, yard.gpsOnly, ...yard.others.map((o) => o.list)].flat().map((x) => x.vehicleId))
+      : new Set(live().filter((v) => v.yard || v.inYard).map((v) => v.id)));
+    const whereabouts = () => live().map((v) => `${v.id}${v.yard || ''}`).join();
+    let known = '';
 
     const drawLive = () => {
       redraw(at('tdFleet'), fleet());
-      const away = live().filter((v) => !v.yard && !v.inYard).sort(byStatus); // with those in the yards: the whole fleet
+      const home = inYards();
+      const away = live().filter((v) => !home.has(v.id)).sort(byStatus); // with those in the yards: the whole fleet
       at('tdAwayN').textContent = away.length || '';
       redraw(at('tdAway'), away.length ? html`${away.map((v) => truckRow(v, v.status === 'moving' && v.speed >= 1 ? html`<b>${num(v.speed)}</b> km/soat`
         : html`<span class="status ${v.status}">${statusText(v)}</span>`))}` : html`<div class="empty">Hamma mashina hovlida</div>`);
@@ -84,7 +90,7 @@ export default {
         ${tile('#/reyslar', 'pin', 'green', 'Bugungi reys', num(trips))}
         ${tile('#/transport', 'truck', 'blue', 'Mashina ishladi', num(worked))}
         ${tile('#/hisobot', 'route', 'blue', 'Yurgan masofa', num(day.km ?? 0), 'km')}
-        ${tile('#/hisobot', 'fuel', 'amber', "Yoqilg'i sarfi", day.fuel == null ? '—' : num(day.fuel), day.fuel == null ? '' : 'L')}`);
+        ${tile('#/hisobot', 'fuel', 'amber', day.fuelTrucks ? `Yoqilg'i, ${day.fuelTrucks} ta mashina` : "Yoqilg'i sarfi", day.fuel == null ? '—' : num(day.fuel), day.fuel == null ? '' : 'L')}`);
     };
 
     /** Of the trucks outside, as many as reach the bottom of the yards' card beside them; the button shows the rest. */
@@ -118,9 +124,9 @@ export default {
     const loadDay = async () => {
       const [d, y] = await Promise.all([get('/api/today'), get('/api/yard')]);
       if (!main.isConnected) return;
-      day = d; yard = y;
-      drawTiles();
+      day = d; yard = y; known = whereabouts();
       drawYards();
+      drawLive();
     };
 
     drawLive();
@@ -143,7 +149,11 @@ export default {
     const offs = [
       ...['gate', 'gate:update', 'stats', 'trips', 'places:changed'].map((e) => state.on(e, dayAgain)),
       ...['alert', 'alert:update'].map((e) => state.on(e, alertsAgain)),
-      state.on('vehicles:changed', debounce(() => { if (main.isConnected) drawLive(); }, 400)),
+      state.on('vehicles:changed', debounce(() => {
+        if (!main.isConnected) return;
+        if (yard && known !== whereabouts()) dayAgain(); // one drove in or out
+        drawLive();
+      }, 400)),
     ];
     const every = setInterval(() => { if (!document.hidden) { dayAgain(); if (yard) drawYards(); } }, 60e3);
     return () => { clearInterval(every); sizes.disconnect(); offs.forEach((off) => off()); };

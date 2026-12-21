@@ -42,7 +42,7 @@ export default {
           </div>
           <div class="tg-tiles">
             ${tile('#/hisobot', 'route', 'blue', 'Yurgan masofa', num(t.km ?? 0), 'km')}
-            ${t.fuel != null ? tile('#/hisobot', 'fuel', 'amber', "Yoqilg'i sarfi", num(t.fuel), 'L') : ''}
+            ${t.fuel != null ? tile('#/hisobot', 'fuel', 'amber', t.fuelTrucks ? `Yoqilg'i, ${t.fuelTrucks} ta mashina` : "Yoqilg'i", num(t.fuel), 'L') : ''}
           </div>
         </section>
         ${events.length ? html`<section class="tg-section">

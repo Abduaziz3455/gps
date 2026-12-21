@@ -35,7 +35,7 @@ export default {
             ['Reys', sum('trips'), '', 'pin', 'green'],
             ['Masofa', num(sum('km')), 'km', 'route', 'blue'],
             ['Ishlagan', rows.length, 'ta', 'truck', 'violet'],
-            fuel && ['Sarf', num(fuelRows.reduce((n, x) => n + x.fuelUsed, 0)), 'L', 'fuel', 'amber'],
+            fuel && [`Yoqilg'i, ${fuelRows.length} ta mashina`, num(fuelRows.reduce((n, x) => n + x.fuelUsed, 0)), 'L', 'fuel', 'amber'],
             sum('refuelL') > 0 && ['Quyildi', num(sum('refuelL')), 'L', 'fuel', 'green'],
             sum('drainL') > 0 && ["To'kildi", num(sum('drainL')), 'L', 'alert', 'red'],
           ])}

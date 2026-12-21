@@ -113,11 +113,14 @@ export function rangeControl(host, { presets, value, onChange }) {
 
 // --- per-vehicle table -----------------------------------------------------------------------------
 
+/** Why a truck has no engine hours (src/analytics.js, ALWAYS_ON_S). */
+const NO_ENGINE = "Noma'lum: bu mashinaning GPS qurilmasi motorni doim yoniq deb ko'rsatadi";
+
 export const VCOLS = [
   { key: 'label', label: 'Mashina', text: true },
   { key: 'trips', label: 'Reys', d: 0, title: "Nomi berilgan joylarga borishlar (GPS)" },
   { key: 'km', label: 'Km', d: 1 },
-  { key: 'engineHours', label: 'Motosoat', d: 1 },
+  { key: 'engineHours', label: 'Motosoat', d: 1, unknown: NO_ENGINE },
   { key: 'idleShare', label: 'Salt %', d: 0 },
   { key: 'fuelUsed', label: "Yoqilg'i L", d: 1 },
   { key: 'fuelPer100', label: 'L/100 km', d: 1 },
@@ -145,7 +148,7 @@ export function vehicleTotals(rows) {
   const speeds = rows.map((r) => r.maxSpeed).filter((x) => x != null);
   return {
     trips: sum(rows, 'trips'), km: r1(sum(rows, 'km')), engineHours: r1(eh), idleShare: eh ? Math.round(idleW / eh) : null,
-    fuelUsed: fuelRows.length ? r1(sum(fuelRows, 'fuelUsed')) : null, fuelPer100: fuelKm ? r1((fuel / fuelKm) * 100) : null,
+    fuelTrucks: fuelRows.length, fuelUsed: fuelRows.length ? r1(sum(fuelRows, 'fuelUsed')) : null, fuelPer100: fuelKm ? r1((fuel / fuelKm) * 100) : null,
     refuelL: r1(sum(rows, 'refuelL')), drainL: r1(sum(rows, 'drainL')), maxSpeed: speeds.length ? Math.max(...speeds) : null,
     turnaroundMin: taN ? Math.round(ta.reduce((a, r) => a + r.turnaroundMin * r.turnaroundN, 0) / taN) : null,
     activeDays: sum(rows, 'activeDays'), days: rows.length ? (rows[0].days || 0) * rows.length : 0,
@@ -170,6 +173,7 @@ export function vehicleTable(host, { emptyText = "Bu oraliqda ma'lumot yo'q" } =
     if (!v) cls += ' zero';
     // Nothing known, nothing poured in or drained: an empty cell, so that what did happen stands out.
     const none = v == null || (!v && ['refuelL', 'drainL'].includes(c.key));
+    if (v == null && c.unknown) return html`<td class="${cls}" title="${c.unknown}">—</td>`;
     return html`<td class="${cls}" title="${title || null}">${none ? '' : num(v, v ? c.d : 0)}</td>`;
   };
 
@@ -262,7 +266,7 @@ export default {
         if (!alive || my !== seq) return;
         table.set(rows);
         const t = vehicleTotals(rows);
-        setHtml($('#repSum', main), html`<span><b>${num(t.trips)}</b>reys</span><span><b>${rows.filter((r) => r.trips || r.km >= 5).length}</b>mashina ishlagan</span><span><b>${num(t.km)}</b>km</span>${t.fuelUsed ? html`<span><b>${num(t.fuelUsed)}</b>L yoqilg'i</span>` : ''}${t.fuelPer100 ? html`<span><b>${num(t.fuelPer100, 1)}</b>L/100 km</span>` : ''}`);
+        setHtml($('#repSum', main), html`<span><b>${num(t.trips)}</b>reys</span><span><b>${rows.filter((r) => r.trips || r.km >= 5).length}</b>mashina ishlagan</span><span><b>${num(t.km)}</b>km</span>${t.fuelUsed ? html`<span><b>${num(t.fuelUsed)}</b>L yoqilg'i, ${t.fuelTrucks} ta mashina</span>` : ''}${t.fuelPer100 ? html`<span><b>${num(t.fuelPer100, 1)}</b>L/100 km</span>` : ''}`);
         $('#repMade', main).textContent = `Tuzildi: ${when(Date.now())} · ${rows.length} ta mashina`;
       } catch (e) {
         if (alive && my === seq) toastError(e);

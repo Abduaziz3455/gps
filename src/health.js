@@ -20,7 +20,7 @@
  *                                401       -> NVR password changed
  *   4. cameras                 the NVR's channel status (camera unplugged / off), and "reads nothing": GPS saw
  *                              trucks cross the yard boundary but the plate camera recorded none of them.
- *   5. our system              the server was down (no heartbeat), disk almost full.
+ *   5. our system              the server was down (no heartbeat), disk almost full, two nights without a backup.
  *
  * A problem is reported after it lasts CONFIRM_CHECKS checks (~3 min, so a blip isn't an alarm); recovery after
  * 2 good checks, with the outage period. Messages go only to whoever looks after the system: the bot's admins
@@ -28,6 +28,7 @@
  */
 const fs = require('node:fs');
 const net = require('node:net');
+const path = require('node:path');
 const bus = require('./bus');
 const T = require('./time');
 
@@ -36,6 +37,8 @@ const CONFIRM_CHECKS = 3;
 const RECOVER_CHECKS = 2;
 const ALIVE_EVERY_MS = 30e3;
 const DOWN_AFTER_MS = 3 * 60e3;
+const BACKUP_STAMP = '.backup-ok'; // in the data folder: scripts/backup.sh touches it after each good night (03:30)
+const BACKUP_LATE_MS = 54 * 3600e3; // two nights missed, told at about 09:30 and not at night
 
 /** TCP connect within `ms`. Resolves {ok, code}. */
 function tcpProbe(host, port, ms = 5000) {
@@ -99,7 +102,7 @@ const CAM_ROLE = { in: 'kirish', out: 'chiqish' };
 /**
  * Observations -> problems (pure; tested). Each problem: {key, part, severity, title, text}.
  * obs: {internet: bool, telegram: null|bool, gps: null|{ok, error}, nvr: null|{ok, kind, status}, router: null|bool,
- *       cameras: [{channel, name, role, offline}], diskFreeBytes, diskFreeShare}
+ *       cameras: [{channel, name, role, offline}], diskFreeBytes, diskFreeShare, backupAgeMs: null (never set up)|ms}
  * There is no "camera reads no plates" warning (removed 7 Nov 2026): the cameras record video and our reader reads
  * plates from it, so a camera that reads nothing itself is not a fault. Only a camera the NVR reports unplugged is.
  */
@@ -164,6 +167,10 @@ function diagnose(obs) {
     out.push({ key: 'disk_low', part: 'server', severity: 'warning', title: 'Serverda joy tugayapti',
       text: `Diskda ${(obs.diskFreeBytes / 1024 ** 3).toFixed(1)} GB bo'sh joy qoldi. Joy tugasa, tizim yangi ma'lumotlarni saqlay olmaydi. Diskni kengaytirish yoki eski rasmlarni o'chirish kerak.` });
   }
+  if (obs.backupAgeMs > BACKUP_LATE_MS) {
+    out.push({ key: 'backup_old', part: 'server', severity: 'warning', title: 'Zaxira nusxa olinmayapti',
+      text: `Bazaning oxirgi zaxira nusxasi ${Math.floor(obs.backupAgeMs / T.DAY)} kun oldin olingan. U har kecha 03:30 da olinishi kerak. Sababi serverda: ~/backups/gps/backup.log.` });
+  }
   return out;
 }
 
@@ -226,6 +233,7 @@ class Health {
       obs.diskFreeBytes = st.bavail * st.bsize;
       obs.diskFreeShare = st.blocks ? st.bavail / st.blocks : 1;
     } catch { obs.diskFreeBytes = null; }
+    try { obs.backupAgeMs = now - fs.statSync(path.join(this.cfg.dataDir, BACKUP_STAMP)).mtimeMs; } catch { obs.backupAgeMs = null; }
     return obs;
   }
 

@@ -31,7 +31,23 @@ const TURNAROUND_MAX_MS = 12 * 3600e3;
 const TRIPS_IN = `SELECT x.vehicle_id, x.start_t, x.end_t FROM trips x JOIN vehicles v ON v.id = x.vehicle_id AND v.active = 1
   WHERE x.near = 0 AND ((x.start_t >= ? AND x.start_t < ?) OR (x.end_t >= ? AND x.end_t < ?))`;
 
+/**
+ * Engine time that can't be: GoGPS gives 39895, 39896 and 39897 (10 834, 10 835 and 10 861 HDA) 24.0 h of it on every
+ * day since 10 Nov 2026, standing in the yard or not, so their trackers' ignition input isn't wired to the ignition. No
+ * mixer runs 23 h in a day. Such a truck-day has no known engine or idle time (NULL, "—" on the pages), and neither has
+ * today after such a yesterday; the rest of the day (km, reys, fuel) is right.
+ */
+const ALWAYS_ON_S = 23 * 3600;
+
+/**
+ * SQL for a column of daily_stats that comes from the fuel sensor, NULL on a day the truck drove and used nothing: its
+ * sensor is stuck (85 450 KBA's says 143.22 L since 15 Dec 2026, 220 km on 0 L on the 21st). Counted as 0 L it pulled the
+ * fleet's L/100 km from 76 down to 52.
+ */
+const fromSensor = (column) => `CASE WHEN fuel_used = 0 AND km >= 20 THEN NULL ELSE ${column} END`;
+
 const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
+const hours = (s) => (s == null ? null : r1(s / 3600));
 
 /**
  * `d`: daily_stats for [from, to] with each vehicle-day's GPS reys, for a query to start with. A day with reys but no
@@ -41,11 +57,14 @@ const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
 const DAYS = `WITH r AS (SELECT x.vehicle_id, date((x.enter_t + ?) / 1000, 'unixepoch') day, COUNT(*) reys FROM place_visits x
     JOIN places p ON p.id = x.place_id AND p.counts_trip = 1 WHERE x.enter_t >= ? AND x.enter_t < ? GROUP BY 1, 2),
   d AS (SELECT COALESCE(s.day, r.day) day, COALESCE(s.vehicle_id, r.vehicle_id) vehicle_id, COALESCE(s.km, 0) km,
-    COALESCE(s.engine_s, 0) engine_s, COALESCE(s.idle_s, 0) idle_s, s.fuel_used, COALESCE(s.refuel_l, 0) refuel_l,
+    CASE WHEN s.always_on THEN NULL ELSE COALESCE(s.engine_s, 0) END engine_s,
+    CASE WHEN s.always_on THEN NULL ELSE COALESCE(s.idle_s, 0) END idle_s, ${fromSensor('s.fuel_used')} fuel_used, COALESCE(s.refuel_l, 0) refuel_l,
     COALESCE(s.drain_l, 0) drain_l, s.odometer, COALESCE(s.trips_out, 0) trips_out, COALESCE(s.trips_in, 0) trips_in,
     s.turnaround_s, s.yard_s, s.max_speed, s.first_out, s.last_in,
     COALESCE(r.reys, 0) + CASE WHEN s.vehicle_id IN (SELECT id FROM vehicles WHERE camera_only = 1) THEN MAX(s.trips_out, s.trips_in) ELSE 0 END reys
-    FROM (SELECT * FROM daily_stats WHERE day BETWEEN ? AND ?) s FULL JOIN r ON r.vehicle_id = s.vehicle_id AND r.day = s.day)`;
+    FROM (SELECT t.*, t.engine_s > ${ALWAYS_ON_S} OR (t.day = ? AND EXISTS (SELECT 1 FROM daily_stats y
+        WHERE y.vehicle_id = t.vehicle_id AND y.day = date(t.day, '-1 day') AND y.engine_s > ${ALWAYS_ON_S})) always_on
+      FROM daily_stats t WHERE t.day BETWEEN ? AND ?) s FULL JOIN r ON r.vehicle_id = s.vehicle_id AND r.day = s.day)`;
 
 class Analytics {
   constructor({ h, gps, config, log = console }) {
@@ -303,7 +322,7 @@ class Analytics {
 
   /** The parameters of DAYS. */
   _days(from, to) {
-    return [this.cfg.tzOffsetMin * 60e3, T.dayStart(from), T.dayStart(to) + T.DAY, from, to];
+    return [this.cfg.tzOffsetMin * 60e3, T.dayStart(from), T.dayStart(to) + T.DAY, T.today(), from, to];
   }
 
   /** GPS reys of each vehicle over [from, to]: vehicle id -> count. */
@@ -316,6 +335,7 @@ class Analytics {
       SUM(fuel_used) fuel_used, COALESCE(SUM(refuel_l),0) refuel_l, COALESCE(SUM(drain_l),0) drain_l,
       COALESCE(SUM(reys),0) trips, COALESCE(SUM(trips_in),0) trips_in,
       SUM(CASE WHEN fuel_used IS NOT NULL THEN km END) km_fuel,
+      COUNT(DISTINCT CASE WHEN fuel_used IS NOT NULL THEN d.vehicle_id END) fuel_trucks,
       COUNT(DISTINCT CASE WHEN reys > 0 OR km >= 5 THEN day || ':' || d.vehicle_id END) active_days
       FROM d JOIN vehicles v ON v.id = d.vehicle_id AND v.active = 1`, ...this._days(from, to));
     const vehiclesTotal = this.h.get('SELECT COUNT(*) n FROM vehicles WHERE active = 1 AND in_gps = 1').n;
@@ -334,6 +354,7 @@ class Analytics {
       engineHours: r1(s.engine_s / 3600),
       idleShare: s.engine_s ? Math.round((s.idle_s / s.engine_s) * 100) : null,
       fuelUsed: r1(s.fuel_used),
+      fuelTrucks: s.fuel_trucks, // only a few trucks have a fuel sensor: whose fuel this is
       fuelPer100: s.fuel_used && s.km_fuel ? r1((s.fuel_used / s.km_fuel) * 100) : null,
       refuelL: r1(s.refuel_l),
       drainL: r1(s.drain_l),
@@ -361,8 +382,8 @@ class Analytics {
 
   /** Per-vehicle totals for the ranking table. */
   byVehicle(from, to) {
-    const rows = this.h.all(`${DAYS} SELECT v.*, COALESCE(SUM(km),0) km, COALESCE(SUM(reys),0) trips, COALESCE(SUM(engine_s),0) engine_s,
-      COALESCE(SUM(idle_s),0) idle_s, SUM(fuel_used) fuel_used, COALESCE(SUM(refuel_l),0) refuel_l, COALESCE(SUM(drain_l),0) drain_l,
+    const rows = this.h.all(`${DAYS} SELECT v.*, COALESCE(SUM(km),0) km, COALESCE(SUM(reys),0) trips,
+      CASE WHEN COUNT(d.day) THEN SUM(engine_s) ELSE 0 END engine_s, SUM(idle_s) idle_s, SUM(fuel_used) fuel_used, COALESCE(SUM(refuel_l),0) refuel_l, COALESCE(SUM(drain_l),0) drain_l,
       MAX(max_speed) max_speed, SUM(yard_s) yard_s, COUNT(CASE WHEN reys > 0 OR km >= 5 THEN 1 END) active_days, MAX(odometer) odometer,
       SUM(CASE WHEN fuel_used IS NOT NULL THEN km END) km_fuel
       FROM vehicles v LEFT JOIN d ON d.vehicle_id = v.id
@@ -371,7 +392,7 @@ class Analytics {
     const ta = this._turnaround(from, to);
     return rows.map((r) => ({
       id: r.id, label: vehicleLabel(r), gpsName: r.name, type: vehicleType(r),
-      km: r1(r.km), trips: r.trips, engineHours: r1(r.engine_s / 3600),
+      km: r1(r.km), trips: r.trips, engineHours: hours(r.engine_s),
       idleShare: r.engine_s ? Math.round((r.idle_s / r.engine_s) * 100) : null,
       fuelUsed: r1(r.fuel_used), fuelPer100: r.fuel_used && r.km_fuel ? r1((r.fuel_used / r.km_fuel) * 100) : null, fuelNorm: r.fuel_norm,
       refuelL: r1(r.refuel_l), drainL: r1(r.drain_l), maxSpeed: r1(r.max_speed),
@@ -400,10 +421,10 @@ class Analytics {
     const rows = new Map(this.h.all(`${DAYS} SELECT * FROM d WHERE vehicle_id = ?`, ...this._days(from, to), id).map((r) => [r.day, r]));
     const trips = this.tripStats(from, to, id);
     return T.daysBetween(from, to).map((day) => {
-      const r = rows.get(day) || {};
+      const r = rows.get(day) || { engine_s: 0, idle_s: 0 };
       const t = trips.get(`${id}:${day}`) || {};
       return {
-        day, km: r1(r.km || 0), trips: r.reys || 0, tripsOut: r.trips_out || 0, tripsIn: r.trips_in || 0, engineHours: r1((r.engine_s || 0) / 3600), idleHours: r1((r.idle_s || 0) / 3600),
+        day, km: r1(r.km || 0), trips: r.reys || 0, tripsOut: r.trips_out || 0, tripsIn: r.trips_in || 0, engineHours: hours(r.engine_s), idleHours: hours(r.idle_s),
         fuelUsed: r1(r.fuel_used), refuelL: r1(r.refuel_l || 0), drainL: r1(r.drain_l || 0), maxSpeed: r1(r.max_speed),
         turnaroundMin: t.taN ? Math.round(t.taSum / t.taN / 60) : null, odometer: r1(r.odometer), firstOut: t.firstOut ?? null, lastIn: t.lastIn ?? null,
       };
@@ -421,10 +442,11 @@ class Analytics {
       WHERE t >= ? AND status IN ('confirmed','unconfirmed','outside','history','pending')`, start);
     const tr = this.h.get(`SELECT COUNT(CASE WHEN start_t >= ? THEN 1 END) out_fleet, COUNT(CASE WHEN end_t >= ? THEN 1 END) in_fleet
       FROM (${TRIPS_IN})`, start, start, start, start + T.DAY, start, start + T.DAY);
-    const s = this.h.get('SELECT COALESCE(SUM(km),0) km, SUM(fuel_used) fuel FROM daily_stats WHERE day = ?', day);
+    const s = this.h.get(`SELECT COALESCE(SUM(km),0) km, SUM(fuel) fuel, COUNT(fuel) fuel_trucks
+      FROM (SELECT km, ${fromSensor('fuel_used')} fuel FROM daily_stats WHERE day = ?)`, day);
     const unacked = this.h.get('SELECT COUNT(*) n FROM alerts WHERE acked_at IS NULL AND t >= ?', Date.now() - 7 * T.DAY).n;
-    return { day, tripsOut: tr.out_fleet || 0, tripsIn: tr.in_fleet || 0, outsideIn: g.in_outside || 0, gateTotal: g.total || 0, km: r1(s.km), fuel: r1(s.fuel), unackedAlerts: unacked };
+    return { day, tripsOut: tr.out_fleet || 0, tripsIn: tr.in_fleet || 0, outsideIn: g.in_outside || 0, gateTotal: g.total || 0, km: r1(s.km), fuel: r1(s.fuel), fuelTrucks: s.fuel_trucks, unackedAlerts: unacked };
   }
 }
 
-module.exports = { Analytics, COUNTED };
+module.exports = { Analytics, COUNTED, fromSensor };

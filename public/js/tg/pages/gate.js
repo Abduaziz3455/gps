@@ -45,9 +45,9 @@ export default {
       if (!yard || !host.isConnected) return;
       const fleet = yard.inside.filter((x) => x.fleet), outside = yard.inside.filter((x) => !x.fleet);
       const row = (x) => html`<a class="tg-row" href="${x.vehicleId ? `#/v/${x.vehicleId}` : x.event ? `#/e/${x.event.id}` : '#/darvoza?tab=hovli'}">
-        <span class="tg-pic">${art(x.vehicleId ? typeOf(x.vehicleId) : 'unknown', x.fleet ? '' : 'offline')}</span>
-        <span class="tg-row-main">${plate(x.label)}<span class="small muted">${x.since ? `${when(x.since)} dan beri` : ''}${x.fleet && x.gpsInYard === false ? ' · GPS hovlida emas' : ''}</span></span>
-        <span class="tg-row-side tg-stay">${x.since ? dur((Date.now() - x.since) / 1000) : '—'}</span></a>`;
+        <span class="tg-pic">${art(x.vehicleId ? typeOf(x.vehicleId) : 'unknown', x.fleet && !x.silent ? '' : 'offline')}</span>
+        <span class="tg-row-main">${plate(x.label)}<span class="small muted">${x.silent ? `Oxirgi signal: ${when(x.silent)}` : x.since ? `${when(x.since)} dan beri` : ''}${x.fleet && x.gpsInYard === false ? ' · GPS hovlida emas' : ''}</span></span>
+        <span class="tg-row-side tg-stay">${x.silent ? "signal yo'q" : x.since ? dur((Date.now() - x.since) / 1000) : '—'}</span></a>`;
       const section = (name, n, lists) => html`<section class="tg-section"><h2 class="tg-h">${name} · ${n}</h2>${lists}</section>`;
       const rows = (l) => (l.length ? html`<div class="tg-list">${l.map(row)}</div>` : '');
       // Each yard apart: the main one (cameras and GPS), then the places marked as yards (GPS only, no cameras there).

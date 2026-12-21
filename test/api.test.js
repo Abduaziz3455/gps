@@ -153,6 +153,30 @@ test('a vehicle removed from GoGPS stays in the list (for its history) but not i
   assert.equal(status.moving + status.idle + status.stopped + status.offline, 1);
 });
 
+test('a truck whose signal went quiet in a yard is in that yard\'s list, until a camera sees it leave', async (t) => {
+  const H = 3600e3, now = Date.now();
+  const main = { lat: config.yard.lat, lng: config.yard.lng, inYard: true }, two = { lat: 41.6, lng: 69.6, inYard: false }, road = { lat: 41.1, lng: 69.1, inYard: false };
+  const live = new Map();
+  const poller = { live, openVisit: new Map([[1, { id: 1, enter_t: now - 30 * H }]]) };
+  const { srv, call, login, h } = await server({ poller });
+  t.after(() => srv.close());
+  h.run("INSERT INTO vehicles (id, name, updated_at) VALUES (3, '85 003 AAA', 0), (4, '85 004 AAA', 0), (5, '85 005 AAA', 0)");
+  live.set(1, { id: 1, status: 'offline', recordTime: now - 20 * H, ...main });
+  live.set(2, { id: 2, status: 'stopped', recordTime: now, ...two });
+  live.set(3, { id: 3, status: 'offline', recordTime: now - 70 * H, ...two });
+  live.set(4, { id: 4, status: 'offline', recordTime: now - 2 * H, ...road });
+  live.set(5, { id: 5, status: 'offline', recordTime: now - 2 * H, ...main });
+  const boss = await login('boss', 'owner-pass-1');
+  const place = await call('/api/places', { method: 'POST', cookie: boss, body: { name: 'Hovli-2', lat: two.lat, lng: two.lng, yard: true } });
+  assert.equal(place.status, 200);
+  h.run("INSERT INTO gate_events (capture_name, t, direction, camera, channel, vehicle_id, plate, plate_valid, status, created_at) VALUES ('x', ?, 'out', 'ANPR-2', 3, 5, '85005AAA', 1, 'confirmed', 0)", now - H);
+  const y = (await call('/api/yard', { cookie: boss })).data;
+  assert.deepEqual(y.gpsOnly.map((x) => [x.vehicleId, x.silent, x.since]), [[1, now - 20 * H, now - 30 * H]], 'the main yard: since it came in, last heard 20 h ago');
+  assert.deepEqual(y.others[0].list.map((x) => [x.vehicleId, x.silent]), [[3, now - 70 * H], [2, null]]);
+  assert.equal(y.fleet, 3, 'not the one on the road, nor the one the camera saw leave');
+  assert.equal((await call('/api/today', { cookie: boss })).data.insideFleet, 3);
+});
+
 test('the way of a truck: from its last real stop, for users only', async (t) => {
   const { srv, call, login, h } = await server();
   t.after(() => srv.close());

@@ -11,6 +11,7 @@ const { COOKIE, MAP_COOKIE, httpError } = require('./auth');
 const { serveTile } = require('./tiles');
 const { vehicleLabel, vehicleType, prettyPlate, plateKey } = require('./gps/normalize');
 const { view: gateView } = require('./gate');
+const { fromSensor } = require('./analytics');
 const { Places } = require('./places');
 const { Trips } = require('./trips');
 const { PlateLinks } = require('./platelinks');
@@ -62,7 +63,7 @@ function buildApi(ctx) {
   });
   const vehiclesLive = () => {
     const day = T.today();
-    const stats = new Map(h.all('SELECT vehicle_id, km, fuel_used, fuel_end FROM daily_stats WHERE day = ?', day).map((s) => [s.vehicle_id, s]));
+    const stats = new Map(h.all(`SELECT vehicle_id, km, ${fromSensor('fuel_used')} fuel, ${fromSensor('fuel_end')} level FROM daily_stats WHERE day = ?`, day).map((s) => [s.vehicle_id, s]));
     const reys = analytics.reys(day, day); // by GPS, as on the Hisobot pages and in the Telegram reports
     const lastGate = new Map(h.all(`SELECT g.* FROM gate_events g JOIN (SELECT vehicle_id, MAX(t) t FROM gate_events
       WHERE vehicle_id IS NOT NULL AND status != 'vetoed' GROUP BY vehicle_id) x ON x.vehicle_id = g.vehicle_id AND x.t = g.t`).map((g) => [g.vehicle_id, g]));
@@ -70,7 +71,7 @@ function buildApi(ctx) {
       const s = stats.get(v.id), g = lastGate.get(v.id);
       return {
         ...liveView(v, poller?.live.get(v.id)), driver: v.driver || '',
-        today: { km: s ? Math.round(s.km * 10) / 10 : 0, trips: reys.get(v.id) || 0, fuel: s?.fuel_used ?? null, fuelLevel: s?.fuel_end ?? null },
+        today: { km: s ? Math.round(s.km * 10) / 10 : 0, trips: reys.get(v.id) || 0, fuel: s?.fuel ?? null, fuelLevel: s?.level ?? null },
         lastGate: g ? { id: g.id, t: g.t, direction: g.direction } : null,
       };
     });
@@ -383,7 +384,9 @@ function buildApi(ctx) {
    * Who is in the yards now. The main yard (config, with the gate cameras): fleet vehicles with a live GPS signal by
    * GPS (the exit camera misses many plates, so camera presence alone would keep trucks "inside" for hours), the camera
    * entry giving the time when it falls within the GPS visit; without a signal, and for outside vehicles, the last
-   * camera pass (entries older than 12 h without an exit are dropped). `inside` is what the cameras confirm there,
+   * camera pass (entries older than 12 h without an exit are dropped). A truck whose signal went quiet in a yard still
+   * stands there as far as anyone knows, unless a camera saw it leave since: `silent` says when it was last heard, in
+   * the lists and the count alike, so that the yards and the trucks outside make up the whole fleet. `inside` is what the cameras confirm there,
    * `gpsOnly` the fleet GPS has there with no camera entry. The places marked as yards (TBB Hovli-2, where the fleet
    * stands since 30 Nov 2026) have no cameras: `others`, one list per yard place, by GPS alone.
    */
@@ -401,22 +404,25 @@ function buildApi(ctx) {
       const p = poller?.live.get(v.id);
       const g = last.get(`v${v.id}`);
       const camIn = g && g.direction === 'in' ? g : null;
-      if (p && p.status !== 'offline') {
+      const offline = !p || p.status === 'offline';
+      const gone = offline && (!v.in_gps || (g?.direction === 'out' && g.t > (p?.recordTime ?? 0)));
+      if (offline && camIn && now - camIn.t < 12 * 3600e3) {
+        inside.push({ key: `v${v.id}`, vehicleId: v.id, label: vehicleLabel(v), fleet: true, cameraOnly: !!v.camera_only, gpsInYard: null, since: camIn.t, event: gateView(camIn, h) });
+      } else if (p?.lat != null && !gone) {
+        const silent = offline ? p.recordTime : null;
         if (!p.inYard) {
           const y = places.yardAt(p.lat, p.lng);
           if (y && others.has(y.id)) {
             others.get(y.id).list.push({ key: `v${v.id}`, vehicleId: v.id, label: vehicleLabel(v), fleet: true, cameraOnly: false, gpsInYard: true,
-              since: places.stayStart(y.id, v.id, p.recordTime), event: null });
+              since: places.stayStart(y.id, v.id, p.recordTime), silent, event: null });
           }
           continue;
         }
         const visit = poller.openVisit.get(v.id);
         const camOk = camIn && (!visit || camIn.t >= visit.enter_t - 10 * 60e3);
         const item = { key: `v${v.id}`, vehicleId: v.id, label: vehicleLabel(v), fleet: true, cameraOnly: false, gpsInYard: true,
-          since: camOk ? camIn.t : visit && !visit.approx ? visit.enter_t : visit?.enter_t ?? null, event: camOk ? gateView(camIn, h) : null };
+          since: camOk ? camIn.t : visit?.enter_t ?? silent, silent, event: camOk ? gateView(camIn, h) : null };
         (camOk ? inside : gpsOnly).push(item);
-      } else if (camIn && now - camIn.t < 12 * 3600e3) {
-        inside.push({ key: `v${v.id}`, vehicleId: v.id, label: vehicleLabel(v), fleet: true, cameraOnly: !!v.camera_only, gpsInYard: null, since: camIn.t, event: gateView(camIn, h) });
       }
     }
     for (const [key, g] of last) {

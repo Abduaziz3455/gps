@@ -11,9 +11,9 @@ export function yardBoxes(yard) {
   const row = (x) => {
     const v = state.vehicles.get(x.vehicleId);
     const s = x.since ? (now - x.since) / 1000 : null;
-    const how = x.gpsInYard ? "GPS bo'yicha" : x.fleet && !x.cameraOnly ? "Kamera bo'yicha, GPS signali yo'q" : "Kamera bo'yicha";
+    const how = x.silent ? `Oxirgi signal shu yerdan: ${when(x.silent)}` : x.gpsInYard ? "GPS bo'yicha" : x.fleet && !x.cameraOnly ? "Kamera bo'yicha, GPS signali yo'q" : "Kamera bo'yicha";
     const href = x.vehicleId ? `#/transport/${x.vehicleId}` : x.event ? `#/darvoza?event=${x.event.id}` : '#/darvoza';
-    return html`<a class="yard-truck ${!x.fleet && s > LONG_S ? 'long' : ''}" href="${href}" title="${x.since ? `${when(x.since)} dan beri. ` : ''}${how}">${art(x.vehicleId ? v?.type : 'unknown', v?.status || 'offline')}<span>${plate(x.label || "Raqam yo'q")}<span>${s != null ? dur(s) : '—'}</span></span></a>`;
+    return html`<a class="yard-truck ${!x.fleet && s > LONG_S ? 'long' : ''}" href="${href}" title="${x.since ? `${when(x.since)} dan beri. ` : ''}${how}">${art(x.vehicleId ? v?.type : 'unknown', v?.status || 'offline')}<span>${plate(x.label || "Raqam yo'q")}<span>${x.silent ? "signal yo'q" : s != null ? dur(s) : '—'}</span></span></a>`;
   };
   // Each yard apart: the main one (cameras and GPS), then the places marked as yards (GPS only), then vehicles that aren't ours.
   const outside = yard.inside.filter((x) => !x.fleet);

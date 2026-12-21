@@ -81,7 +81,8 @@ export default {
       setHtml($('[data-nums]'), figures([
         ['Reys', d.trips ?? 0, '', 'pin', 'green'],
         ['Masofa', num(d.km ?? 0), 'km', 'route', 'blue'],
-        ['Motor', num(d.engineHours ?? 0, 1), 'soat', 'clock', 'violet'],
+        // null: its GPS device says the engine is always on (src/analytics.js), so its hours aren't known.
+        d.engineHours !== null && ['Motor', num(d.engineHours ?? 0, 1), 'soat', 'clock', 'violet'],
         d.fuelUsed != null && ['Sarf', num(d.fuelUsed), 'L', 'fuel', 'amber'],
         d.refuelL > 0 && ['Quyildi', num(d.refuelL), 'L', 'fuel', 'green'],
         d.drainL > 0 && ["To'kildi", num(d.drainL), 'L', 'alert', 'red'],

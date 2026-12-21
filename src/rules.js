@@ -2,7 +2,8 @@
 /**
  * Alert rules. Each incident gets a stable `key`, so it is raised once however often the rule fires.
  *   fuel_drain  any drain GoGPS reports, with where it was                 critical (Telegram too, src/telegram/stops.js)
- *   no_signal   no GPS record for OFFLINE_MINUTES, vehicle active in 7 d   warning (once per outage)
+ *   no_signal   no GPS record for OFFLINE_MINUTES, vehicle active in 7 d   warning (once per outage); last seen in a yard: only
+ *               after a day, a parked truck's tracker sleeps (69 of 110 such alerts in 21 days, back after an hour or so)
  *   long_stop   parked outside the yards longer than LONG_STOP_MINUTES     info    (work hours only; a place marked as a yard is home too;
  *               at a named place only while unknown_stop is on, which tells about the others)
  *   unknown_stop standing 20+ min where nothing is named                    warning (src/unknownstops.js; Telegram too)
@@ -16,6 +17,7 @@ const { UnknownStops } = require('./unknownstops');
 
 const SPOT_WITHIN_MS = 10 * 60e3; // a drain's place: the truck's stored sample this close in time
 const SAME_SPOT_M = 150;
+const PARKED_SILENT_MS = T.DAY; // in a yard: longer than any night, so that a dead tracker is still noticed
 const DRIVING_KMH = 10; // as src/unknownstops.js: slower is a mixer turning at a site
 
 class Rules {
@@ -116,14 +118,15 @@ class Rules {
     const m = T.minuteOfDay(now);
     const workTime = m >= wa && m < wb;
     for (const p of this.poller?.live.values() || []) {
-      if (p.recordTime && now - p.recordTime > offMs && active.has(p.id)) {
+      const home = p.inYard || p.yard || this.places?.yardAt(p.lat, p.lng); // since 30 Nov 2026 the fleet stands at TBB Hovli-2
+      const silentMs = p.recordTime ? now - p.recordTime : 0;
+      if (silentMs > (home ? Math.max(offMs, PARKED_SILENT_MS) : offMs) && active.has(p.id)) {
         this.raise({
           key: `no_signal:${p.id}:${p.recordTime}`, type: 'no_signal', severity: 'warning', vehicleId: p.id, t: now,
           title: `GPS signal yo'q: ${this.label(p.id)}`, body: `Oxirgi ma'lumot: ${T.localIso(p.recordTime).slice(0, 16).replace('T', ' ')} · ${this.where(p)}`,
-          silent: now - p.recordTime > T.DAY,
+          silent: silentMs > (home ? 2 * T.DAY : T.DAY), // found late (our server was off): no push
         });
       }
-      const home = p.inYard || p.yard || this.places?.yardAt(p.lat, p.lng); // since 30 Nov 2026 the fleet stands at TBB Hovli-2
       const toldElsewhere = this.unknownStops.minutes && this.unknownStops.unknown(p.lat, p.lng); // its own alert, sooner
       if ((p.status === 'stopped' || p.status === 'idle') && !home && !toldElsewhere && workTime) {
         const lastMove = this.movingAt.get(p.id) ?? this.h.get("SELECT MAX(t) t FROM positions WHERE vehicle_id = ? AND status = 'moving'", p.id)?.t;
