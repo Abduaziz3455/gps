@@ -40,7 +40,6 @@ export default {
     const { map, destroy } = createMap(host.querySelector('[data-map]'), { editPlaces: false });
     const layer = new VehicleLayer(map, { onClick: (id) => select(id), filter: match });
     layer.sync();
-    map.attributionControl.setPrefix(false);
 
     const chips = () => {
       const c = statusCounts();

@@ -83,6 +83,7 @@ function buildApi(ctx) {
   });
 
   r.get('/api/tiles/:z/:x/:y', (req, res, p) => { mapView(req); return serveTile(req, res, p, ctx); });
+  r.get('/api/basemap/:v/:z/:x/:y', (req, res, p) => { mapView(req); if (!ctx.basemap) throw httpError(404, 'Topilmadi'); return ctx.basemap.serve(req, res, p); });
 
   r.patch('/api/vehicles/:id', async (req, res, p) => {
     owner(req);
@@ -518,10 +519,12 @@ function buildApi(ctx) {
 
   /** The signed-in user, or null for a map group member. */
   const meView = (u) => {
-    if (!u) return { user: null, viewer: true, yard: config.yard, gps: !!poller, offlineMinutes: config.gps.offlineMinutes };
+    const basemap = ctx.basemap?.version() ?? null; // null: no map file, OpenStreetMap's pictures instead
+    if (!u) return { user: null, viewer: true, yard: config.yard, basemap, gps: !!poller, offlineMinutes: config.gps.offlineMinutes };
     return {
       user: u,
       yard: config.yard,
+      basemap,
       pushKey: push.publicKey,
       cameras: !!gate,
       gps: !!poller,

@@ -11,6 +11,7 @@ const V = FLEET.fuel;
 const ROUTES = [
   ['GET', '/api/vehicles', '/api/vehicles', 'user'],
   ['GET', '/api/tiles/:z/:x/:y', '/api/tiles/1/0/0', 'user'],
+  ['GET', '/api/basemap/:v/:z/:x/:y', '/api/basemap/v1/1/0/0', 'user'],
   ['PATCH', '/api/vehicles/:id', `/api/vehicles/${V}`, 'owner'],
   ['GET', '/api/vehicles/all', '/api/vehicles/all', 'owner'],
   ['GET', '/api/vehicles/:id/track', `/api/vehicles/${V}/track`, 'user'],
@@ -109,7 +110,7 @@ for (const [method, , url, access] of ROUTES) {
         const place = url.startsWith('/api/places/1/') ? (await owner.post('/api/places', { name: `Ruxsat ${who}`, lat: 41.9, lng: 69.9 })).data : null;
         const u = url.replace('/gate-events/1', `/gate-events/${server.get('SELECT MIN(id) id FROM gate_events').id}`).replace('/places/1/', `/places/${place?.id}/`);
         try {
-          expect((await client.get(u)).status).toBe(200);
+          expect((await client.get(u)).status).toBe(url.startsWith('/api/basemap/') ? 404 : 200); // let in, but this server has no map file
         } finally { if (place) await owner.del(`/api/places/${place.id}`); }
       });
     }

@@ -122,6 +122,7 @@ const config = {
   },
 
   tiles: { url: env.TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' },
+  basemap: { file: path.resolve(ROOT, env.BASEMAP_FILE || path.join(env.DATA_DIR || 'data', 'basemap.pmtiles')) }, // src/basemap.js
 
   push: {
     subject: env.VAPID_SUBJECT || 'mailto:admin@tbb-gps.uz',

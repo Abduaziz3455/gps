@@ -142,7 +142,7 @@ async function start(screen, { viewer: asViewer = false } = {}) {
   connectStream();
   wireLive();
   // The other tabs' files, so each opens at once when tapped.
-  setTimeout(() => { for (const p of viewer ? [] : PAGES) p.load().catch(() => {}); import('./leaflet.js').then((m) => m.loadLeaflet()).catch(() => {}); }, 300);
+  setTimeout(() => { for (const p of viewer ? [] : PAGES) p.load().catch(() => {}); import('./leaflet.js').then((m) => m.loadLeaflet()).catch(() => {}); if (state.me.basemap) import('../basemap.js').then((m) => m.fetchAhead()).catch(() => {}); }, 300);
 }
 
 function viewerMenu() {

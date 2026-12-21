@@ -59,7 +59,6 @@ export default {
     await loadLeaflet();
     if (!host.isConnected) return null; // left meanwhile
     const { map, destroy } = createMap($('[data-map]'), { editPlaces: false, zoom: 13 });
-    map.attributionControl.setPrefix(false);
     const trackLayer = L.layerGroup().addTo(map);
     const layer = new VehicleLayer(map, { filter: (v) => v.id === id });
     layer.select(id);

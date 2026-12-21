@@ -25,6 +25,7 @@ const { Rules } = require('./src/rules');
 const { Push } = require('./src/push');
 const { Health, gpsFresh } = require('./src/health');
 const { Outbox } = require('./src/notify/outbox');
+const { createBasemap } = require('./src/basemap');
 const { buildApi, apiHandler } = require('./src/api');
 const { serveFile, filesVersion, securityHeaders, json, CSP_MINI_APP } = require('./src/http');
 
@@ -111,7 +112,8 @@ function build() {
   const probe = config.mock ? async () => ({ ok: require('./src/mock/sim').mockFail(config.dataDir) !== 'internet' }) : undefined;
   const health = new Health({ h, config, poller, gate, rules, log, ...(probe ? { probe } : {}) });
   const outbox = new Outbox({ h, log });
-  const ctx = { h, db, config, auth, gps, nvr, poller, gate, ownReader, analytics, places, trips, plateLinks, rules, push, health, sim, outbox, log };
+  const basemap = createBasemap({ file: config.basemap.file, log });
+  const ctx = { h, db, config, auth, gps, nvr, poller, gate, ownReader, analytics, places, trips, plateLinks, rules, push, health, sim, outbox, basemap, log };
   if (config.telegram.enabled) {
     const { Telegram } = require('./src/telegram');
     ctx.telegram = new Telegram(ctx);
@@ -126,12 +128,20 @@ async function start() {
   const { config: cfg, poller, gate, analytics, places, rules, push, health, h, outbox, telegram } = ctx;
   const api = apiHandler(ctx, buildApi(ctx));
   const publicDir = path.join(__dirname, 'public');
-  const leafletDir = path.join(__dirname, 'node_modules', 'leaflet', 'dist');
+  // The map libraries' files, at /vendor/<name>/.
+  const vendor = {
+    leaflet: path.join(__dirname, 'node_modules', 'leaflet', 'dist'),
+    maplibre: path.join(__dirname, 'node_modules', 'maplibre-gl', 'dist'),
+    'maplibre-leaflet': path.join(__dirname, 'node_modules', '@maplibre', 'maplibre-gl-leaflet', 'dist'),
+  };
+  // MapLibre's .mjs files are asked for as .js: Cloudflare keeps those near the reader, .mjs it does not.
+  const vendorFile = (lib, file) => (lib === 'maplibre' ? file.replace(/\.js$/, '.mjs') : file);
   const version = require('./package.json').version;
 
   // The mini app's page with its files' version in it. In development the files change under a running server.
+  const maplibreVersion = require('maplibre-gl/package.json').version; // its files are too big to read on every page view
   const readMiniApp = () => {
-    const v = filesVersion([path.join(publicDir, 'css'), path.join(publicDir, 'js'), leafletDir]);
+    const v = filesVersion([path.join(publicDir, 'css'), path.join(publicDir, 'js'), vendor.leaflet], maplibreVersion);
     return { version: v, html: fs.readFileSync(path.join(publicDir, 'tg', 'index.html'), 'utf8').replaceAll('{{v}}', v) };
   };
   const miniApp = cfg.env === 'production' ? readMiniApp() : null;
@@ -147,8 +157,9 @@ async function start() {
     }
     if (url.pathname.startsWith('/api/')) return api(req, res, url);
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.statusCode = 405; return res.end(); }
-    if (url.pathname.startsWith('/vendor/leaflet/')) {
-      if (serveFile(req, res, leafletDir, url.pathname.slice('/vendor/leaflet/'.length), { cache: 'public, max-age=604800' })) return;
+    const lib = /^\/vendor\/([\w-]+)\/([\w./-]+)$/.exec(url.pathname);
+    if (lib && Object.hasOwn(vendor, lib[1])) {
+      if (serveFile(req, res, vendor[lib[1]], vendorFile(lib[1], lib[2]), { cache: 'public, max-age=604800' })) return;
       res.statusCode = 404;
       return res.end('Not found');
     }
@@ -163,11 +174,11 @@ async function start() {
     }
     // Its files, at an address that changes with their content: a phone keeps them for good, and never mixes the files
     // of two versions (Cloudflare has browsers keep /js/ and /css/ for 4 hours, whatever we ask).
-    const filed = /^\/tg\/v\/([0-9a-f]+)\/(css|js|vendor\/leaflet)\/([\w./-]+)$/.exec(url.pathname);
+    const filed = /^\/tg\/v\/([0-9a-f]+)\/(css|js|vendor\/(?:leaflet|maplibre|maplibre-leaflet))\/([\w./-]+)$/.exec(url.pathname);
     if (filed) {
       const cache = filed[1] === miniAppPage().version ? 'public, max-age=31536000, immutable' : 'no-store'; // a page open since before an update
-      const leaflet = filed[2] === 'vendor/leaflet';
-      if (serveFile(req, res, leaflet ? leafletDir : path.join(publicDir, filed[2]), filed[3], { cache })) return;
+      const name = filed[2].startsWith('vendor/') ? filed[2].slice('vendor/'.length) : null;
+      if (serveFile(req, res, name ? vendor[name] : path.join(publicDir, filed[2]), name ? vendorFile(name, filed[3]) : filed[3], { cache })) return;
       res.statusCode = 404;
       res.setHeader('Cache-Control', 'no-store');
       return res.end('Not found');
@@ -190,6 +201,7 @@ async function start() {
     });
   });
 
+  await ctx.basemap.ready().catch((e) => log.warn(`map data: ${e.message}`)); // the first page view must know if it is there
   if (cfg.mock) await seedMock(ctx);
   server.listen(cfg.port, cfg.host, () => log.info(`TBB Dispatcher ${version} on http://${cfg.host}:${cfg.port} [${cfg.env}]`));
 

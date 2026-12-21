@@ -15,7 +15,10 @@
     "node": ">=22.13.0"
   },
   "dependencies": {
+    "@maplibre/maplibre-gl-leaflet": "0.1.4",
     "leaflet": "1.9.4",
+    "maplibre-gl": "6.23.0",
+    "pmtiles": "4.5.0",
     "web-push": "3.6.7"
   },
   "optionalDependencies": {

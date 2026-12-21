@@ -3,12 +3,14 @@
 import { state } from './api.js';
 import { esc, icon } from './ui.js';
 import { closePanelOf, placePanel } from './places.js';
+import { addBasemap, canDraw } from './basemap.js';
 
-// OpenStreetMap tiles in both themes; the dark theme darkens them with a CSS filter (.map-dark), since the
-// free dark tile services now require API keys.
-// Tiles come through our own server (src/tiles.js): OpenStreetMap blocks browser requests without a Referer, and
+// Where our own map (basemap.js) can't be had: OpenStreetMap's ready-made pictures in both themes; the dark theme darkens
+// them with a CSS filter (.map-dark), since the free dark tile services now require API keys.
+// They come through our own server (src/tiles.js): OpenStreetMap blocks browser requests without a Referer, and
 // browsers, extensions and privacy settings can all strip it.
-const TILES = { url: '/api/tiles/{z}/{x}/{y}', attr: '&copy; OpenStreetMap', max: 19 };
+const TILES = { url: '/api/tiles/{z}/{x}/{y}', attr: '&copy; OpenStreetMap' };
+const MAX_ZOOM = 19;
 
 export const isDark = () => {
   const t = document.documentElement.dataset.theme;
@@ -200,12 +202,10 @@ function drawPlaces(map, host, editable = true, yardMark = null) {
 /** Working trucks are drawn over parked ones; the selected one over everything. */
 const markerZ = (v, selected) => (selected ? 1000 : { moving: 500, idle: 400, stopped: 100 }[v.status] || 0);
 
-/** Map with theme-following tiles and the yard circle. Returns {map, destroy}. editPlaces: false shows places read-only. */
-export function createMap(node, { center, zoom = 12, editPlaces = true } = {}) {
-  const yard = state.me?.yard;
-  const map = L.map(node, { zoomControl: true, attributionControl: true, preferCanvas: false })
-    .setView(center || (yard ? [yard.lat, yard.lng] : [41.31, 69.28]), zoom);
-  const tiles = L.tileLayer(TILES.url, { attribution: TILES.attr, maxZoom: TILES.max }).addTo(map);
+/** OpenStreetMap's pictures as the background. Returns setDark(dark). */
+function addPictures(map, dark) {
+  const node = map.getContainer();
+  const tiles = L.tileLayer(TILES.url, { attribution: TILES.attr, maxZoom: MAX_ZOOM }).addTo(map);
   // Leaflet never retries a failed tile: one hiccup at the tile server would leave a hole until the map moves.
   tiles.on('tileerror', ({ tile }) => {
     const tries = Number(tile.dataset.tries || 0);
@@ -213,22 +213,42 @@ export function createMap(node, { center, zoom = 12, editPlaces = true } = {}) {
     tile.dataset.tries = tries + 1;
     setTimeout(() => { const src = tile.src; tile.src = ''; tile.src = src; }, 1500 * (tries + 1));
   });
-  const setTiles = () => node.classList.toggle('map-dark', isDark());
-  setTiles();
+  const setDark = (now) => node.classList.toggle('map-dark', now);
+  setDark(dark);
+  return setDark;
+}
+
+/** The map under everything: our own where there is one and it can be drawn, else the pictures. Returns setDark(dark). */
+function addBackground(map) {
+  const version = state.me?.basemap;
+  let setDark;
+  if (version && canDraw()) setDark = addBasemap(map, { version, dark: isDark(), failed: () => { setDark = addPictures(map, isDark()); } });
+  else setDark = addPictures(map, isDark());
+  return (dark) => setDark(dark);
+}
+
+/** Map with a theme-following background and the yard circle. Returns {map, destroy}. editPlaces: false shows places read-only. */
+export function createMap(node, { center, zoom = 12, editPlaces = true } = {}) {
+  const yard = state.me?.yard;
+  const map = L.map(node, { zoomControl: true, attributionControl: true, preferCanvas: false, maxZoom: MAX_ZOOM })
+    .setView(center || (yard ? [yard.lat, yard.lng] : [41.31, 69.28]), zoom);
+  map.attributionControl.setPrefix(false);
+  const setDark = addBackground(map);
+  const themed = () => setDark(isDark());
   const yardMark = yard ? drawYard(map, yard) : null;
   const offPlaces = drawPlaces(map, node.parentElement, editPlaces, yardMark);
   const setZoom = () => node.classList.toggle('map-near', map.getZoom() >= NEAR_ZOOM);
   map.on('zoomend', setZoom);
   setZoom();
-  const off = state.on('theme', setTiles);
+  const off = state.on('theme', themed);
   const mq = matchMedia('(prefers-color-scheme: dark)');
-  mq.addEventListener?.('change', setTiles);
+  mq.addEventListener?.('change', themed);
   const ro = new ResizeObserver(() => map.invalidateSize());
   ro.observe(node);
   return {
     map,
     destroy() {
-      off(); offPlaces(); mq.removeEventListener?.('change', setTiles); ro.disconnect();
+      off(); offPlaces(); mq.removeEventListener?.('change', themed); ro.disconnect();
       closePanelOf(map);
       // Leaving mid-zoom: Leaflet's pending zoom-end timer would run on the removed map.
       map._animatingZoom = false; // its zoom-end timer returns early when no zoom is in progress

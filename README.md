@@ -43,7 +43,8 @@ src/reports.js       daily / monthly report, yard and camera-vs-GPS check as tex
 src/analytics.js     daily per-vehicle rollups + analytics queries
 src/rules.js         alert rules        src/push.js   Web Push        src/auth.js   users, roles, sessions
 src/api.js           JSON API + live stream (SSE)
-src/tiles.js         map tiles: this server fetches them from OpenStreetMap for the browser, a few at a time
+src/basemap.js       the map's own data, from one file (data/basemap.pmtiles, fetched by scripts/basemap.sh)
+src/tiles.js         OpenStreetMap's map pictures, where our own map can't be had: fetched for the browser, a few at a time
 src/dnscache.js      remembered DNS answers, so a burst to one host can't hold up the others
 public/              the app (index.html, css/, js/pages/*, sw.js); public/tg/ + js/tg/: the Telegram mini app
 src/mock/sim.js      simulated GPS + NVR for development (MOCK=1)
@@ -61,6 +62,9 @@ MOCK=1 NODE_ENV=development npm start
 
 Open http://localhost:8090 and log in as `owner` / `owner12345` or `dispatcher` / `dispatcher123` (demo data:
 the real fleet's names on simulated routes; the first start imports 30 simulated days).
+
+The map is OpenStreetMap's pictures until there is a map file (see docs/ARCHITECTURE.md, "The map"). For development the
+Tashkent area is enough (60 MB, needs Docker): `sh scripts/basemap.sh data/basemap.pmtiles 68.6,40.7,70.0,41.8`.
 
 Against the real systems: copy `.env.example` to `.env`, fill in GPS, NVR and the first owner account, then
 `npm start`.

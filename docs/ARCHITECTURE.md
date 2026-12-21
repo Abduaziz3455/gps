@@ -36,8 +36,8 @@ The v1 file is kept in git history (commit `7724957` matches what runs on the si
                                          └───────────────────────────────────────────────┘
 ```
 
-One Node 22 process, no build step. Dependencies: `web-push` (VAPID + payload encryption), `leaflet`
-(served locally, no CDN) and `sharp` (shrinks camera photos 2560 → 1280 px, ~1.2 MB → ~0.2 MB). SQLite is
+One Node 22 process, no build step. Dependencies: `web-push` (VAPID + payload encryption), `leaflet` and `maplibre-gl`
+(the map, served locally, no CDN), `pmtiles` (reads the map file) and `sharp` (shrinks camera photos 2560 → 1280 px, ~1.2 MB → ~0.2 MB). SQLite is
 Node's built-in `node:sqlite`.
 
 ### Two independent signals for the gate, cross-checked
@@ -126,6 +126,7 @@ recordings at once. Each event's state is in `gate_events.top_view`, so a restar
 | `src/platelinks.js` | The owner's decisions about plates no vehicle has, with the evidence for them (section 6c) |
 | `src/rules.js` | Alert rules (section 7) |
 | `src/unknownstops.js` | The rule for a truck standing where nothing is named (section 6d) |
+| `src/basemap.js` | The map's data, served from one file (section "The map") |
 | `src/trackmap.js` | The picture of the way a truck came, drawn on map tiles, for that alert's Telegram message |
 | `src/push.js` | Web Push subscriptions, per-device preferences, delivery, dead-subscription cleanup |
 | `src/cameras/topview.js` | The photo with the load, from the recording (section 2a) |
@@ -576,6 +577,26 @@ remembered in `kv`; put back to Telegram's own when switched off), `/app` answer
 `t.me/<bot>?startapp` link (groups, where Telegram allows no in-chat app buttons), and every gate alert and outage message
 ends with an "Ilovada ochish" link: `startapp=e<event>` opens the pass, `v<vehicle>` a truck, `a` the alerts. A link, not
 a button, because gate alerts are photo albums, which can't carry buttons.
+
+### The map
+
+The map under the trucks is drawn by us, in the style of a navigator: streets with names and one-way arrows, water, parks,
+houses with their numbers close up, filling stations, stations, the airport, Tashkent's districts. No shops, footpaths or
+borders. The data is OpenStreetMap's, free and without a key; nothing is asked of another service while the site is used.
+
+- **Data:** `data/basemap.pmtiles`, all of Uzbekistan (about 610 MB), cut from Protomaps' daily build by
+  `scripts/basemap.sh`. On the server cron runs it on the 1st of each month (log: `basemap.log`), so new streets
+  appear; the app sees the new file within a minute. If anything is wrong with the new file, the old one stays. `src/basemap.js`
+  finds a tile in the file and sends it as it lies there (gzipped), at an address with the file's version in it, so a
+  browser keeps it for good. `BASEMAP_FILE` names another file.
+- **Drawing:** `public/js/basemap.js` holds the style, light and dark. MapLibre GL JS draws it on the graphics chip, as one
+  layer under Leaflet's (`maplibre-gl-leaflet`), so trucks, places and tracks are the same Leaflet code as before. Names use
+  the phone's own font, so there are no font files. The districts' names are in that file: the data has none.
+- **Size:** MapLibre is 415 KB compressed, once per phone; the mini app fetches it after its first screen. A view is 50-450 KB
+  the first time and nothing after.
+- **Without it:** no file, no WebGL 2 on a real graphics chip, or MapLibre not loading: the map shows OpenStreetMap's
+  pictures through `src/tiles.js`, as before Dec 2026. Removing the file switches everybody back at their next opening.
+  The pictures in Telegram alerts (`src/trackmap.js`) always use those.
 
 ### Map tiles must not hold up the GPS polls
 

@@ -115,9 +115,9 @@ function serveFile(req, res, root, rel, { cache = 'no-cache' } = {}) {
   return true;
 }
 
-/** A short name for what the files under `dirs` hold now: it changes when any of them does. */
-function filesVersion(dirs) {
-  const hash = crypto.createHash('sha256');
+/** A short name for what the files under `dirs` hold now, and `also`: it changes when any of them does. */
+function filesVersion(dirs, also = '') {
+  const hash = crypto.createHash('sha256').update(also);
   for (const dir of dirs) {
     for (const f of fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((x) => x.isFile()).map((x) => path.join(x.parentPath, x.name)).sort()) {
       hash.update(path.relative(dir, f)).update(fs.readFileSync(f));
