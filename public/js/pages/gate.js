@@ -1,125 +1,114 @@
-// Darvoza: live feed of entries/exits with photos and the GPS check, who is inside now, manual corrections.
-import { get, patch, qs, state } from '../api.js';
-import { $, $$, html, setHtml, icon, hms, when, dur, today, dayLabel, GATE_STATUS, modal, lightbox, toast, toastError, debounce, esc } from '../ui.js';
+// Darvoza: what went through the gates on a day, at both yards. Our trucks' passes come from GPS, so they are there with
+// the cameras idle too; a camera's photo is an extra, and so are the vehicles that aren't ours, which only it sees.
+// Beside them: who stands in which yard now, and the last photos. A photo opens what the camera saw, to correct or hide it.
+import { get, patch as send, qs, state } from '../api.js';
+import { $, $$, html, setHtml, icon, hm, hms, when, dur, num, today, isDay, dayLabel, dayOf, GATE_STATUS, modal, lightbox, toast, toastError, debounce } from '../ui.js';
+import { art, patch, plate } from '../art.js';
+import { shortAddress } from '../places.js';
+import { redraw } from '../fleet.js';
+import { yardBoxes } from '../yard.js';
+import { dayPicker } from '../daypick.js';
+import { replaceQuery } from './reports.js';
 
 const HOW = {
   plate: "Raqam bo'yicha", alias: 'Biriktirilgan haqiqiy raqam', similar: "O'xshash raqam (GPS'dagi nomi farq qiladi)",
   learned: "O'rganilgan: GPS chiqish vaqtlari mos keldi", gps: "GPS bo'yicha (raqam o'qilmagan)", manual: "Qo'lda biriktirilgan", link: "Raqam rahbar tomonidan biriktirilgan",
 };
-const LONG_INSIDE_S = 2 * 3600;
+const KINDS = {
+  '': ['Hammasi'], out: ['Chiqdi', 'out'], in: ['Kirdi', 'in'], outside: ['Begona'],
+  other: ['Boshqa', '', "Hovlidan hovliga o'tishlar va kamera ko'rgan, lekin reys bo'lmagan o'tishlar"],
+};
+const PAGE = matchMedia('(max-width: 699px)').matches ? 20 : 60;
+const HM = (s) => String(s || '').toUpperCase().replace(/\s/g, '');
 
 export default {
   async render(main, { query }) {
-    const f = { direction: '', kind: '', day: today(), plate: '', all: false };
-    let events = [];
-    let more = true;
-    main.innerHTML = String(html`
+    let day = isDay(query.day) && query.day <= today() ? query.day : today();
+    let kind = query.tur in KINDS ? query.tur : '';
+    let text = '', hidden = false;
+    let passes = null, shown = PAGE, known = null;
+    setHtml(main, html`
       <div class="page">
-        <div class="tiles" id="gTiles"></div>
-        <div class="gate">
-          <section class="card">
-            <div class="card-head">
-              <h2>Hodisalar</h2>
-              <div class="seg" id="segDir" role="group" aria-label="Yo'nalish">
-                <button data-v="" aria-pressed="true">Hammasi</button><button data-v="in" aria-pressed="false">Kirish</button><button data-v="out" aria-pressed="false">Chiqish</button>
-              </div>
-              <div class="seg" id="segKind" role="group" aria-label="Turi">
-                <button data-v="" aria-pressed="true">Barchasi</button><button data-v="fleet" aria-pressed="false">Avtopark</button><button data-v="outside" aria-pressed="false">Begona</button>
-              </div>
-              <span class="spacer"></span>
-              <input type="search" id="gPlate" placeholder="Raqam" aria-label="Raqam bo'yicha qidirish" style="width:130px" />
-              <input type="date" id="gDay" aria-label="Kun" />
-              <label class="check small"><input type="checkbox" id="gAll" /> Bekor qilinganlar</label>
-            </div>
-            <div class="feed" id="feed"></div>
-            <div class="card-body" style="text-align:center"><button class="btn btn-sm" id="moreBtn" hidden>Yana yuklash</button></div>
-          </section>
-          <aside class="grid" style="gap:16px">
-            <section class="card">
-              <div class="card-head"><h2>Hozir hovlida</h2><span class="spacer"></span><span class="muted small" id="insideCount"></span></div>
-              <div id="inside"></div>
-            </section>
+        <div class="bar"><div class="chips" id="gChips" role="group" aria-label="Turi"></div><span class="spacer"></span>
+          <button class="chip" type="button" id="gMore" aria-expanded="false" aria-controls="gExtra">Yana ${icon('down')}</button><div id="gDayBox"></div></div>
+        <div class="bar" id="gExtra" hidden><label class="search">${icon('search')}<input type="search" id="gPlate" placeholder="Raqam, begonalar ham" aria-label="Raqam bo'yicha qidirish" autocomplete="off" /></label>
+          <label class="check"><input type="checkbox" id="gAll" /> Yashirilganlar ham</label></div>
+        <div class="gt">
+          <section class="card"><div class="passes" id="feed"><div class="empty">Yuklanmoqda…</div></div><button class="btn btn-ghost more" type="button" id="moreBtn" hidden>Yana ko'rsatish</button></section>
+          <aside class="gt-side">
+            <section class="card"><div class="card-head"><h2>Hozir hovlida</h2><span class="count" id="insideCount"></span></div><div id="inside"></div></section>
+            <section class="card" id="camCard" hidden><div class="card-head"><h2>Kameralar</h2><span class="muted small">asosiy hovli, oxirgi rasm</span></div><div class="cams" id="cams"></div></section>
           </aside>
         </div>
       </div>`);
     const feed = $('#feed', main);
-    $('#gDay', main).value = f.day;
-    $('#gDay', main).max = today();
 
-    const evHtml = (ev, isNew = false) => {
-      const [stText, stCls] = GATE_STATUS[ev.status] || [ev.status, ''];
-      const title = ev.vehicleLabel || ev.plateText || "Raqam o'qilmadi";
-      const sub = [
-        ev.vehicleLabel && ev.plateText && ev.plateText.replace(/\s/g, '') !== ev.vehicleLabel.replace(/\s/g, '') ? `Kamera: ${ev.plateText}` : '',
-        !ev.vehicleId && ev.plateValid ? "GPS ro'yxatida yo'q" : '',
-        ev.staySeconds ? `Ichkarida: ${dur(ev.staySeconds)}` : '',
-        ev.note || '',
-      ].filter(Boolean).join(' · ');
-      return html`<div class="ev ${ev.status === 'vetoed' ? 'vetoed' : ''} ${isNew ? 'new' : ''}" data-id="${ev.id}" role="button" tabindex="0">
-        ${ev.photos.length ? html`<img class="ev-thumb" loading="lazy" alt="" src="${ev.photos[0].url}">` : html`<div class="ev-thumb"></div>`}
-        <div class="ev-main">
-          <div class="ev-line"><span class="dir ${ev.direction}">${ev.direction === 'in' ? 'KIRDI' : 'CHIQDI'}</span><span class="ev-title">${title}</span>
-            <span class="pill ${stCls}">${stText}</span></div>
-          <div class="ev-sub">${sub || ev.camera}</div>
-        </div>
-        <div class="ev-time">${hms(ev.t)}<small>${ev.camera}</small></div></div>`;
-    };
-
-    const passesFilters = (ev) => (!f.direction || ev.direction === f.direction) && (!f.kind || (f.kind === 'fleet') === !!ev.vehicleId)
-      && (f.all || ev.status !== 'vetoed') && (!f.plate || `${ev.plate || ''}${ev.plateRaw || ''}`.includes(f.plate.toUpperCase().replace(/\s/g, '')));
-    const matches = (ev) => f.day === today() && passesFilters(ev);
-
-    async function load(append = false) {
-      const params = { from: f.day, to: f.day, direction: f.direction, kind: f.kind, plate: f.plate, status: f.all ? 'all' : '', limit: 60 };
-      if (append && events.length) params.before = events[events.length - 1].t;
+    // --- the passes ---
+    /** What there is to say about a pass beside its truck, way and yard. */
+    function about(p) {
+      const ev = p.event;
+      if (ev?.status === 'vetoed') return `Yashirilgan${ev.note ? `: ${ev.note}` : ''}`;
+      if (p.kind === 'outside') return ['Begona mashina', ev.staySeconds ? `ichkarida ${dur(ev.staySeconds)}` : '', ev.plateValid ? '' : ev.note].filter(Boolean).join(', ');
+      if (p.moved) return "Hovlidan hovliga o'tdi";
+      if (p.kind === 'other') return [GATE_STATUS[ev.status]?.[0], ev.note].filter(Boolean).join('. ');
+      if (p.dir === 'out') return p.stayS ? `Hovlida ${dur(p.stayS)} turdi` : 'Hovlidan chiqdi';
+      const from = p.place || shortAddress(p.address || '');
+      return [from ? `${from}'dan` : '', p.tripS ? `reys ${dur(p.tripS)}${p.km ? `, ${num(p.km, 1)} km` : ''}` : "chiqishi ko'rinmagan"].filter(Boolean).join(', ').replace(/^c/, 'C').replace(/^r/, 'R');
+    }
+    function rowHtml(p) {
+      const ev = p.event, photo = ev?.photos[0];
+      const inner = html`<time title="${hms(p.t)}">${hm(p.t)}</time>${patch(p.dir, p.dir === 'in' ? 'green' : 'blue')}${art(p.type, p.kind === 'outside' ? 'offline' : 'stopped')}
+        <span class="pass-main"><span>${p.label ? plate(p.label) : html`<b class="plate">Raqam o'qilmadi</b>`}<b class="pass-dir">${p.dir === 'in' ? 'Kirdi' : 'Chiqdi'}</b></span><span class="pass-about">${about(p)}</span></span>
+        <span class="pass-yard">${p.yard ? html`${icon('home')} ${p.yard}` : ''}</span>${photo ? html`<img loading="lazy" alt="Kamera rasmi" src="${photo.url}">` : html`<span class="no-photo"></span>`}`;
+      const cls = `pass ${p.kind} ${ev?.status === 'vetoed' ? 'vetoed' : ''} ${known && !known.has(p.key) ? 'new' : ''}`;
+      return ev ? html`<a class="${cls}" href="#/darvoza?event=${ev.id}" data-id="${ev.id}">${inner}</a>` : html`<a class="${cls}" href="#/transport/${p.vehicleId}?day=${day}">${inner}</a>`;
+    }
+    const named = () => { const q = HM(text); return passes.filter((p) => !q || HM(p.label).includes(q) || HM(p.event?.plate).includes(q) || HM(p.event?.plateRaw).includes(q)); };
+    function draw() {
+      if (!passes) return;
+      const all = named();
+      const n = (k) => all.filter((p) => !k || p.kind === k).length;
+      redraw($('#gChips', main), html`${Object.entries(KINDS).filter(([k]) => k !== 'other' || n(k) || kind === k).map(([k, [name, ic, title]]) => html`<button class="chip" type="button" data-f="${k}" aria-pressed="${kind === k}" title="${title || ''}">${ic ? icon(ic) : ''}${name}<b>${n(k)}</b></button>`)}`);
+      const list = all.filter((p) => !kind || p.kind === kind);
+      redraw(feed, list.length ? html`${list.slice(0, shown).map(rowHtml)}` : html`<div class="empty">${dayLabel(day)}: ${text || kind ? "bunday o'tish yo'q" : "o'tishlar yo'q"}</div>`);
+      $('#moreBtn', main).hidden = list.length <= shown;
+    }
+    async function load() {
+      const asked = day;
       try {
-        const rows = await get(`/api/gate-events?${qs(params)}`);
-        events = append ? events.concat(rows) : rows;
-        more = rows.length >= 60; // a page can run over: the server keeps events of the same second together
-        renderFeed();
-      } catch (e) { toastError(e); }
+        const r = await get(`/api/passes?${qs({ day, all: hidden ? '1' : '' })}`);
+        if (asked !== day || !main.isConnected) return;
+        const before = passes && new Set(passes.map((p) => p.key));
+        known = day === today() ? before : null; // those that have just come in light up
+        passes = r.passes;
+        draw();
+      } catch (e) {
+        if (!passes) { setHtml(feed, html`<div class="empty">Yuklab bo'lmadi</div>`); toastError(e); }
+      }
     }
-    function renderFeed() {
-      setHtml(feed, events.length ? html`${events.map((e) => evHtml(e))}` : html`<div class="empty">${dayLabel(f.day)}: hodisa yo'q</div>`);
-      $('#moreBtn', main).hidden = !more;
-    }
+    const reload = () => { passes = null; known = null; shown = PAGE; return load(); };
 
+    // --- now ---
+    let yard = null;
+    const drawYard = () => {
+      if (!yard) return;
+      const { count, markup } = yardBoxes(yard);
+      $('#insideCount', main).textContent = count || '';
+      redraw($('#inside', main), markup);
+    };
     async function loadSide() {
       try {
-        const [y, t] = await Promise.all([get('/api/yard'), get('/api/today')]);
-        renderTiles(t);
-        const now = Date.now();
-        const insideRow = (x) => {
-          const s = x.since ? (now - x.since) / 1000 : null;
-          return html`<div class="inside-row ${s > LONG_INSIDE_S ? 'long' : ''}">
-            <div><b>${x.vehicleId ? html`<a href="#/transport/${x.vehicleId}">${x.label}</a>` : x.label}</b>
-              <div class="small muted">${x.fleet ? 'Avtopark' : 'Begona'}${x.since ? ` · ${when(x.since)} dan` : ''}${x.gpsInYard ? ' · GPS ✓' : x.cameraOnly ? ' · faqat kamera' : x.fleet && x.gpsInYard === null ? " · GPS signal yo'q" : ''}${x.noCamera ? " · kamera ko'rmagan" : ''}</div></div>
-            <div class="dur" data-since="${x.since || ''}">${s != null ? dur(s) : '—'}</div></div>`;
-        };
-        // Each yard apart: the main one (cameras and GPS), then the places marked as yards (GPS only), then outside vehicles.
-        const bySince = (a, b) => (a.since || 0) - (b.since || 0);
-        const groups = [
-          { name: y.main, list: [...y.inside.filter((x) => x.fleet), ...y.gpsOnly.map((x) => ({ ...x, noCamera: true }))].sort(bySince) },
-          ...y.others.map((o) => ({ name: o.name, list: o.list })),
-        ];
-        const outside = y.inside.filter((x) => !x.fleet);
-        if (outside.length) groups.push({ name: 'Begona', list: outside });
-        const many = groups.length > 1;
-        $('#insideCount', main).textContent = `${y.fleet + outside.length} ta`;
-        setHtml($('#inside', main), y.fleet + outside.length ? html`${groups.map((g) => html`
-          ${many ? html`<div class="yard-group"><span>${g.name}</span><span>${g.list.length} ta</span></div>` : ''}
-          ${g.list.length ? g.list.map(insideRow) : html`<div class="empty small">Bo'sh</div>`}`)}`
-          : html`<div class="empty">${many ? "Hovlilar bo'sh" : "Hovli bo'sh"}</div>`);
-      } catch (e) { /* side panel is best effort */ }
-    }
-    function renderTiles(t) {
-      setHtml($('#gTiles', main), html`
-        <div class="tile"><span class="tile-label">${icon('in')} Bugun kirdi</span><span class="tile-value">${t.tripsIn}</span><span class="tile-sub">hovlilarga, GPS bo'yicha</span></div>
-        <div class="tile"><span class="tile-label">${icon('out')} Bugun chiqdi</span><span class="tile-value">${t.tripsOut}</span><span class="tile-sub">hovlilardan, GPS bo'yicha</span></div>
-        <div class="tile"><span class="tile-label">${icon('home')} Hozir hovlida</span><span class="tile-value">${t.insideFleet}</span><span class="tile-sub">+ ${t.insideOutside} begona</span></div>
-        <div class="tile"><span class="tile-label">${icon('truck')} Begona mashinalar</span><span class="tile-value">${t.outsideIn}</span><span class="tile-sub">bugun kirgan</span></div>`);
+        const [y, lastIn, lastOut] = await Promise.all([get('/api/yard'), get('/api/gate-events?direction=in&limit=1'), get('/api/gate-events?direction=out&limit=1')]);
+        if (!main.isConnected) return;
+        yard = y;
+        drawYard();
+        const cams = [lastIn[0], lastOut[0]].filter((e) => e?.photos.length);
+        $('#camCard', main).hidden = !cams.length;
+        redraw($('#cams', main), html`${cams.map((e) => html`<a href="#/darvoza?event=${e.id}" data-id="${e.id}"><img src="${e.photos[0].url}" alt=""><span><b>${e.direction === 'in' ? 'Kirish' : 'Chiqish'}</b> ${when(e.t)}${e.vehicleLabel || e.plateText ? `, ${e.vehicleLabel || e.plateText}` : ''}</span></a>`)}`);
+      } catch { /* extra: the passes are there without it */ }
     }
 
+    // --- one photo event ---
     async function openEvent(id) {
       let ev;
       try { ev = await get(`/api/gate-events/${id}`); } catch (e) { return toastError(e); }
@@ -128,90 +117,62 @@ export default {
       const body = html`
         <div class="photos">${ev.photos.length ? ev.photos.map((p) => html`<figure><img src="${p.url}" alt="${p.name}"><figcaption>${p.name}</figcaption></figure>`) : html`<div class="empty">Rasm yo'q</div>`}</div>
         <dl class="kv">
-          <dt>Vaqt</dt><dd>${dayLabel(new Date(ev.t).toLocaleDateString('en-CA', { timeZone: 'Asia/Tashkent' }))}, ${hms(ev.t)}</dd>
+          <dt>Vaqt</dt><dd>${dayLabel(dayOf(ev.t))}, ${hms(ev.t)}</dd>
           <dt>Kamera</dt><dd>${ev.camera} (${ev.direction === 'in' ? 'kirish' : 'chiqish'})</dd>
-          <dt>Raqam</dt><dd>${ev.plateText ? html`<span class="plate-chip">${ev.plateText}</span>` : "o'qilmadi"} ${ev.plateRaw && ev.plateRaw !== ev.plate ? html`<span class="muted small">(kamera o'qidi: ${ev.plateRaw})</span>` : ''}</dd>
-          <dt>Transport</dt><dd>${ev.vehicleId ? html`<a href="#/transport/${ev.vehicleId}">${ev.vehicleLabel}</a> <span class="muted small">GPS: ${ev.gpsName}</span>` : 'Avtoparkda emas / aniqlanmadi'}</dd>
+          <dt>Raqam</dt><dd>${ev.plateText ? plate(ev.plateText) : "o'qilmadi"} ${ev.plateRaw && ev.plateRaw !== ev.plate ? html`<span class="muted small">(kamera o'qidi: ${ev.plateRaw})</span>` : ''}</dd>
+          <dt>Transport</dt><dd>${ev.vehicleId ? html`<a href="#/transport/${ev.vehicleId}">${ev.vehicleLabel}</a>${ev.gpsName && ev.gpsName !== ev.vehicleLabel ? html` <span class="muted small">GPS: ${ev.gpsName}</span>` : ''}` : 'Avtoparkda emas / aniqlanmadi'}</dd>
           ${ev.identifiedBy ? html`<dt>Aniqlandi</dt><dd>${HOW[ev.identifiedBy] || ev.identifiedBy}</dd>` : ''}
           <dt>Holat</dt><dd><span class="pill ${stCls}">${stText}</span> ${ev.note || ''}</dd>
           ${ev.staySeconds ? html`<dt>Ichkarida</dt><dd>${dur(ev.staySeconds)}</dd>` : ''}
           ${ev.gap ? html`<dt>Eslatma</dt><dd>${ev.direction === 'in' ? 'Oldingi chiqishi qayd etilmagan' : 'Kirishi qayd etilmagan'}</dd>` : ''}
         </dl>
-        <div class="card" style="box-shadow:none"><div class="card-body form-row">
+        <div class="soft-box form-row">
           <label class="field"><span>To'g'ri transport</span>
             <select id="evVehicle"><option value="">— Avtoparkda emas —</option>${vehicles.map((v) => html`<option value="${v.id}" ${v.id === ev.vehicleId ? 'selected' : ''}>${v.label}${v.gpsName !== v.label ? ` (GPS: ${v.gpsName})` : ''}</option>`)}</select></label>
           <button class="btn" id="evSave">${icon('check')}<span>Saqlash</span></button>
-        </div></div>`;
+        </div>`;
       const m = modal({ title: `${ev.direction === 'in' ? 'Kirish' : 'Chiqish'}: ${ev.vehicleLabel || ev.plateText || "raqam o'qilmagan"}`, body,
         foot: html`<button class="btn ${ev.status === 'vetoed' ? '' : 'btn-danger'}" id="evHide">${icon('eyeOff')}<span>${ev.status === 'vetoed' ? 'Qaytarish' : "Noto'g'ri hodisa (yashirish)"}</span></button><span style="flex:1"></span><button class="btn" data-close>Yopish</button>` });
       $$('.photos img', m.el).forEach((img) => img.addEventListener('click', () => lightbox(img.src)));
-      $('#evSave', m.el).onclick = async () => {
-        const v = $('#evVehicle', m.el).value;
-        try { await patch(`/api/gate-events/${ev.id}`, { vehicleId: v ? Number(v) : null }); toast({ title: 'Saqlandi', kind: 'good', timeout: 2500 }); m.close(); } catch (e) { toastError(e); }
-      };
-      $('#evHide', m.el).onclick = async () => {
-        try { await patch(`/api/gate-events/${ev.id}`, { hidden: ev.status !== 'vetoed' }); m.close(); } catch (e) { toastError(e); }
-      };
+      const save = async (body, done) => { try { await send(`/api/gate-events/${ev.id}`, body); done?.(); m.close(); load(); } catch (e) { toastError(e); } };
+      $('#evSave', m.el).onclick = () => { const v = $('#evVehicle', m.el).value; save({ vehicleId: v ? Number(v) : null }, () => toast({ title: 'Saqlandi', kind: 'good', timeout: 2500 })); };
+      $('#evHide', m.el).onclick = () => save({ hidden: ev.status !== 'vetoed' });
     }
 
     // --- wiring ---
-    const seg = (id, key) => $(id, main).addEventListener('click', (e) => {
-      const b = e.target.closest('button');
+    const inAddress = () => replaceQuery('darvoza', { tur: kind, day: day === today() ? '' : day });
+    dayPicker($('#gDayBox', main), { value: day, ids: ['gDay', 'gPrev', 'gNext'], onChange: (d) => { day = d; inAddress(); reload(); } });
+    $('#gChips', main).addEventListener('click', (e) => {
+      const b = e.target.closest('[data-f]');
       if (!b) return;
-      f[key] = b.dataset.v;
-      $$(`${id} button`, main).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-      load();
+      kind = kind === b.dataset.f ? '' : b.dataset.f;
+      shown = PAGE;
+      inAddress();
+      draw();
     });
-    seg('#segDir', 'direction');
-    seg('#segKind', 'kind');
-    $('#gDay', main).addEventListener('change', (e) => { f.day = e.target.value || today(); load(); });
-    $('#gAll', main).addEventListener('change', (e) => { f.all = e.target.checked; load(); });
-    $('#gPlate', main).addEventListener('input', debounce((e) => { f.plate = e.target.value.trim(); load(); }, 300));
-    $('#moreBtn', main).onclick = () => load(true);
-    feed.addEventListener('click', (e) => { const r = e.target.closest('.ev'); if (r) openEvent(Number(r.dataset.id)); });
-    feed.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' && e.key !== ' ') return;
-      const r = e.target.closest('.ev');
-      if (r) { e.preventDefault(); openEvent(Number(r.dataset.id)); }
+    $('#gMore', main).onclick = () => {
+      const box = $('#gExtra', main);
+      box.hidden = !box.hidden;
+      $('#gMore', main).setAttribute('aria-expanded', String(!box.hidden));
+      if (!box.hidden) $('#gPlate', main).focus();
+    };
+    $('#gPlate', main).addEventListener('input', debounce((e) => { text = e.target.value.trim(); shown = PAGE; draw(); }, 200));
+    $('#gAll', main).addEventListener('change', (e) => { hidden = e.target.checked; reload(); });
+    $('#moreBtn', main).onclick = () => { shown += PAGE; draw(); };
+    main.addEventListener('click', (e) => {
+      const a = e.target.closest('a[data-id]');
+      if (!a || e.metaKey || e.ctrlKey) return;
+      e.preventDefault();
+      openEvent(Number(a.dataset.id));
     });
 
-    const sideSoon = debounce(loadSide, 800);
-    const offs = [
-      state.on('gate', (ev) => {
-        if (matches(ev)) {
-          events.unshift(ev);
-          feed.querySelector('.empty')?.remove();
-          feed.insertAdjacentHTML('afterbegin', String(evHtml(ev, true)));
-        }
-        sideSoon();
-      }),
-      state.on('gate:update', (ev) => {
-        const i = events.findIndex((x) => x.id === ev.id);
-        if (i >= 0) {
-          const node = feed.querySelector(`.ev[data-id="${CSS.escape(String(ev.id))}"]`);
-          if (passesFilters(ev)) {
-            events[i] = ev;
-            if (node) node.outerHTML = String(evHtml(ev));
-          } else {
-            // e.g. just hidden, or reassigned while the feed shows outside vehicles only
-            events.splice(i, 1);
-            node?.remove();
-            if (!events.length) renderFeed();
-          }
-        }
-        sideSoon();
-      }),
-      state.on('trips', sideSoon), // today's exits and returns come from the trip record
-    ];
-    const tick = setInterval(() => {
-      const now = Date.now();
-      for (const d of $$('.dur[data-since]', main)) if (d.dataset.since) d.textContent = dur((now - Number(d.dataset.since)) / 1000);
-    }, 30e3);
-    const sideTimer = setInterval(loadSide, 120e3);
+    const sideSoon = debounce(loadSide, 800), listSoon = debounce(() => { if (day === today() || passes?.some((p) => p.event)) load(); }, 800);
+    const both = () => { sideSoon(); listSoon(); };
+    const offs = [...['gate', 'gate:update', 'trips'].map((e) => state.on(e, both)), state.on('places:changed', both), state.on('vehicles:changed', debounce(drawYard, 1000))];
+    const every = setInterval(() => { if (!document.hidden) { drawYard(); sideSoon(); } }, 60e3);
 
     await Promise.all([load(), loadSide()]);
     if (query.event) openEvent(Number(query.event));
-    void esc;
-    return () => { offs.forEach((o) => o()); clearInterval(tick); clearInterval(sideTimer); };
+    return () => { offs.forEach((o) => o()); clearInterval(every); };
   },
 };

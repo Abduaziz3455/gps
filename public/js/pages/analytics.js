@@ -1,53 +1,47 @@
-// Tahlil (owner): the few numbers an owner checks at a glance. Four headline numbers against the previous
-// period, one daily chart, a short "needs attention" list, and vehicles ranked by trips. The full per-vehicle
-// table lives in Hisobot. The chosen period is kept in the URL (#/tahlil?from=&to=).
+// Hisobot > Umumiy (owner): what the owner wants at a glance. Four numbers against the same number of days before, the
+// days one by one, what needs a look, and the trucks that worked the most. Everything about each truck is in Mashinalar.
+// The chosen days are kept in the URL (#/tahlil?from=&to=).
 import { get, qs } from '../api.js';
-import { $, html, setHtml, icon, typeIcon, esc, num, dayLabel, shortDay, toastError } from '../ui.js';
+import { $, html, setHtml, esc, num, today, dayLabel, shortDay, toastError, downloadCsv, WEEKDAYS } from '../ui.js';
+import { art, patch, plate } from '../art.js';
 import { barChart, responsive } from '../charts.js';
-import { presetRange, rangeFromQuery, replaceQuery, rangeText, reportTabs, PRESET_LABELS } from './reports.js';
+import { PRESETS, rangeControl, rangeFromQuery, rangeText, replaceQuery, reportBar } from './reports.js';
 
-const PRESETS = ['today', 'd7', 'd30', 'month'];
-
-// good: 1 = more is better, -1 = less is better. pp: change in percentage points (for shares).
+// good: 1 = more is better, -1 = less is better, 0 = neither. pp: a share, its change is in points.
 const KPIS = [
-  { k: 'trips', label: 'Reyslar', good: 1 },
-  { k: 'km', label: 'Masofa', unit: 'km', good: 1 },
-  { k: 'fuelUsed', label: "Yoqilg'i", unit: 'L', good: -1, sub: (c) => (c.fuelPer100 != null ? `${num(c.fuelPer100, 1)} L/100 km` : '') },
-  { k: 'utilization', label: 'Foydalanish', unit: '%', pp: true, good: 1 },
+  { k: 'trips', label: 'Reys', icon: 'pin', tone: 'violet', good: 1 },
+  { k: 'km', label: 'Yurgan masofa', unit: 'km', icon: 'route', tone: 'blue', good: 0 },
+  { k: 'fuelUsed', label: "Yoqilg'i sarfi", unit: 'L', icon: 'fuel', tone: 'amber', good: -1 },
+  { k: 'utilization', label: 'Mashinalar bandligi', unit: '%', icon: 'truck', tone: 'green', pp: true, good: 1 },
 ];
+const METRICS = { trips: ['Reys', 'reys', 'reys'], km: ['Km', 'km', 'km'], fuel: ["Yoqilg'i", 'L', "litr yoqilg'i"] };
 
-function delta(cur, prev, { pp, good }) {
-  if (cur == null || prev == null) return '';
-  let d;
-  if (pp) d = cur - prev;
-  else if (prev === 0) return '';
-  else d = ((cur - prev) / Math.abs(prev)) * 100;
-  if (Math.abs(d) < 0.5) return html`<span class="delta flat">o'zgarmadi</span>`;
-  const cls = (d > 0) === (good > 0) ? 'up' : 'down';
-  return html`<span class="delta ${cls}">${d > 0 ? '▲' : '▼'} ${num(Math.abs(d))}${pp ? ' p.p.' : '%'}</span>`;
+function trend(cur, prev, { pp, good }) {
+  if (cur == null || prev == null || (!pp && !prev)) return '';
+  const d = Math.round(pp ? cur - prev : ((cur - prev) / Math.abs(prev)) * 100);
+  const cls = !d || !good ? '' : (d > 0) === (good > 0) ? 'good' : 'bad';
+  return html`<span class="trend ${cls}">${d > 0 ? '+' : d < 0 ? '−' : ''}${num(Math.abs(d))}%</span>`;
 }
 
-function tile(def, cur, prev) {
-  const v = cur[def.k];
-  return html`<div class="tile">
-    <div class="tile-label">${def.label}</div>
-    <div class="tile-value">${v == null ? '—' : num(v)}${v != null && def.unit ? html`<small>${def.unit}</small>` : ''}</div>
-    <div class="tile-sub">${delta(v, prev[def.k], def)} ${def.sub?.(cur) || ''}</div>
-  </div>`;
+function tile(def, cur, prev, days) {
+  const v = cur[def.k], was = prev[def.k];
+  return html`<div class="tile" title="${was == null ? null : `Oldingi ${days} kun: ${num(was)} ${def.unit || ''}`}">${patch(def.icon, def.tone)}
+    <span><b class="tile-value">${v == null ? '—' : num(v)}${v != null && def.unit ? html`<small>${def.unit}</small>` : ''}</b><span class="tile-sub">${def.label}</span>${was == null ? '' : html`<span class="tile-sub tile-was">oldin ${num(was)}</span>`}</span>
+    ${trend(v, was, def)}</div>`;
 }
 
-/** Only what needs a look; empty means all is well. */
-function attention(c, vehicles) {
+const some = (list, n = 3) => `${list.slice(0, n).map((v) => v.label).join(', ')}${list.length > n ? ` va yana ${list.length - n} ta` : ''}`;
+/** Only what needs a look. */
+function attention(c, vehicles, q) {
   const items = [];
-  if (c.drains) items.push({ sev: 'bad', text: `Yoqilg'i to'kildi: ${c.drains} marta, jami ${num(c.drainL)} L`, href: '#/ogohlantirish?state=all&type=fuel_drain' });
+  if (c.drains) items.push(['fuel', 'red', `${c.drains} marta yoqilg'i to'kildi`, `Jami ${num(c.drainL)} L: ${some(vehicles.filter((v) => v.drainL > 0))}`, '#/ogohlantirish?state=all&type=fuel_drain']);
   const over = vehicles.filter((v) => v.fuelNorm && v.fuelPer100 > v.fuelNorm * 1.15);
-  if (over.length) items.push({ sev: 'warn', text: `Yoqilg'i normadan ko'p: ${over.map((v) => v.label).join(', ')}` });
+  if (over.length) items.push(['speed', 'amber', "Yoqilg'i sarfi normadan ko'p", some(over), `#/hisobot?${q}`]);
   const idle = vehicles.filter((v) => !v.trips && v.km < 5);
-  if (idle.length) items.push({ sev: '', text: `Ishlamagan: ${idle.length} ta transport (${idle.slice(0, 4).map((v) => v.label).join(', ')}${idle.length > 4 ? '…' : ''})` });
-  if (c.outsideVisits) items.push({ sev: '', text: `Begona mashinalar ${c.outsideVisits} marta kirdi (${c.outsidePlates} ta raqam)`, href: `#/darvoza` });
-  if (!items.length) return html`<div class="empty">${icon('check')} Diqqat talab qiladigan narsa yo'q</div>`;
-  return html`<ul class="att-list">${items.map((i) => html`<li class="att ${i.sev}">
-    ${icon(i.sev === 'bad' || i.sev === 'warn' ? 'alert' : 'info')}<span>${i.text}</span>${i.href ? html`<a href="${i.href}">Ko'rish</a>` : ''}</li>`)}</ul>`;
+  if (idle.length) items.push(['truck', 'grey', `${idle.length} ta mashina ishlamadi`, some(idle), `#/hisobot?${q}`]);
+  if (c.outsideVisits) items.push(['gate', 'blue', `Begona mashinalar ${c.outsideVisits} marta kirdi`, `${c.outsidePlates} xil raqam`, '#/darvoza?tur=outside']);
+  return items.length ? html`${items.map(([ic, tone, title, text, href]) => html`<a href="${href}">${patch(ic, tone)}<span><b>${title}</b>${text}</span></a>`)}`
+    : html`<div class="al-empty">${patch('check', 'green')}<h2>Hammasi joyida</h2></div>`;
 }
 
 export default {
@@ -58,79 +52,51 @@ export default {
     let seq = 0, alive = true, dispose = null;
 
     setHtml(main, html`<div class="page">
-      ${reportTabs('tahlil')}
-      <div class="page-head">
-        <div class="small muted" id="anRange"></div>
-        <span class="spacer"></span>
-        <div class="seg" id="anPreset" role="group" aria-label="Davr">${PRESETS.map((k) => html`<button type="button" data-p="${k}" aria-pressed="false">${PRESET_LABELS[k]}</button>`)}</div>
+      ${reportBar('tahlil', ['anRange', 'anCsv', 'anPrint'])}
+      <div class="print-only"><h2 id="anTitle"></h2></div>
+      <div class="tiles rp-tiles" id="anKpis"></div>
+      <div class="rp-main">
+        <section class="card"><div class="card-head"><h2>Kunlar bo'yicha</h2><span class="spacer"></span>
+          <div class="seg" id="anMetric" role="group" aria-label="Ko'rsatkich">${Object.entries(METRICS).map(([k, [name]]) => html`<button type="button" data-m="${k}" aria-pressed="${k === metric}">${name}</button>`)}</div></div>
+          <div class="card-body"><div id="anChart"></div></div></section>
+        <section class="card"><div class="card-head"><h2>Diqqat qiling</h2></div><div class="notes" id="anAtt"></div></section>
       </div>
-      <div class="tiles an-tiles" id="anKpis"></div>
-      <div class="grid an-grid">
-        <section class="card">
-          <div class="card-head"><h3 id="chTitle">Kunlik reyslar</h3><span class="spacer"></span>
-            <div class="seg" id="anMetric" role="group" aria-label="Ko'rsatkich">
-              <button type="button" data-m="trips" aria-pressed="true">Reyslar</button><button type="button" data-m="km" aria-pressed="false">Km</button>
-            </div></div>
-          <div class="card-body"><div id="anChart"></div></div>
-        </section>
-        <section class="card">
-          <div class="card-head"><h3>Diqqat</h3></div>
-          <div id="anAtt"></div>
-        </section>
-      </div>
-      <section class="card">
-        <div class="card-head"><h3>Transportlar</h3><span class="small muted">reyslar bo'yicha</span><span class="spacer"></span>
-          <a class="btn btn-sm" id="anFull" href="#/hisobot">To'liq jadval</a></div>
-        <div id="anTable"></div>
-      </section>
+      <section class="card"><div class="card-head"><h2>Eng ko'p ishlagan mashinalar</h2><span class="spacer"></span><a id="anFull" href="#/hisobot">Barchasi</a></div><div class="rank" id="anTable"></div></section>
     </div>`);
 
     const drawChart = () => {
       const el = $('#anChart', main);
       dispose?.();
-      $('#chTitle', main).textContent = metric === 'trips' ? 'Kunlik reyslar' : 'Kunlik masofa, km';
-      if (!series.some((s) => s[metric])) { dispose = null; return setHtml(el, html`<div class="empty">Bu davrda ma'lumot yo'q</div>`); }
-      const unit = metric === 'trips' ? 'reys' : 'km';
-      const data = series.map((s) => ({ label: shortDay(s.day), value: s[metric] || 0, tip: `<b>${esc(dayLabel(s.day))}</b>: ${esc(num(s[metric]))} ${unit}` }));
-      dispose = responsive(el, () => barChart(el, data, { height: 220, unit, valueLabels: data.length <= 14 }));
+      dispose = null;
+      if (!series.some((s) => s[metric])) { setHtml(el, html`<div class="empty">Bu davrda ma'lumot yo'q</div>`); return; }
+      const [, unit, words] = METRICS[metric], few = series.length <= 14;
+      const name = (day) => (day === today() ? 'Bugun' : few ? `${WEEKDAYS[(new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7]} ${Number(day.slice(8))}` : shortDay(day));
+      const data = series.map((s) => ({ label: name(s.day), on: s.day === today(), value: s[metric] || 0, tip: `<b>${esc(dayLabel(s.day))}</b>: ${esc(num(s[metric] || 0))} ${words}` }));
+      // A day's bar opens that day, truck by truck.
+      dispose = responsive(el, () => barChart(el, data, { height: 230, unit, whole: metric === 'trips', valueLabels: few, onPick: (i) => { location.hash = `#/hisobot?${qs({ from: series[i].day, to: series[i].day })}`; } }));
     };
-
-    const drawTable = (vehicles) => {
-      const rows = vehicles.filter((v) => v.trips || v.km >= 1);
-      const max = Math.max(1, ...rows.map((v) => v.trips));
-      setHtml($('#anTable', main), rows.length ? html`<div class="table-wrap"><table class="table">
-        <thead><tr><th>Transport</th><th class="num">Reys</th><th class="an-barcol" aria-hidden="true"></th><th class="num">Km</th><th class="num">Ishlagan kun</th></tr></thead>
-        <tbody>${rows.map((v) => html`<tr class="clickable" data-id="${v.id}">
-          <td class="nowrap">${typeIcon(v.type)} <b>${v.label}</b></td><td class="num">${v.trips}</td>
-          <td class="an-barcol"><span class="an-bar" style="width:${Math.round((v.trips / max) * 100)}%"></span></td>
-          <td class="num">${num(v.km)}</td><td class="num">${v.activeDays}/${v.days}</td></tr>`)}</tbody></table></div>`
-        : html`<div class="empty">Bu davrda ishlagan transport yo'q</div>`);
+    const drawRank = (vehicles) => {
+      const rows = vehicles.filter((v) => v.trips || v.km >= 1).slice(0, 10), most = Math.max(1, ...rows.map((v) => v.trips));
+      setHtml($('#anTable', main), rows.length ? html`${rows.map((v, i) => html`<a href="#/transport/${v.id}" title="${v.activeDays} kun ishlagan (${v.days} kundan)"><em>${i + 1}</em>${art(v.type)}${plate(v.label)}<i><u style="width:${(v.trips / most) * 100}%"></u></i><b>${v.trips}</b><span>reys</span><b class="rank-km">${num(v.km)}</b><span class="rank-km">km</span></a>`)}`
+        : html`<div class="empty">Bu davrda hech bir mashina ishlamagan</div>`);
     };
 
     const load = async () => {
-      const my = ++seq;
-      const q = qs(range);
-      for (const b of $('#anPreset', main).children) { const p = presetRange(b.dataset.p); b.setAttribute('aria-pressed', String(p.from === range.from && p.to === range.to)); }
+      const my = ++seq, q = qs(range);
       $('#anFull', main).href = `#/hisobot?${q}`;
+      $('#anTitle', main).textContent = `Hisobot: ${rangeText(range)}`;
       try {
         const [ov, s, vehicles] = await Promise.all([get(`/api/analytics/overview?${q}`), get(`/api/analytics/series?${q}`), get(`/api/analytics/vehicles?${q}`)]);
         if (!alive || my !== seq) return;
-        $('#anRange', main).textContent = `${rangeText(range)} · oldingi ${ov.days} kunga nisbatan`;
-        setHtml($('#anKpis', main), html`${KPIS.map((d) => tile(d, ov.current, ov.previous))}`);
+        setHtml($('#anKpis', main), html`${KPIS.map((d) => tile(d, ov.current, ov.previous, ov.days))}`);
         series = s;
         drawChart();
-        setHtml($('#anAtt', main), attention(ov.current, vehicles));
-        drawTable(vehicles);
+        setHtml($('#anAtt', main), attention(ov.current, vehicles, q));
+        drawRank(vehicles);
       } catch (e) { if (alive && my === seq) toastError(e); }
     };
 
-    $('#anPreset', main).addEventListener('click', (e) => {
-      const b = e.target.closest('[data-p]');
-      if (!b) return;
-      range = presetRange(b.dataset.p);
-      replaceQuery('tahlil', range);
-      load();
-    });
+    rangeControl($('#anRange', main), { presets: PRESETS, value: range, onChange: (r) => { range = r; replaceQuery('tahlil', range); load(); } });
     $('#anMetric', main).addEventListener('click', (e) => {
       const b = e.target.closest('[data-m]');
       if (!b || b.dataset.m === metric) return;
@@ -138,7 +104,12 @@ export default {
       for (const x of $('#anMetric', main).children) x.setAttribute('aria-pressed', String(x === b));
       drawChart();
     });
-    $('#anTable', main).addEventListener('click', (e) => { const r = e.target.closest('tr[data-id]'); if (r) location.hash = `#/transport/${r.dataset.id}`; });
+    $('#anPrint', main).addEventListener('click', () => window.print());
+    $('#anCsv', main).addEventListener('click', () => {
+      if (!series.length) return toastError(new Error("Eksport uchun ma'lumot yo'q"));
+      const dec = (v) => (v == null ? '' : String(v).replace('.', ','));
+      return downloadCsv(`umumiy_${range.from}_${range.to}.csv`, ['Kun', 'Reys', 'Km', "Yoqilg'i, L", 'Motosoat', 'Ishlagan mashina'], series.map((s) => [s.day, s.trips, dec(s.km), dec(s.fuel), dec(s.engineHours), s.active]));
+    });
 
     await load();
     return () => { alive = false; dispose?.(); };

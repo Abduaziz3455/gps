@@ -320,7 +320,7 @@ test('Telegram mini app: a map group member without an account gets the live map
   assert.deepEqual([screen.me, screen.vehicles], [me.data, vehicles.data]);
 
   // Everything else stays closed.
-  for (const path of ['/api/gate-events', '/api/alerts', '/api/today', '/api/yard', '/api/health', '/api/trips', '/api/vehicles/1/days', '/api/reports/vehicles', '/api/users', '/api/system']) {
+  for (const path of ['/api/gate-events', '/api/alerts', '/api/today', '/api/yard', '/api/health', '/api/trips', '/api/passes', '/api/vehicles/1/days', '/api/reports/vehicles', '/api/users', '/api/system']) {
     assert.equal((await call(path, { cookie })).status, 401, path);
   }
   assert.equal((await call('/api/vehicles/1', { method: 'PATCH', body: { name: 'x' }, cookie })).status, 401);
@@ -390,7 +390,7 @@ test('Telegram mini app: a member of a group with full access is a dispatcher wi
   assert.deepEqual([r.data.linked, r.data.viewer, r.data.user.role, r.data.user.name], [true, undefined, 'dispatcher', 'Ali']);
   assert.ok(r.data.screen.today && r.data.screen.alerts.length === 2);
   const cookie = cookieOf(r);
-  for (const path of ['/api/me', '/api/gate-events', '/api/alerts', '/api/today', '/api/yard', '/api/trips', '/api/vehicles/1/days', `/api/reports/vehicles?from=${T.today()}&to=${T.today()}`]) {
+  for (const path of ['/api/me', '/api/gate-events', '/api/alerts', '/api/today', '/api/yard', '/api/trips', '/api/passes', '/api/vehicles/1/days', `/api/reports/vehicles?from=${T.today()}&to=${T.today()}`]) {
     assert.equal((await call(path, { cookie })).status, 200, path);
   }
   assert.ok('today' in (await call('/api/vehicles', { cookie })).data[0]);

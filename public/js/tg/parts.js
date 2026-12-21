@@ -1,8 +1,8 @@
 // Pieces several mini app screens draw: a gate pass, an alert, a truck, figures, a period switch.
 import { post, state } from '../api.js';
 import { html, icon, hm, shortDay, dayOf, dayLabel, today, addDays, when, dur, num, STATUS, ago, toastError } from '../ui.js';
-import { nameAt } from '../places.js';
-import { art, plate } from './art.js';
+import { shortAddress, whereText } from '../places.js';
+import { art, patch, plate } from '../art.js';
 import * as tg from './telegram.js';
 
 /** The last answer each screen got. A screen opened again draws it at once, then asks for news. */
@@ -16,8 +16,7 @@ export const empty = (text) => html`<div class="tg-empty">${art('mixer', 'offlin
 
 /** A truck's kind, for its picture. */
 export const typeOf = (id) => state.vehicles.get(id)?.type;
-/** An icon on a soft patch of its colour: blue, green, red, amber, violet, grey. */
-export const patch = (name, tone = 'blue') => html`<span class="tg-patch ${tone}">${icon(name)}</span>`;
+export { patch, shortAddress, whereText };
 
 /** One pass through the gate: which way, who, when; what GPS says only when it is not what one expects. Opens the pass.
  * `known`: on the truck's own page, which needs no plate on every row. */
@@ -82,15 +81,6 @@ export function wireAck(root, after) {
     } catch (err) { b.disabled = false; toastError(err); }
   });
 }
-
-/** A GPS address without the city and country every one of them ends with (as the bot's reports do). */
-export function shortAddress(a = '') {
-  for (const tail of [', Ташкент, Узбекистан', ', Узбекистан']) if (a.endsWith(tail) && a.length > tail.length) return a.slice(0, -tail.length);
-  return a;
-}
-
-/** Where a truck is, in the words people use. */
-export const whereText = (v) => (v.lat == null ? '' : nameAt(v.lat, v.lng) || shortAddress(v.address || ''));
 
 const FRESH_MS = 10 * 60e3;
 /** Who, doing what, where: the top of a truck's card. How old the signal is only when it is old. */

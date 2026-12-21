@@ -7,7 +7,7 @@ const NS = 'http://www.w3.org/2000/svg';
 function niceMax(v) {
   if (!v || v <= 0) return 1;
   const p = 10 ** Math.floor(Math.log10(v));
-  for (const m of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= v) return m * p;
+  for (const m of [1, 1.2, 1.6, 2, 2.4, 3.2, 4, 6, 8, 10]) if (m * p >= v) return m * p; // a quarter of each is a round number
   return 10 * p;
 }
 const fmtTick = (v) => (v >= 1000 ? `${(v / 1000).toLocaleString('ru-RU', { maximumFractionDigits: 1 }).replace(',', '.')}k` : String(Math.round(v * 10) / 10));
@@ -22,16 +22,18 @@ function tooltip(container) {
 }
 
 /**
- * Bar chart. data: [{label, value, tip?}], opts: {height, unit, labelEvery, highlight(i)}.
+ * Bar chart. data: [{label, value, tip?, on?: its label stands out}], opts: {height, unit, labelEvery, valueLabels, whole:
+ * only whole numbers on the axis, onPick(i): a press on a bar}.
  * Bars are 4px-rounded at the data end, anchored to the baseline, with a 2px gap.
  */
-export function barChart(container, data, { height = 200, unit = '', labelEvery = 0, valueLabels = false } = {}) {
+export function barChart(container, data, { height = 200, unit = '', labelEvery = 0, valueLabels = false, whole = false, onPick = null } = {}) {
   container.classList.add('chart');
   container.innerHTML = '';
   const width = Math.max(260, container.clientWidth || 600);
   const pad = { l: 40, r: 8, t: 12, b: 26 };
   const w = width - pad.l - pad.r, h = height - pad.t - pad.b;
-  const max = niceMax(Math.max(0, ...data.map((d) => d.value || 0)));
+  const top = niceMax(Math.max(0, ...data.map((d) => d.value || 0)));
+  const max = whole ? Math.ceil(top / 4) * 4 : top; // things counted one by one: no 0.8 on the axis
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
   svg.setAttribute('height', height);
@@ -57,7 +59,7 @@ export function barChart(container, data, { height = 200, unit = '', labelEvery 
     s += `<g class="col" data-i="${i}"><rect class="bar-hit" x="${pad.l + slot * i}" y="${pad.t}" width="${slot}" height="${h}"/>${path ? `<path class="bar${d.dim ? ' dim' : ''}" d="${path}"/>` : ''}</g>`;
     // The label sits over the column: it mustn't take the mouse, or hovering a number hides the tooltip.
     if (valueLabels && v > 0 && bw >= 18) s += `<text class="axis-text" pointer-events="none" x="${x + bw / 2}" y="${y - 4}" text-anchor="middle">${fmtTick(v)}</text>`;
-    if (i % every === 0) s += `<text class="axis-text" x="${pad.l + slot * i + slot / 2}" y="${height - 8}" text-anchor="middle">${esc(d.label)}</text>`;
+    if (i % every === 0) s += `<text class="axis-text${d.on ? ' on' : ''}" x="${pad.l + slot * i + slot / 2}" y="${height - 8}" text-anchor="middle">${esc(d.label)}</text>`;
   });
   svg.innerHTML = s;
   container.append(svg);
@@ -72,6 +74,10 @@ export function barChart(container, data, { height = 200, unit = '', labelEvery 
     tip.show(x, y, d.tip || `<b>${esc(d.label)}</b>: ${esc(fmtTick(d.value || 0))}${unit ? ' ' + esc(unit) : ''}`);
   });
   svg.addEventListener('mouseleave', () => tip.hide());
+  if (onPick) {
+    svg.classList.add('picks');
+    svg.addEventListener('click', (e) => { const g = e.target.closest('g.col'); if (g) onPick(Number(g.dataset.i)); });
+  }
   return svg;
 }
 

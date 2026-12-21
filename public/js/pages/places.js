@@ -1,12 +1,12 @@
-// Joylar: the places marked on the map and how many trips (reys) trucks made to each, for any range.
+// Hisobot > Joylar: the places marked on the map and how many trips (reys) trucks made to each, for any range.
 // Everyone reads; the owner changes a place here and marks new ones on a vehicle's track.
 // ?lat=&lng= opens a point for naming: the "Joyni nomlash" button of a "Notanish joyda turibdi" alert leads here.
 /* global L */
 import { get, qs, state } from '../api.js';
-import { $, $$, html, setHtml, icon, typeIcon, num, dur, when, toast, toastError, downloadCsv } from '../ui.js';
+import { $, $$, html, setHtml, icon, num, dur, when, toast, toastError, downloadCsv } from '../ui.js';
 import { createMap } from '../map.js';
 import { RADIUS, distanceM, ignoreSpot, placePanel, restoreSpot, yardDistanceM } from '../places.js';
-import { rangeControl, rangeFromQuery, rangeText, replaceQuery, reportTabs } from './reports.js';
+import { PRESETS, rangeControl, rangeFromQuery, rangeText, replaceQuery, reportBar, truckCell } from './reports.js';
 
 const stay = (min) => (min == null ? '—' : dur(min * 60));
 
@@ -18,16 +18,10 @@ export default {
     let seq = 0, alive = true, fitted = false;
 
     setHtml(main, html`<div class="page">
-      ${reportTabs('joylar')}
-      <div class="page-head">
-        <div class="small muted" id="plRange"></div>
-        <span class="spacer"></span>
-        <div id="plRangeCtl"></div>
-        <button class="btn" id="plCsv" type="button">${icon('download')}<span>CSV</span></button>
-      </div>
+      ${reportBar('joylar', ['plRangeCtl', 'plCsv'])}
       <div class="pl-grid">
-        <div class="grid" style="gap:16px">
-          <section class="card"><div id="plTable"><div class="empty"><div class="spinner" style="margin:auto"></div></div></div></section>
+        <div class="pl-lists">
+          <section class="card"><div id="plTable"><div class="empty">Yuklanmoqda…</div></div></section>
           <section class="card" id="plDetail" hidden></section>
           <section class="card" id="plSuggest" hidden></section>
           <details class="card pl-ignored" id="plIgnored" hidden></details>
@@ -47,15 +41,18 @@ export default {
     const remember = () => replaceQuery('joylar', { ...range, place: selected });
 
     const drawTable = () => {
-      setHtml($('#plTable', main), rows.length ? html`<div class="table-wrap"><table class="table">
-        <thead><tr><th>Joy</th><th class="num">Reys</th><th class="num">Transport</th><th class="num">O'rtacha turish</th><th>Oxirgi</th></tr></thead>
-        <tbody>${rows.map((p) => html`<tr class="clickable${p.id === selected ? ' pl-selected' : ''}" data-id="${p.id}" tabindex="0">
-          <td><b>${p.name}</b><div class="small muted">${num(p.radiusM)} m radius${p.yard ? ' · hovli' : p.countsTrip === false ? ' · reys hisoblanmaydi' : ''}</div></td>
-          <td class="num">${p.computing ? html`<span class="muted small">hisoblanmoqda…</span>` : p.trips}</td>
+      const most = Math.max(1, ...rows.map((p) => p.trips || 0));
+      const kind = (p) => (p.yard ? 'hovli' : p.countsTrip === false ? 'reys emas' : '');
+      setHtml($('#plTable', main), rows.length ? html`<div class="table-wrap"><table class="table as-rows">
+        <thead><tr><th>Joy</th><th class="num">Reys</th><th class="num">Mashina</th><th class="num">O'rtacha turish</th><th>Oxirgi</th></tr></thead>
+        <tbody>${rows.map((p) => html`<tr class="clickable${p.id === selected ? ' pl-selected' : ''}" data-id="${p.id}" tabindex="0" title="${num(p.radiusM)} m radius">
+          <td><b>${p.name}</b>${kind(p) ? html`<span class="small muted"> ${kind(p)}</span>` : ''}${p.computing ? '' : html`<i class="pl-bar">${p.trips ? html`<u style="width:${(p.trips / most) * 100}%"></u>` : ''}</i>`}</td>
+          <td class="num${kind(p) ? ' muted' : ''}">${p.computing ? html`<span class="muted small">hisoblanmoqda…</span>` : p.trips}</td>
           <td class="num">${p.computing ? '' : p.vehicles}</td>
-          <td class="num">${p.computing ? '' : stay(p.avgStayMin)}</td>
-          <td class="nowrap">${p.lastAt ? when(p.lastAt) : '—'}</td></tr>`)}</tbody></table></div>`
-        : html`<div class="empty">Hali joy belgilanmagan.<br>${state.isOwner ? html`Transport sahifasida xaritadagi to'xtash nuqtasini bosing: <a href="#/transport">Transport</a>` : 'Joylarni rahbar belgilaydi.'}</div>`);
+          <td class="num nowrap">${p.computing ? '' : stay(p.avgStayMin)}</td>
+          <td class="nowrap">${p.lastAt ? when(p.lastAt) : '—'}</td>
+          <td class="m-only">${p.computing ? 'hisoblanmoqda…' : html`<b>${p.trips}</b> ${kind(p) ? 'marta' : 'reys'}<span>${p.vehicles} mashina, ${stay(p.avgStayMin)}</span>`}</td></tr>`)}</tbody></table></div>`
+        : html`<div class="empty">Hali joy belgilanmagan.<br>${state.isOwner ? html`Mashina sahifasida xaritadagi to'xtash nuqtasini bosing: <a href="#/transport">Transport</a>` : 'Joylarni rahbar belgilaydi.'}</div>`);
     };
 
     const drawDetail = async () => {
@@ -67,12 +64,12 @@ export default {
       try {
         const list = await get(`/api/places/${p.id}/vehicles?${qs(range)}`);
         if (!alive || my !== seq) return;
-        setHtml(box, html`<div class="card-head"><h3>${p.name}</h3><span class="small muted">qaysi transport necha marta</span><span class="spacer"></span>
-          ${state.isOwner ? html`<button class="btn btn-sm" id="plEdit" type="button">Tahrirlash</button>` : ''}</div>
-          ${list.length ? html`<div class="table-wrap"><table class="table">
-            <thead><tr><th>Transport</th><th class="num">Reys</th><th class="num">O'rtacha turish</th><th>Oxirgi</th></tr></thead>
-            <tbody>${list.map((v) => html`<tr class="clickable" data-v="${v.id}"><td class="nowrap">${typeIcon(v.type)} <b>${v.label}</b></td><td class="num">${v.trips}</td><td class="num">${stay(v.avgStayMin)}</td><td class="nowrap">${when(v.lastAt)}</td></tr>`)}</tbody>
-          </table></div>` : html`<div class="empty">${rangeText(range)}: bu joyga transport bormagan</div>`}`);
+        setHtml(box, html`<div class="card-head"><h2>${p.name}</h2><span class="spacer"></span>${state.isOwner ? html`<button class="btn btn-sm" id="plEdit" type="button">Tahrirlash</button>` : ''}</div>
+          ${list.length ? html`<div class="table-wrap"><table class="table as-rows">
+            <thead><tr><th>Mashina</th><th class="num">Reys</th><th class="num">O'rtacha turish</th><th>Oxirgi</th></tr></thead>
+            <tbody>${list.map((v) => html`<tr class="clickable" data-v="${v.id}"><td>${truckCell(v)}</td><td class="num">${v.trips}</td><td class="num nowrap">${stay(v.avgStayMin)}</td><td class="nowrap">${when(v.lastAt)}</td>
+              <td class="m-only"><b>${v.trips}</b> reys<span>oxirgi ${when(v.lastAt)}</span></td></tr>`)}</tbody>
+          </table></div>` : html`<div class="empty">${rangeText(range)}: bu joyga mashina bormagan</div>`}`);
         const edit = $('#plEdit', box);
         if (edit) edit.onclick = () => placePanel({ host: $('#plMapCard', main), map, lat: p.lat, lng: p.lng, place: p });
       } catch (e) { if (alive && my === seq) toastError(e); }
@@ -81,17 +78,16 @@ export default {
     /** Spots trucks often stop at: the owner looks at one on this map, then names it or says it doesn't matter. */
     let preview = null;
     const clearPreview = () => { preview?.remove(); preview = null; };
-    const yardKm = (c) => `${num(yardDistanceM(c.lat, c.lng) / 1000, 1)} km`; // from the nearest yard
+    const spotText = (c) => html`${c.visits == null ? '' : html`<b>${c.visits} marta</b> `}<span class="muted">${[c.vehicles == null ? '' : `${c.vehicles} mashina`, `hovlidan ${num(yardDistanceM(c.lat, c.lng) / 1000, 1)} km`].filter(Boolean).join(', ')}</span>`; // from the nearest yard
     const drawSuggestions = () => {
       clearPreview();
       const box = $('#plSuggest', main);
       const list = state.commonPlaces;
       box.hidden = !list.length;
       if (!list.length) return;
-      setHtml(box, html`<div class="card-head"><h3>Tavsiya etilgan joylar</h3><span class="small muted">qatorni bosing: joy xaritada ko'rinadi</span></div>
-        <div class="table-wrap"><table class="table"><thead><tr><th class="num">Tashrif</th><th class="num">Transport</th><th class="num" title="Eng yaqin hovligacha">Hovlidan</th><th></th></tr></thead>
-        <tbody>${list.map((c, i) => html`<tr class="clickable" data-c="${i}" tabindex="0"><td class="num"><b>${c.visits}</b> marta</td><td class="num">${c.vehicles}</td><td class="num nowrap">${yardKm(c)}</td>
-          <td class="right nowrap"><button class="btn btn-sm btn-ghost" type="button" data-ignore>E'tiborsiz qoldirish</button> <button class="btn btn-sm" type="button" data-name>Nomlash</button></td></tr>`)}</tbody></table></div>`);
+      setHtml(box, html`<div class="card-head"><h2>Tavsiya etilgan joylar</h2><span class="small muted">qatorni bosing: joy xaritada ko'rinadi</span></div>
+        <table class="table spots"><tbody>${list.map((c, i) => html`<tr class="clickable" data-c="${i}" tabindex="0"><td>${spotText(c)}</td>
+          <td class="right nowrap"><button class="round-btn soft" type="button" data-ignore title="E'tiborsiz qoldirish" aria-label="E'tiborsiz qoldirish">${icon('eyeOff')}</button> <button class="btn btn-sm" type="button" data-name>Nomlash</button></td></tr>`)}</tbody></table>`);
     };
 
     /** The spots the owner ignored, folded away: only the owner has it, and only when there are some. */
@@ -100,12 +96,10 @@ export default {
       const list = state.ignoredPlaces;
       box.hidden = !list.length;
       if (!list.length) { box.open = false; return; }
-      const count = (v) => (v == null ? '—' : v);
       setHtml(box, html`<summary>E'tiborsiz qoldirilganlar (${list.length})</summary>
-        <p class="small muted pl-ignored-note">Transportlar bu yerga qatnashda davom etsa, 7 kundan keyin o'zi yana taklif qilinadi.</p>
-        <div class="table-wrap"><table class="table"><thead><tr><th class="num">Tashrif</th><th class="num">Transport</th><th class="num" title="Eng yaqin hovligacha">Hovlidan</th><th>Qachon</th><th></th></tr></thead>
-        <tbody>${list.map((c, i) => html`<tr class="clickable" data-ig="${i}"><td class="num"><b>${count(c.visits)}</b> marta</td><td class="num">${count(c.vehicles)}</td><td class="num nowrap">${yardKm(c)}</td><td class="nowrap">${c.at ? when(c.at) : '—'}</td>
-          <td class="right"><button class="btn btn-sm" type="button" data-restore>Qaytarish</button></td></tr>`)}</tbody></table></div>`);
+        <p class="small muted pl-ignored-note">Mashinalar bu yerga qatnashda davom etsa, 7 kundan keyin o'zi yana taklif qilinadi.</p>
+        <table class="table spots"><tbody>${list.map((c, i) => html`<tr class="clickable" data-ig="${i}"><td>${spotText(c)}${c.at ? html`<div class="small muted">${when(c.at)} dan beri</div>` : ''}</td>
+          <td class="right"><button class="btn btn-sm" type="button" data-restore>Qaytarish</button></td></tr>`)}</tbody></table>`);
     };
 
     const showSpot = (c, row) => {
@@ -118,7 +112,6 @@ export default {
     const load = async () => {
       drawSuggestions();
       drawIgnored();
-      $('#plRange', main).textContent = rangeText(range);
       try {
         rows = await get(`/api/places/stats?${qs(range)}`);
         if (!alive) return;
@@ -138,13 +131,13 @@ export default {
     };
 
     rangeControl($('#plRangeCtl', main), {
-      presets: ['today', 'yesterday', 'd7', 'd30', 'month'],
+      presets: PRESETS,
       value: range,
       onChange: (r) => { range = r; remember(); load(); },
     });
     $('#plCsv', main).addEventListener('click', () => {
       if (!rows.length) return toastError(new Error("Eksport uchun ma'lumot yo'q"));
-      return downloadCsv(`joylar_${range.from}_${range.to}.csv`, ['Joy', 'Radius, m', 'Reys', 'Transport', "O'rtacha turish, daq"],
+      return downloadCsv(`joylar_${range.from}_${range.to}.csv`, ['Joy', 'Radius, m', 'Reys', 'Mashina', "O'rtacha turish, daq"],
         rows.map((p) => [p.name, p.radiusM, p.trips, p.vehicles, p.avgStayMin ?? '']));
     });
     const table = $('#plTable', main);
@@ -160,7 +153,7 @@ export default {
         try { await ignoreSpot(c.lat, c.lng); } catch (ex) { toastError(ex); }
       } else if (e.target.closest('[data-name]')) {
         clearPreview();
-        placePanel({ host: $('#plMapCard', main), map, lat: c.lat, lng: c.lng, common: c, note: `${c.days} kunda ${c.vehicles} ta transport ${c.visits} marta to'xtagan` });
+        placePanel({ host: $('#plMapCard', main), map, lat: c.lat, lng: c.lng, common: c, note: `${c.days} kunda ${c.vehicles} ta mashina ${c.visits} marta to'xtagan` });
       } else showSpot(c, row);
     });
     $('#plIgnored', main).addEventListener('click', async (e) => {

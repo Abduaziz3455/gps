@@ -8,18 +8,19 @@ Design and reasoning: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Deployment: 
 
 ## What it does
 
-The menu has four items: Xarita, Darvoza, Transport and Hisobot. Tahlil, Hisobot and Joylar below are tabs of Hisobot, alerts open from the bell, settings from the user menu.
+The menu has five items: Bugun, Xarita, Darvoza, Transport and Hisobot. Umumiy, Mashinalar, Reyslar and Joylar below are tabs of Hisobot, alerts open from the bell, settings from the user menu. A box at the top of every page finds a truck by part of its plate.
 
 | Page | Who | |
 |---|---|---|
-| **Xarita** | everyone | Live positions every 10 s, status (moving / idling / parked / no signal), search and filters, vehicle card with today's trips and km, follow mode, today's track, the yard on the map |
-| **Darvoza** | everyone | Live entries and exits with the plate photo and overview snapshot, GPS check of each pass, who is in the yard now and for how long, outside vehicles, manual corrections |
-| **Ogohlantirishlar** | everyone | Fuel drains, no GPS signal, trucks standing where nothing is named, long stops, NVR/GPS outages; acknowledge |
-| **Transport** | everyone | One vehicle's day: track, stops, gate passes, fuel events; last 14 days, with average L/100 km and utilization |
+| **Bugun** | everyone | The first page: the fleet by status, what needs attention, today's reys, exits, km and fuel, who is out, who stands in which yard, exits hour by hour |
+| **Xarita** | everyone | Live positions every 10 s, status (moving / idling / parked / no signal), filters, truck card with today's reys and km, follow mode, today's track, the yards on the map |
+| **Darvoza** | everyone | A day's exits and returns at both yards from GPS, with photos when a camera saw them; outside vehicles and unread plates from the cameras; who is in the yards now and for how long; manual corrections |
+| **Ogohlantirishlar** | everyone | Fuel drains, no GPS signal, trucks standing where nothing is named, long stops, NVR/GPS outages, by kind; mark one, a truck's, a kind's or all as seen |
+| **Transport** | everyone | Every truck as a card; one truck's day: a strip of the day, track, stops, gate passes, fuel events; last 14 days, with average L/100 km and days worked |
+| **Umumiy** | owner | Four figures against the period before, day by day, what needs attention, the trucks that worked most, CSV, print |
+| **Mashinalar** | everyone | Per-vehicle table for any range, CSV, print |
 | **Reyslar** | everyone | One row per trip: left, came back, km, fuel, where it went, photos of both passes, CSV. Works from cameras and GPS together (docs/ARCHITECTURE.md, 6b). |
-| **Joylar** | everyone / owner | Places named on the map, from a stop on a truck's track or a spot suggested because trucks often stop there (the owner names or ignores it): trips to each, which trucks, how long. Their names replace addresses on the map and in lists |
-| **Tahlil** | owner | KPIs vs the previous period, trips/km/active vehicles per day, gate traffic heatmap, turnaround, per-vehicle ranking, outside vehicles |
-| **Hisobot** | everyone | Per-vehicle table for any range, CSV, print |
+| **Joylar** | everyone / owner | Places named on the map, from a stop on a truck's track or a spot suggested because trucks often stop there (the owner names or ignores it): reys to each, which trucks, how long. Their names replace addresses on the map and in lists |
 | **Sozlamalar** | everyone / owner | Push notifications for this device, password; owner: users, vehicles (type, real plate), system health |
 
 System health: the app checks every minute whether our server's internet, GoGPS, the plant's internet, the NVR

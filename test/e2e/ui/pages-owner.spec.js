@@ -6,6 +6,8 @@ const { Api } = require('../support/api');
 const { uid, stats, reys, FLEET, tashkentDay, addDays, dayStart } = require('../support/seed');
 
 const today = () => tashkentDay();
+/** The days of a report are behind a button: `key` is one of the usual spans in it. */
+const span = async (page, host, key) => { await page.click(`${host} summary`); await page.click(`${host} [data-p=${key}]`); };
 
 test.describe('analytics', () => {
   test('headline numbers, chart, attention list and ranking load', async ({ page, signIn, server }) => {
@@ -15,29 +17,41 @@ test.describe('analytics', () => {
       await signIn('owner', 'tahlil');
       await expect(page.locator('#anKpis .tile')).toHaveCount(4);
       await expect(page.locator('#anChart svg')).toBeVisible();
-      await expect(page.locator('#anTable tbody tr').first()).toBeVisible();
-      await expect(page.locator('#anRange')).toContainText('oldingi 7 kunga nisbatan');
-      await expect(page.locator('#anPreset [data-p=d7]')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('#anTable a').first()).toBeVisible();
+      await expect(page.locator('#anAtt')).not.toBeEmpty();
+      await expect(page.locator('#anRange .range-name')).toContainText('7 kun:');
+      await expect(page.locator('#anRange [data-p=d7]')).toHaveAttribute('aria-pressed', 'true');
     } finally { v.done(); }
   });
 
-  test('presets: range, URL and pressed button all follow', async ({ page, signIn }) => {
+  test('the days button: the usual spans; its text, the URL and the pressed one follow; Escape and a press outside close it', async ({ page, signIn }) => {
     await signIn('owner', 'tahlil');
     await expect(page.locator('#anKpis .tile')).toHaveCount(4);
-    await page.click('#anPreset [data-p=d30]');
-    await expect(page.locator('#anRange')).toContainText('oldingi 30 kunga');
+    const pop = page.locator('#anRange .range-pop'), name = page.locator('#anRange .range-name');
+    await expect(pop).toBeHidden();
+    await span(page, '#anRange', 'd30');
+    await expect(pop, 'choosing closes it').toBeHidden();
+    await expect(name).toContainText('30 kun:');
     await expect(page).toHaveURL(new RegExp(`from=${addDays(today(), -29)}&to=${today()}`));
-    await expect(page.locator('#anPreset [data-p=d30]')).toHaveAttribute('aria-pressed', 'true');
-    await page.click('#anPreset [data-p=today]');
-    await expect(page.locator('#anRange')).toContainText('oldingi 1 kunga');
+    await expect(page.locator('#anRange [data-p=d30]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#anKpis .tile').first()).toHaveAttribute('title', /Oldingi 30 kun/);
+    await span(page, '#anRange', 'today');
+    await expect(name).toContainText('Bugun,');
+    await page.click('#anRange summary');
+    await expect(pop).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(pop).toBeHidden();
+    await page.click('#anRange summary');
+    await page.locator('#anChart').click({ position: { x: 2, y: 2 } });
+    await expect(pop).toBeHidden();
   });
 
   test('the period survives a reload', async ({ page, signIn }) => {
     await signIn('owner', 'tahlil?from=2026-01-01&to=2026-01-31');
-    await expect(page.locator('#anRange')).toContainText('1-yanvar');
+    await expect(page.locator('#anRange .range-name')).toContainText('1–31-yanvar');
     await page.reload();
-    await expect(page.locator('#anRange')).toContainText('31-yanvar 2026');
-    await expect(page.locator('#anPreset [aria-pressed=true]')).toHaveCount(0);
+    await expect(page.locator('#anRange .range-name')).toContainText('1–31-yanvar');
+    await expect(page.locator('#anRange [aria-pressed=true]')).toHaveCount(0);
   });
 
   test('numbers on the tiles match the API', async ({ page, signIn, owner, server }) => {
@@ -51,7 +65,7 @@ test.describe('analytics', () => {
     } finally { v.done(); }
   });
 
-  test('change against the previous period: arrow and percent, right colour for fuel', async ({ page, signIn, server }) => {
+  test('change against the previous period: percent, right colour for fuel', async ({ page, signIn, server }) => {
     const a = '2020-07-02', b = '2020-07-01';
     stats(server, a, FLEET.fuel, { km: 200, fuel_used: 100 });
     stats(server, b, FLEET.fuel, { km: 100, fuel_used: 50 });
@@ -59,18 +73,19 @@ test.describe('analytics', () => {
     try {
       await signIn('owner', `tahlil?from=${a}&to=${a}`);
       const tiles = page.locator('#anKpis .tile');
-      await expect(tiles.nth(0).locator('.delta')).toHaveText('▲ 100%');
-      await expect(tiles.nth(0).locator('.delta')).toHaveClass(/up/);
-      await expect(tiles.nth(2).locator('.delta'), 'more fuel is worse').toHaveClass(/down/);
-      await expect(tiles.nth(2)).toContainText('50.0 L/100 km');
+      await expect(tiles.nth(0).locator('.trend')).toHaveText('+100%');
+      await expect(tiles.nth(0).locator('.trend')).toHaveClass(/good/);
+      await expect(tiles.nth(0)).toContainText('oldin 5');
+      await expect(tiles.nth(1).locator('.trend'), 'km is neither good nor bad').not.toHaveClass(/good|bad/);
+      await expect(tiles.nth(2).locator('.trend'), 'more fuel is worse').toHaveClass(/bad/);
     } finally { for (const x of v) x.done(); }
   });
 
-  test('metric switch: chart title and bars change', async ({ page, signIn }) => {
+  test('metric switch: the bars change', async ({ page, signIn }) => {
     await signIn('owner', 'tahlil');
-    await expect(page.locator('#chTitle')).toHaveText('Kunlik reyslar');
+    await expect(page.locator('#anMetric [data-m=trips]')).toHaveAttribute('aria-pressed', 'true');
     await page.click('#anMetric [data-m=km]');
-    await expect(page.locator('#chTitle')).toHaveText('Kunlik masofa, km');
+    await expect(page.locator('#anMetric [data-m=km]')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#anChart svg')).toBeVisible();
     await page.locator('#anChart g.col').last().hover({ force: true });
     await expect(page.locator('#anChart .tooltip')).toContainText('km');
@@ -81,10 +96,28 @@ test.describe('analytics', () => {
     await expect(page.locator('#anChart .tooltip')).toContainText('km');
   });
 
+  test('pressing a day opens that day, truck by truck', async ({ page, signIn }) => {
+    const from = addDays(today(), -7), to = addDays(today(), -1);
+    await signIn('owner', `tahlil?from=${from}&to=${to}`);
+    await page.click('#anMetric [data-m=km]');
+    await page.locator('#anChart g.col .bar-hit').last().click({ position: { x: 4, y: 4 } });
+    await expect(page).toHaveURL(new RegExp(`#/hisobot\\?from=${to}&to=${to}`));
+    await expect(page.locator('#repTable table')).toBeVisible();
+  });
+
+  test('CSV: the days', async ({ page, signIn }) => {
+    const from = addDays(today(), -7), to = addDays(today(), -1);
+    await signIn('owner', `tahlil?from=${from}&to=${to}`);
+    await expect(page.locator('#anTable a').first()).toBeVisible();
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#anCsv')]);
+    expect(dl.suggestedFilename()).toBe(`umumiy_${from}_${to}.csv`);
+    expect(fs.readFileSync(await dl.path(), 'utf8').split('\r\n')).toHaveLength(8);
+  });
+
   test('an empty period: dashes and messages, not zeros pretending to be data, and no error', async ({ page, signIn }) => {
     await signIn('owner', 'tahlil?from=2019-02-01&to=2019-02-03');
     await expect(page.locator('#anChart .empty')).toHaveText("Bu davrda ma'lumot yo'q");
-    await expect(page.locator('#anTable .empty')).toHaveText("Bu davrda ishlagan transport yo'q");
+    await expect(page.locator('#anTable .empty')).toHaveText('Bu davrda hech bir mashina ishlamagan');
     await expect(page.locator('#anKpis .tile').nth(2).locator('.tile-value')).toHaveText('—');
   });
 
@@ -94,11 +127,12 @@ test.describe('analytics', () => {
     server.run("INSERT OR REPLACE INTO fuel_events (vehicle_id, t, kind, litres) VALUES (?, ?, 'drain', 42)", FLEET.fuel, t);
     stats(server, day, FLEET.fuel, { km: 10, drain_l: 42 });
     await signIn('owner', `tahlil?from=${day}&to=${day}`);
-    const item = page.locator('.att.bad');
-    await expect(item).toContainText("Yoqilg'i to'kildi: 1 marta, jami 42 L");
-    await item.locator('a').click();
+    const item = page.locator('#anAtt a', { hasText: "yoqilg'i to'kildi" });
+    await expect(item).toContainText('1 marta');
+    await expect(item).toContainText('Jami 42 L: 85 450 KBA');
+    await item.click();
     await expect(page).toHaveURL(/ogohlantirish\?state=all&type=fuel_drain/);
-    await expect(page.locator('#alType')).toHaveValue('fuel_drain');
+    await expect(page.locator('#alKinds [data-f=fuel_drain]')).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('attention list: vehicles over their fuel norm are named', async ({ page, signIn, server, owner }) => {
@@ -107,29 +141,30 @@ test.describe('analytics', () => {
     await owner.patch(`/api/vehicles/${FLEET.fuel2}`, { fuelNorm: 40 });
     try {
       await signIn('owner', `tahlil?from=${day}&to=${day}`);
-      await expect(page.locator('.att.warn', { hasText: "normadan ko'p" })).toContainText('85 159 YAA');
+      await expect(page.locator('#anAtt a', { hasText: "normadan ko'p" })).toContainText('85 159 YAA');
     } finally { await owner.patch(`/api/vehicles/${FLEET.fuel2}`, { fuelNorm: null }); }
   });
 
   test('ranking: most trips first; a row opens the vehicle; full table link keeps the period', async ({ page, signIn }) => {
     const from = addDays(today(), -7), to = addDays(today(), -1);
     await signIn('owner', `tahlil?from=${from}&to=${to}`);
-    await expect(page.locator('#anTable tbody tr').first()).toBeVisible();
-    const trips = (await page.locator('#anTable tbody tr td:nth-child(2)').allTextContents()).map(Number);
+    await expect(page.locator('#anTable a').first()).toBeVisible();
+    const trips = (await page.locator('#anTable a > i + b').allTextContents()).map(Number);
+    expect(trips.length).toBeLessThanOrEqual(10);
     expect(trips).toEqual([...trips].sort((a, b) => b - a));
     await expect(page.locator('#anFull')).toHaveAttribute('href', `#/hisobot?from=${from}&to=${to}`);
-    await page.locator('#anTable tbody tr').first().click();
+    await page.locator('#anTable a').first().click();
     await expect(page).toHaveURL(/#\/transport\/\d+/);
   });
 
   test('a garbage period in the URL: the default', async ({ page, signIn }) => {
     await signIn('owner', 'tahlil?from=junk&to=x');
-    await expect(page.locator('#anPreset [data-p=d7]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#anRange [data-p=d7]')).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('reversed dates in the URL: the default', async ({ page, signIn }) => {
     await signIn('owner', 'tahlil?from=2026-02-02&to=2026-02-01');
-    await expect(page.locator('#anPreset [data-p=d7]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#anRange [data-p=d7]')).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('impossible dates in the URL: no broken page', async ({ page, signIn }) => {
@@ -148,10 +183,11 @@ test.describe('analytics', () => {
     await signIn('owner', 'tahlil');
     await expect(page.locator('#anKpis .tile')).toHaveCount(4);
     await page.route('**/api/analytics/overview*today*', (r) => r.continue());
-    await page.click('#anPreset [data-p=d30]');
-    await page.click('#anPreset [data-p=today]');
-    await page.click('#anPreset [data-p=d7]');
-    await expect(page.locator('#anRange')).toContainText('oldingi 7 kunga');
+    await span(page, '#anRange', 'd30');
+    await span(page, '#anRange', 'today');
+    await span(page, '#anRange', 'd7');
+    await expect(page.locator('#anRange .range-name')).toContainText('7 kun:');
+    await expect(page.locator('#anKpis .tile').first()).toHaveAttribute('title', /Oldingi 7 kun/);
   });
 });
 
@@ -194,7 +230,9 @@ test.describe('reports', () => {
     await expect(cell(page, FLEET.fuel, 'fuelPer100')).toHaveText('39.9');
     await expect(cell(page, FLEET.fuel, 'maxSpeed')).toHaveText('90');
     await expect(cell(page, FLEET.fuel, 'activeDays')).toHaveText('2/2');
-    await expect(cell(page, FLEET.fuel2, 'fuelUsed'), 'no fuel sensor').toHaveText('—');
+    await expect(cell(page, FLEET.fuel2, 'fuelUsed'), 'no fuel sensor').toHaveText('');
+    await expect(cell(page, FLEET.fuel2, 'drainL'), 'nothing drained').toHaveText('');
+    await expect(page.locator('#repSum')).toContainText('7reys');
   });
 
   test('totals: summed figures add up; shares are weighted, not summed', async ({ page, signIn, server }) => {
@@ -235,7 +273,7 @@ test.describe('reports', () => {
     await expect(page.locator('th[data-k=label]'), 'focus stays on the header').toBeFocused();
     await page.locator('th[data-k=fuelUsed]').click();
     const lastCells = await page.locator('#repTable tbody tr td:nth-child(6)').allTextContents();
-    expect(lastCells[lastCells.length - 1]).toBe('—');
+    expect(lastCells[lastCells.length - 1]).toBe('');
     expect(lastCells[0]).toBe('60.0');
   });
 
@@ -253,20 +291,22 @@ test.describe('reports', () => {
 
   test('presets: table and URL follow; the page opens on today', async ({ page, signIn }) => {
     await signIn('dispatcher', 'hisobot');
-    await expect(page.locator('[data-p=today]')).toHaveAttribute('aria-pressed', 'true');
-    await page.click('[data-p=yesterday]');
+    await expect(page.locator('#repRange [data-p=today]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#repRange .range-name')).toContainText('Bugun,');
+    await span(page, '#repRange', 'yesterday');
     const y = addDays(today(), -1);
     await expect(page).toHaveURL(new RegExp(`from=${y}&to=${y}`));
-    await page.click('[data-p=lastMonth]');
+    await span(page, '#repRange', 'lastMonth');
     const end = addDays(`${today().slice(0, 8)}01`, -1);
     await expect(page).toHaveURL(new RegExp(`from=${end.slice(0, 8)}01&to=${end}`));
-    await page.click('[data-p=month]');
+    await span(page, '#repRange', 'month');
     await expect(page).toHaveURL(new RegExp(`from=${today().slice(0, 8)}01&to=${today()}`));
   });
 
   test('typed dates: applied; a reversed range is corrected; future is capped', async ({ page, signIn }) => {
     await signIn('dispatcher', 'hisobot');
     const from = page.locator('[data-from]'), to = page.locator('[data-to]');
+    await page.click('#repRange summary');
     await expect(from).toHaveAttribute('max', today());
     await to.fill('2026-02-10');
     await to.dispatchEvent('change');
@@ -293,7 +333,7 @@ test.describe('reports', () => {
       expect([...raw.subarray(0, 3)], 'UTF-8 BOM for Excel').toEqual([0xef, 0xbb, 0xbf]);
       const lines = raw.toString('utf8').slice(1).split('\r\n');
       expect(lines.length).toBe(FLEET.total + 2);
-      expect(lines[0].split(';').slice(0, 3)).toEqual(['Transport', 'GPS nomi', 'Reys']);
+      expect(lines[0].split(';').slice(0, 3)).toEqual(['Mashina', 'GPS nomi', 'Reys']);
       const row = lines.find((l) => l.startsWith('"Mikser; ""31"""'));
       expect(row, 'a name with ; and " stays in one cell').toBeTruthy();
       expect(row).toContain('150,5');
@@ -329,7 +369,7 @@ test.describe('reports', () => {
     expect(await page.evaluate(() => window.__printed)).toBe(1);
     await page.emulateMedia({ media: 'print' });
     await expect(page.locator('#repCsv')).toBeHidden();
-    await expect(page.locator('#repMade')).toContainText(`${FLEET.total} ta transport`);
+    await expect(page.locator('#repMade')).toContainText(`${FLEET.total} ta mashina`);
     await expect(page.locator('#repTable table')).toBeVisible();
   });
 });
@@ -591,13 +631,12 @@ test.describe('settings: vehicles', () => {
     await open(page, signIn);
     const r = tr(page, FLEET.fuel);
     await r.locator('[name=active]').uncheck({ force: true });
-    await r.locator('[data-save]').click();
+    await r.locator('[data-save]').click(); // and pressing Save must not land on the switch beside it
     await expect(page.locator('.toast', { hasText: 'Saqlandi' })).toBeVisible();
     await expect(r).toHaveClass(/inactive/);
     await page.click('#nav a[data-path=xarita]');
     await expect(page.locator('.vrow')).toHaveCount(FLEET.total - 1);
-    await page.fill('#vsearch', '85 450');
-    await expect(page.locator('#vlist .empty')).toBeVisible();
+    await expect(page.locator(`.vrow[data-id="${FLEET.fuel}"]`)).toHaveCount(0);
     reset(server, FLEET.fuel);
   });
 

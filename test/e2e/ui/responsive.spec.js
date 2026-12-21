@@ -7,7 +7,7 @@ const SCREENS = [
   ['small phone', 320, 568], ['phone', 390, 844], ['phone on its side', 844, 390], ['tablet', 768, 1024],
   ['small notebook', 1024, 768], ['notebook', 1366, 768], ['monitor', 1920, 1080], ['big monitor', 2560, 1440],
 ];
-const PAGES = ['xarita', 'darvoza', 'ogohlantirish', 'transport', 'joylar', 'tahlil', 'hisobot', 'sozlamalar'];
+const PAGES = ['bugun', 'xarita', 'darvoza', 'ogohlantirish', 'transport', 'joylar', 'tahlil', 'hisobot', 'sozlamalar'];
 
 /** Runs in the page. Returns what's wrong with the layout, in words. */
 function layoutProblems(root = '#app') {
@@ -19,7 +19,7 @@ function layoutProblems(root = '#app') {
   }
   const texts = [];
   for (const el of document.querySelectorAll(`${root} *`)) {
-    if (!seen(el) || el.closest('svg, .leaflet-container, .toasts, .dropdown, .drawer, .modal-backdrop')) continue;
+    if (!seen(el) || el.closest('svg, .leaflet-container, .toasts, .dropdown, .drawer, .modal-backdrop, details:not([open]) > :not(summary)')) continue;
     if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
     const range = document.createRange();
     range.selectNodeContents(el);
@@ -101,13 +101,17 @@ for (const [name, width, height] of SCREENS) test.describe(name, () => {
   });
 });
 
-test('where the list sits: under the map on a phone, beside it from a tablet up', async ({ page, signIn }) => {
-  await signIn('owner');
+test('where the list sits: under the map on a phone, on the map from a tablet up', async ({ page, signIn }) => {
+  await signIn('owner', 'xarita');
   await expect(page.locator('.live-side')).toBeVisible(); // signing in doesn't wait for the map page to be drawn
-  const beside = () => page.evaluate(() => document.querySelector('.live-side').getBoundingClientRect().right <= document.querySelector('.map-wrap').getBoundingClientRect().left + 1);
-  for (const [w, h, want] of [[390, 844, false], [768, 1024, true], [1024, 768, true], [1920, 1080, true]]) {
+  const where = () => page.evaluate(() => {
+    const l = document.querySelector('.live-side').getBoundingClientRect(), m = document.querySelector('.map-wrap').getBoundingClientRect();
+    return l.top >= m.bottom - 20 ? 'under' // its round top lies over the map's edge
+      : l.left >= m.left && l.right < m.left + m.width / 2 && l.bottom <= m.bottom ? 'on it' : 'elsewhere';
+  });
+  for (const [w, h, want] of [[390, 844, 'under'], [768, 1024, 'on it'], [1024, 768, 'on it'], [1920, 1080, 'on it']]) {
     await page.setViewportSize({ width: w, height: h });
-    await expect.poll(beside, `${w}px`).toBe(want);
+    await expect.poll(where, `${w}px`).toBe(want);
   }
 });
 
@@ -137,7 +141,7 @@ test('working trucks stand apart from parked ones: bigger, filled, labelled', as
   expect(moving.fill).not.toBe(parked.fill);
   expect(parked.label).toBe('none');
   // The list says the same thing as the map.
-  const icon = (status) => page.locator(`.vrow.${status} .vicon`).first().evaluate((e) => getComputedStyle(e).backgroundColor);
+  const icon = (status) => page.locator(`.vrow.${status} .art`).first().evaluate((e) => getComputedStyle(e).getPropertyValue('--art') || getComputedStyle(e).color);
   expect(await icon('moving')).not.toBe(await icon('stopped'));
 });
 

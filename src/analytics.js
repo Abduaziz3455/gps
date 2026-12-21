@@ -19,7 +19,7 @@
  */
 const bus = require('./bus');
 const T = require('./time');
-const { vehicleLabel, prettyPlate, normalizeFuelEvent } = require('./gps/normalize');
+const { vehicleLabel, vehicleType, prettyPlate, normalizeFuelEvent } = require('./gps/normalize');
 
 const COUNTED = "('confirmed','unconfirmed','history')"; // real passes (vetoed maneuvers and pending excluded)
 const TURNAROUND_MAX_MS = 12 * 3600e3;
@@ -370,7 +370,7 @@ class Analytics {
     const days = T.daysBetween(from, to).length;
     const ta = this._turnaround(from, to);
     return rows.map((r) => ({
-      id: r.id, label: vehicleLabel(r), gpsName: r.name, type: r.type,
+      id: r.id, label: vehicleLabel(r), gpsName: r.name, type: vehicleType(r),
       km: r1(r.km), trips: r.trips, engineHours: r1(r.engine_s / 3600),
       idleShare: r.engine_s ? Math.round((r.idle_s / r.engine_s) * 100) : null,
       fuelUsed: r1(r.fuel_used), fuelPer100: r.fuel_used && r.km_fuel ? r1((r.fuel_used / r.km_fuel) * 100) : null, fuelNorm: r.fuel_norm,

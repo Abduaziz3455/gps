@@ -339,6 +339,8 @@ test.describe('the app on real data', () => {
     await page.fill('#loginForm [name=password]', OWNER.password);
     await page.click('#loginForm button[type=submit]');
     await expect(page.locator('#app')).toBeVisible();
+    await expect(page.locator('#tdFleet .hero')).toBeVisible();
+    await page.click('#nav a[data-path=xarita]');
     await expect(page.locator('.vrow').first()).toBeVisible();
     const list = await liveVehicles(owner);
     await expect(page.locator('.vrow')).toHaveCount(list.length);
@@ -357,17 +359,17 @@ test.describe('the app on real data', () => {
     await expect(page.locator('#trackInfo')).not.toBeEmpty();
     await shot(page, 'xarita-drawer');
     await page.locator('#drawer a.btn-primary').click();
-    await expect(page.locator('#pageTitle')).toContainText(v.label);
-    await expect(page.locator('#dayTiles .tile')).toHaveCount(5);
-    await expect(page.locator('#chKm svg')).toBeVisible();
-    await expect(page.locator('#tlCount')).toContainText('ta');
+    await expect(page.locator('#tpPlate')).toHaveText(v.label);
+    await expect(page.locator('#dayNums')).toContainText('reys');
+    await expect(page.locator('#ch14 svg')).toBeVisible();
+    await expect(page.locator('#timeline')).not.toBeEmpty();
     await shot(page, 'transport');
   });
 
   test('every page opens without an error on real data', async ({ page, signIn }) => {
     await signIn(OWNER);
     for (const [hash, ready, name] of [
-      ['darvoza', '#gTiles .tile', 'darvoza'], ['ogohlantirish', '#alCount', 'ogohlantirish'], ['transport', 'tbody tr.clickable', 'transport-list'],
+      ['darvoza', '#gChips .chip', 'darvoza'], ['ogohlantirish', '#alKinds .chip', 'ogohlantirish'], ['transport', '.tcard', 'transport-list'],
       ['tahlil', '#anKpis .tile', 'tahlil'], ['hisobot?from=' + seed.addDays(today(), -7) + '&to=' + today(), '#repTable table', 'hisobot'],
       ['sozlamalar?tab=transportlar', 'table.veh-edit', 'sozlamalar-transport'], ['sozlamalar?tab=foydalanuvchilar', '#setPanel table', 'sozlamalar-users'],
     ]) {

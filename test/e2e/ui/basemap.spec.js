@@ -56,6 +56,7 @@ test('the live map is drawn from our own file: no pictures asked for, trucks on 
   const ground = () => page.locator('#map').evaluate((n) => n.style.background);
   const light = await ground();
   await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+  await page.locator('#userBtn').click();
   await page.locator('#themeBtn').click();
   await expect.poll(ground).not.toBe(light);
   await expect(drawn(page)).toBeVisible();

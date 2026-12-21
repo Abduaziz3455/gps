@@ -44,6 +44,31 @@ test.describe('trips', () => {
     } finally { truck.done(); }
   });
 
+  test('the Darvoza list: each exit and return once, with the event a camera saw; its counts are Bugun\'s', async ({ owner, dispatcher, server }) => {
+    const truck = tripTruck(server);
+    try {
+      await tripOf(owner, truck);
+      const mine = async () => (await dispatcher.get(`/api/passes?day=${truck.day}`)).data.passes.filter((p) => p.vehicleId === truck.id);
+      const list = await mine();
+      const passes = list.filter((p) => p.event?.id === truck.out || p.event?.id === truck.back);
+      expect(passes.map((p) => [p.kind, p.t]), 'newest first').toEqual([['in', truck.t + 3600e3], ['out', truck.t]]);
+      expect(list, 'the camera\'s event is not listed a second time').toHaveLength(2);
+      const all = (await owner.get(`/api/passes?day=${truck.day}`)).data;
+      expect(all.day).toBe(truck.day);
+      expect(all.passes.map((p) => p.t)).toEqual(all.passes.map((p) => p.t).sort((a, b) => b - a));
+      await expect.poll(async () => { // the simulator's trucks go on moving between two questions
+        const [p, t] = await Promise.all([owner.get('/api/passes'), owner.get('/api/today')]);
+        const n = (kind) => p.data.passes.filter((x) => x.kind === kind).length;
+        return [n('out') - t.data.tripsOut, n('in') - t.data.tripsIn];
+      }, { timeout: 15_000 }).toEqual([0, 0]);
+    } finally { truck.done(); }
+  });
+
+  test('the Darvoza list: a bad day is today, a day long ago is empty', async ({ owner }) => {
+    expect((await owner.get('/api/passes?day=junk')).data.day).toBe(tashkentDay());
+    expect((await owner.get('/api/passes?day=2019-03-08')).data).toEqual({ day: '2019-03-08', passes: [] });
+  });
+
   test('leaving and coming back come from the trip record: today\'s exits and returns, the first exit, turnaround', async ({ owner, server }) => {
     const before = (await owner.get('/api/today')).data;
     const truck = tripTruck(server, { t: Date.now() - 2 * 3600e3 });

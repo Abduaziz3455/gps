@@ -2,7 +2,7 @@
 import { get, qs, state } from '../../api.js';
 import { html, icon, setHtml, hm, dayOf, today, when, dur, debounce, toastError } from '../../ui.js';
 import { eventsByDay, evLabel, wayWord, dayName, typeOf, seg, wireSeg, empty, keep, last } from '../parts.js';
-import { art, plate } from '../art.js';
+import { art, plate } from '../../art.js';
 import * as tg from '../telegram.js';
 
 const FILTERS = [{ id: 'all', label: 'Hammasi' }, { id: 'in', label: 'Kirdi' }, { id: 'out', label: 'Chiqdi' }, { id: 'outside', label: 'Begona' }];

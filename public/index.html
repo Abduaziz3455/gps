@@ -30,9 +30,9 @@
         <g transform="translate(40 60)">
         <path class="art-route" d="M250 165 330 250 462 205 560 210 640 320 720 300"/>
         <circle class="art-yard" cx="250" cy="165" r="44"/><circle class="art-yard-core" cx="250" cy="165" r="5"/>
-        <g class="art-truck moving"><circle class="art-pulse" cx="462" cy="205" r="26"/><circle cx="462" cy="205" r="15"/></g>
-        <g class="art-truck moving"><circle class="art-pulse" cx="640" cy="320" r="26"/><circle cx="640" cy="320" r="15"/></g>
-        <g class="art-truck idle"><circle cx="330" cy="252" r="12"/></g>
+        <g class="art-truck moving"><circle class="art-pulse" cx="462" cy="205" r="26"/><circle cx="462" cy="205" r="9"/><use href="#art-mixer" x="406" y="116" width="124" height="78"/></g>
+        <g class="art-truck moving"><circle class="art-pulse" cx="640" cy="320" r="26"/><circle cx="640" cy="320" r="9"/><use href="#art-mixer" x="580" y="231" width="124" height="78"/></g>
+        <g class="art-truck idle"><circle cx="330" cy="252" r="9"/><use href="#art-dump" x="272" y="264" width="112" height="70"/></g>
         <g class="art-truck parked"><circle cx="232" cy="150" r="7"/><circle cx="262" cy="178" r="7"/><circle cx="268" cy="146" r="7"/></g>
         </g>
       </svg>
@@ -41,8 +41,8 @@
         <h1>Butun avtopark bir ekranda</h1>
         <ul>
           <li><b>Jonli xarita.</b> Har bir mashina qayerda va nima qilyapti</li>
-          <li><b>Darvoza kameralari.</b> Kim kirdi, kim chiqdi, rasmi bilan</li>
-          <li><b>Tahlil.</b> Reyslar, masofa va yoqilg'i bir joyda</li>
+          <li><b>Darvoza.</b> Kim kirdi, kim chiqdi, rasmi bilan</li>
+          <li><b>Hisobotlar.</b> Reyslar, masofa va yoqilg'i bir joyda</li>
         </ul>
       </div>
     </aside>
@@ -73,15 +73,19 @@
     </aside>
     <header class="topbar">
       <h1 id="pageTitle" class="page-title">…</h1>
+      <form id="finder" class="finder" role="search">
+        <label class="search"><span class="i"></span><input type="search" placeholder="Mashina raqami" aria-label="Mashinani raqami bo'yicha qidirish" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="findList" aria-autocomplete="list" /></label>
+        <div id="findList" class="find-list" role="listbox" aria-label="Topilgan mashinalar" hidden></div>
+      </form>
       <div class="topbar-right">
         <span id="clock" class="clock" aria-label="Toshkent vaqti"></span>
         <a id="bell" class="icon-btn bell" href="#/ogohlantirish" title="Ogohlantirishlar" aria-label="Ogohlantirishlar"><span class="i i-bell"></span><span id="bellCount" class="badge" hidden>0</span></a>
-        <button id="themeBtn" class="icon-btn" type="button" title="Mavzu" aria-label="Yorug'/qorong'i mavzu"><span class="i i-theme"></span></button>
         <div class="user-menu">
           <button id="userBtn" class="user-btn" type="button" aria-haspopup="true" aria-expanded="false"><span id="userAvatar" class="avatar"></span><span id="userName" class="user-name"></span></button>
           <div id="userDrop" class="dropdown" hidden>
             <div id="userRole" class="dropdown-head"></div>
-            <a href="#/sozlamalar">Sozlamalar</a>
+            <a href="#/sozlamalar" id="settingsLink">Sozlamalar</a>
+            <button id="themeBtn" type="button">Yorug' yoki qorong'i ko'rinish</button>
             <button id="logoutBtn" class="menu-danger" type="button">Chiqish</button>
           </div>
         </div>

@@ -112,7 +112,7 @@ test.describe('session', () => {
 
   test('a session ended elsewhere (password changed, blocked): back to the form', async ({ page, signIn, server }) => {
     await signIn('owner', 'darvoza');
-    await expect(page.locator('#gTiles .tile').first()).toBeVisible();
+    await expect(page.locator('#gChips .chip').first()).toBeVisible();
     server.run('DELETE FROM sessions');
     await page.evaluate(() => { location.hash = '#/hisobot'; });
     await expect(page.locator('#loginForm')).toBeVisible({ timeout: 15_000 });
@@ -129,21 +129,21 @@ test('blocked while the app is open: back to the login form within seconds', asy
 });
 
 test.describe('navigation', () => {
-  const MENU = ['Xarita', 'Darvoza', 'Transport', 'Hisobot'];
+  const MENU = ['Bugun', 'Xarita', 'Darvoza', 'Transport', 'Hisobot'];
   const navLabels = (page) => page.locator('#nav a span:not(.i):not(.badge)');
   const reportTabs = (page) => page.locator('#main .tabs a');
 
-  test('the sidebar has four sections, for both roles', async ({ page, signIn }) => {
+  test('the sidebar has five sections, for both roles', async ({ page, signIn }) => {
     await signIn('owner');
     await expect(navLabels(page)).toHaveText(MENU);
   });
 
-  test('dispatcher: the same four sections; no Tahlil', async ({ page, signIn }) => {
+  test('dispatcher: the same five sections; no Tahlil', async ({ page, signIn }) => {
     await signIn('dispatcher');
     await expect(navLabels(page)).toHaveText(MENU);
     await page.click('#nav a[data-path=hisobot]');
     await expect(page).toHaveURL(/#\/hisobot/);
-    await expect(reportTabs(page)).toHaveText(['Transportlar', 'Reyslar', 'Joylar']);
+    await expect(reportTabs(page)).toHaveText(['Mashinalar', 'Reyslar', 'Joylar']);
   });
 
   test('owner: Hisobot opens on the overview; the tabs walk through the section', async ({ page, signIn }) => {
@@ -151,8 +151,8 @@ test.describe('navigation', () => {
     await page.click('#nav a[data-path=hisobot]');
     await expect(page).toHaveURL(/#\/tahlil/);
     await expect(page.locator('#anKpis .tile').first()).toBeVisible();
-    await expect(reportTabs(page)).toHaveText(['Umumiy', 'Transportlar', 'Reyslar', 'Joylar']);
-    for (const [label, path, ready] of [['Transportlar', 'hisobot', '#repTable table'], ['Reyslar', 'reyslar', '#trTable'], ['Joylar', 'joylar', '#plTable'], ['Umumiy', 'tahlil', '#anKpis .tile']]) {
+    await expect(reportTabs(page)).toHaveText(['Umumiy', 'Mashinalar', 'Reyslar', 'Joylar']);
+    for (const [label, path, ready] of [['Mashinalar', 'hisobot', '#repTable table'], ['Reyslar', 'reyslar', '#trTable'], ['Joylar', 'joylar', '#plTable'], ['Umumiy', 'tahlil', '#anKpis .tile']]) {
       await reportTabs(page).filter({ hasText: label }).click();
       await expect(page).toHaveURL(new RegExp(`#/${path}`));
       await expect(page.locator(ready).first()).toBeVisible();
@@ -163,7 +163,7 @@ test.describe('navigation', () => {
     }
   });
 
-  for (const [path, title, ready] of [['ogohlantirish', 'Ogohlantirishlar', '#alCount'], ['sozlamalar', 'Sozlamalar', '#setPanel h3'], ['tahlil', 'Hisobotlar', '#anKpis .tile'], ['joylar', 'Hisobotlar', '#plTable'], ['hisobot', 'Hisobotlar', '#repTable table']]) {
+  for (const [path, title, ready] of [['ogohlantirish', 'Ogohlantirishlar', '#alKinds .chip'], ['sozlamalar', 'Sozlamalar', '#setPanel h3'], ['tahlil', 'Hisobotlar', '#anKpis .tile'], ['joylar', 'Hisobotlar', '#plTable'], ['hisobot', 'Hisobotlar', '#repTable table']]) {
     test(`an old address still works: #/${path}`, async ({ page, signIn }) => {
       await signIn('owner', path);
       await expect(page.locator('#pageTitle')).toHaveText(title);
@@ -180,11 +180,11 @@ test.describe('navigation', () => {
     await expect(page.locator('#bell')).toHaveAttribute('aria-current', 'false');
   });
 
-  test('a dispatcher with a direct link to Tahlil lands on the map; no analytics request is made', async ({ page, signIn }) => {
+  test('a dispatcher with a direct link to Tahlil lands on Bugun; no analytics request is made', async ({ page, signIn }) => {
     const calls = [];
     page.on('request', (r) => { if (r.url().includes('/api/analytics')) calls.push(r.url()); });
     await signIn('dispatcher', 'tahlil');
-    await expect(page.locator('#pageTitle')).toHaveText('Jonli xarita');
+    await expect(page.locator('#pageTitle')).toHaveText(/^Bugun, /);
     expect(calls).toEqual([]);
   });
 
@@ -201,9 +201,9 @@ test.describe('navigation', () => {
     });
   }
 
-  test('an unknown address opens the map', async ({ page, signIn }) => {
+  test('an unknown address opens Bugun', async ({ page, signIn }) => {
     await signIn('owner', 'no-such-page');
-    await expect(page.locator('#pageTitle')).toHaveText('Jonli xarita');
+    await expect(page.locator('#pageTitle')).toHaveText(/^Bugun, /);
   });
 
   test('browser back and forward walk through pages', async ({ page, signIn }) => {
@@ -353,9 +353,9 @@ test('switching page while the last one still loads: the page you asked for stay
   });
   await signIn('owner');
   await page.evaluate(() => { location.hash = '#/darvoza'; });
-  await expect(page.locator('#gTiles .tile').first()).toBeVisible();
+  await expect(page.locator('#gChips .chip').first()).toBeVisible();
   await page.waitForTimeout(2500); // the slow page has finished by now
-  await expect(page.locator('#gTiles .tile').first()).toBeVisible();
+  await expect(page.locator('#gChips .chip').first()).toBeVisible();
   await expect(page.locator('.live')).toHaveCount(0);
   await expect(page.locator('#pageTitle')).toHaveText('Darvoza va hovli');
 });
@@ -392,7 +392,7 @@ test.describe('stored text is shown as text, never run', () => {
   test('alert title and body', async ({ page, signIn, server }) => {
     const id = alert(server, { title: XSS, body: XSS });
     await signIn('owner', `ogohlantirish?id=${id}`);
-    await expect(page.locator(`.arow[data-id="${id}"] .arow-title`)).toContainText('<img src=x');
+    await expect(page.locator(`#alList [data-id="${id}"] .al-title`)).toContainText('<img src=x');
     expect(await page.evaluate(() => window.__xss)).toBeUndefined();
   });
 

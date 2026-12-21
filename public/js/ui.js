@@ -57,6 +57,8 @@ const P = {
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
   print: '<path d="M6 9V3h12v6M6 18H4v-7h16v7h-2M8 14h8v7H8z"/>',
   eyeOff: '<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 22 12a14 14 0 0 1-3 3.8M6.6 6.6A14 14 0 0 0 2 12s4 7 10 7a9.6 9.6 0 0 0 4.4-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   speed: '<path d="M12 14l4-4M3.5 17a9 9 0 1 1 17 0"/>',
   mixer: '<path d="M2 16V9h5l2-3h4v10"/><path d="M13 8.5 21 6v7l-8 3"/><circle cx="6" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>',
@@ -67,7 +69,6 @@ const P = {
 export function icon(name, cls = '') {
   return raw(`<span class="i ${cls}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${P[name] || P.info}</svg></span>`);
 }
-export const typeIcon = (type) => icon({ mixer: 'mixer', dump: 'dump', excavator: 'excavator', car: 'car' }[type] || 'truck');
 
 // --- time (Asia/Tashkent) ---
 const TZ = 'Asia/Tashkent';
@@ -135,7 +136,6 @@ export const GATE_STATUS = {
   pending: ['Tekshirilmoqda', 'info'], confirmed: ['GPS tasdiqladi', 'good'], unconfirmed: ['GPS tasdiqlamadi', 'warn'],
   vetoed: ['Bekor qilingan', ''], outside: ['Begona', ''], history: ['GPS tekshiruvisiz', ''],
 };
-export const statusHtml = (s) => html`<span class="status ${s}">${STATUS[s] || s}</span>`;
 
 // --- toasts ---
 export function toast({ title, body = '', kind = '', href = null, timeout = 6000, action = null }) {

@@ -16,7 +16,7 @@
 const bus = require('./bus');
 const T = require('./time');
 const { httpError } = require('./auth');
-const { haversineM, vehicleLabel } = require('./gps/normalize');
+const { haversineM, vehicleLabel, vehicleType } = require('./gps/normalize');
 
 // Thresholds checked against the real fleet on 4 Nov 2026 (1.5 days, 20 trucks); see docs/ARCHITECTURE.md, section 6a.
 const RADIUS = { min: 50, max: 2000, def: 150 }; // visit counts hardly change from 100 to 300 m; 75 m starts to miscount
@@ -503,7 +503,7 @@ class Places {
     if (!this.rows.some((p) => p.id === id)) throw httpError(404, 'Joy topilmadi');
     return this.h.all(`SELECT v.*, COUNT(*) trips, AVG(x.exit_t - x.enter_t) stay, MAX(x.exit_t) last FROM place_visits x JOIN vehicles v ON v.id = x.vehicle_id AND v.active = 1
       WHERE x.place_id = ? AND x.enter_t >= ? AND x.enter_t < ? GROUP BY v.id ORDER BY trips DESC, last DESC`, id, T.dayStart(from), T.dayStart(to) + T.DAY).map((r) => ({
-      id: r.id, label: vehicleLabel(r), type: r.type, trips: r.trips, avgStayMin: minutes(r.stay), lastAt: r.last,
+      id: r.id, label: vehicleLabel(r), type: vehicleType(r), trips: r.trips, avgStayMin: minutes(r.stay), lastAt: r.last,
     }));
   }
 

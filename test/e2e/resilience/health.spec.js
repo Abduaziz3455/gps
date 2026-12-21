@@ -108,13 +108,18 @@ test('outage while a user is watching: stream, banner, sidebar, toast, bell; the
   await expect(page.locator('#sysBanner')).toContainText('dan beri');
   await expect(page.locator('#healthBox')).toContainText('Kamera tizimi (NVR) — ishlamayapti');
   await expect(page.locator('.toast', { hasText: 'Kamera yozuv qurilmasi' })).toBeVisible();
-  await expect(page.locator('#bellCount')).toHaveText('1');
+  // The simulator's trucks raise alerts of their own meanwhile: the bell shows as many as the server counts, this one with them.
+  const bell = async () => Number((await page.locator('#bellCount').textContent()) || 0) - (await c.get('/api/today')).data.unackedAlerts;
+  const openSystem = async () => (await c.get('/api/alerts?state=open&type=system')).data.length;
+  expect(await openSystem()).toBe(1);
+  await expect.poll(bell, { timeout: 20_000 }).toBe(0);
   const a = await sse.next('alert', { past: true, where: (d) => d.type === 'system' });
   expect(a.data.title).toContain('NVR');
   s.clearFail();
   await expect(page.locator('#sysBanner')).toBeHidden({ timeout: 60_000 });
   await expect(page.locator('#healthBox .dot.bad')).toHaveCount(0);
-  await expect(page.locator('#bellCount')).toBeHidden();
+  await expect.poll(openSystem).toBe(0);
+  await expect.poll(bell, { timeout: 20_000 }).toBe(0);
   sse.close();
 });
 

@@ -535,4 +535,34 @@ test('real, since 30 Nov: the fleet works from TBB Hovli-2, a place marked as a 
   const day = T.dayOf(T0);
   const shown = s.trips.list({ from: day, to: day });
   assert.deepEqual([shown.trips.length, shown.nearCount, shown.totals.trips], [1, 1, 1], 'left out of the count unless asked for');
+
+  // The same as passes through the gates: from which yard, back to which, how long away or standing.
+  const passes = s.trips.passes(day);
+  assert.deepEqual(passes.map((p) => [p.dir, p.yard, p.moved, p.t]), [
+    ['in', 'TBB hovli', true, T0 + 6 * HOUR + 10 * MIN], ['out', 'TBB Hovli-2', true, T0 + 6 * HOUR + 5 * MIN],
+    ['in', 'TBB Hovli-2', false, T0 + 5 * HOUR], ['out', 'TBB Hovli-2', false, T0 + 5 * MIN],
+  ]);
+  assert.deepEqual([passes[2].place, passes[2].tripS, passes[2].km], ['Sergeli', 295 * 60, 19]);
+  assert.equal(passes[1].stayS, 65 * 60, 'stood in the yard since it came back');
+  assert.equal(passes[3].stayS, null, 'when it had come is not known');
+  assert.equal(new Set(passes.map((p) => p.key)).size, 4);
+  assert.deepEqual(s.trips.passes(T.addDays(day, 1)), []);
+});
+
+test('leaving or reaching a yard without cameras has the trips worked out soon, not at the next quarter of an hour', () => {
+  const s = setup();
+  const HOVLI2 = { lat: YARD.lat + 0.034, lng: YARD.lng };
+  s.places.yardAt = (lat) => (Math.abs(lat - HOVLI2.lat) < 0.002 ? { id: 9 } : null);
+  let asked = 0;
+  s.trips.soon = () => { asked++; };
+  const at = (p, status = 'moving') => s.trips.crossed([{ id: 1, status, ...p }, { id: 2, status: 'stopped', ...SITE }]);
+  at(HOVLI2);
+  assert.equal(asked, 0, 'where it is at the start is no pass');
+  at(HOVLI2);
+  at(SITE);
+  assert.equal(asked, 1, 'left');
+  at(SITE);
+  at({ lat: null, lng: null }, 'offline');
+  at(HOVLI2);
+  assert.equal(asked, 2, 'came back');
 });

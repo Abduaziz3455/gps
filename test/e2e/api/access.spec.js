@@ -22,6 +22,7 @@ const ROUTES = [
   ['GET', '/api/vehicles/:id/summary', `/api/vehicles/${V}/summary`, 'user'],
   ['GET', '/api/vehicles/:id/places', `/api/vehicles/${V}/places`, 'user'],
   ['GET', '/api/trips', '/api/trips', 'user'],
+  ['GET', '/api/passes', '/api/passes', 'user'],
   ['GET', '/api/plates/unknown', '/api/plates/unknown', 'owner'],
   ['GET', '/api/plates/decided', '/api/plates/decided', 'owner'],
   ['POST', '/api/plates/:plate/link', '/api/plates/10834HDA/link', 'owner'],

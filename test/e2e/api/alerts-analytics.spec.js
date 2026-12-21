@@ -77,6 +77,19 @@ test.describe('alerts', () => {
     for (const id of fresh) expect(rows.find((a) => a.id === id).ackedAt).toBeTruthy();
   });
 
+  test('acknowledge some: only those named; a second time none; a bad list is refused and touches nothing', async ({ owner, dispatcher, server }) => {
+    const ids = [alert(server), alert(server), alert(server)];
+    const open = async () => (await owner.get('/api/alerts?state=open&limit=500')).data.map((a) => a.id).filter((id) => ids.includes(id)).sort((x, y) => x - y);
+    const r = await dispatcher.post('/api/alerts/ack-all', { ids: ids.slice(0, 2) });
+    expect(r.status).toBe(200);
+    expect(r.data.acked).toBe(2);
+    expect(await open()).toEqual([ids[2]]);
+    expect((await owner.post('/api/alerts/ack-all', { ids: ids.slice(0, 2) })).data.acked).toBe(0);
+    for (const bad of [['x'], [1.5], 'all', 7, [null], Array(1001).fill(1)]) expect((await owner.post('/api/alerts/ack-all', { ids: bad })).status, JSON.stringify(bad).slice(0, 40)).toBe(400);
+    expect((await owner.post('/api/alerts/ack-all', { ids: [] })).data.acked, 'an empty list is not "all"').toBe(0);
+    expect(await open()).toEqual([ids[2]]);
+  });
+
   test('duplicate keys are refused by the database: an incident is raised once', async ({ server }) => {
     const key = `dup:${uid()}`;
     alert(server, { key });

@@ -283,9 +283,9 @@ test.describe('names instead of addresses', () => {
   test('the live list and the card say the name; the address is still there', async ({ page, signIn, owner }) => {
     const p = await sitePlace(owner);
     await signIn('dispatcher', `xarita?v=${FLEET.parked}`);
-    await expect(page.locator(`.vrow[data-id="${FLEET.parked}"] .vmeta`)).toContainText(p.name);
+    await expect(page.locator(`.vrow[data-id="${FLEET.parked}"] .vwhere`)).toContainText(p.name);
     await expect(page.locator('#drawer')).toContainText(p.name);
-    await expect(page.locator('#drawer dl')).toContainText('Manzil');
+    await expect(page.locator('#drawer .tk-where'), 'the address, on hovering the name').toHaveAttribute('title', /\S/);
     await expect(page.locator('#map .place-label.named', { hasText: p.name })).toBeVisible();
   });
 
@@ -294,7 +294,7 @@ test.describe('names instead of addresses', () => {
     await expect(page.locator('#map .place-label.named')).toHaveCount(0);
     const p = await sitePlace(owner);
     await expect(page.locator('#map .place-label.named', { hasText: p.name })).toHaveCount(1);
-    await expect(page.locator(`.vrow[data-id="${FLEET.parked}"] .vmeta`)).toContainText(p.name);
+    await expect(page.locator(`.vrow[data-id="${FLEET.parked}"] .vwhere`)).toContainText(p.name);
     await owner.del(`/api/places/${p.id}`);
     await expect(page.locator('#map .place-label.named')).toHaveCount(0);
   });
@@ -418,7 +418,8 @@ test.describe('Joylar page', () => {
     await panel.locator('[data-num]').fill('300');
     await panel.locator('[name=noTrip]').check(); // a filling station: listed apart in the Telegram reports
     await panel.locator('[type=submit]').click();
-    await expect(row).toContainText('300 m radius · reys hisoblanmaydi');
+    await expect(row).toContainText('reys emas');
+    await expect(row).toHaveAttribute('title', /300 m/);
     expect((await owner.get('/api/places')).data.find((x) => x.id === p.id).countsTrip).toBe(false);
     await page.click('#plEdit');
     await expect(panel.locator('[name=noTrip]')).toBeChecked();
@@ -439,15 +440,16 @@ test.describe('Joylar page', () => {
     await expect(panel.locator('[name=noTrip]')).toBeDisabled();
     await panel.locator('[data-num]').fill('200');
     await panel.locator('[type=submit]').click();
-    await expect(page.locator(`#plTable tr[data-id="${p.id}"]`)).toContainText('200 m radius · hovli');
+    await expect(page.locator(`#plTable tr[data-id="${p.id}"]`)).toContainText('hovli');
+    await expect(page.locator(`#plTable tr[data-id="${p.id}"]`)).toHaveAttribute('title', /200 m/);
     const saved = (await owner.get('/api/places')).data.find((x) => x.id === p.id);
     expect([saved.yard, saved.countsTrip], 'saving the form keeps the yard').toEqual([true, false]);
     expect((await owner.get('/api/vehicles')).data.find((v) => v.id === FLEET.parked).yard, 'the excavator stands there').toBe(p.name);
 
-    await page.goto('/#/');
+    await page.goto('/#/xarita');
     const row = page.locator(`.vrow[data-id="${FLEET.parked}"]`);
-    await expect(row.locator('.yard-tag')).toHaveText('Hovlida');
-    await expect(row.locator('.vmeta')).toContainText(p.name);
+    await expect(page.locator('#vlist [role=group]', { hasText: 'Hovlilarda' }).locator(`[data-id="${FLEET.parked}"]`), 'among those in the yards').toHaveCount(1);
+    await expect(row.locator('.vwhere')).toContainText(p.name);
     const label = page.locator('.place-mark.is-yard .place-label', { hasText: p.name });
     await expect(label, 'drawn in the main yard\'s colour').toHaveCount(1);
     expect(await label.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(await page.locator('.yard-label').evaluate((e) => getComputedStyle(e).backgroundColor));
@@ -468,12 +470,11 @@ test.describe('Joylar page', () => {
     expect((await owner.get('/api/today')).data.insideFleet, 'the tile counts both yards').toBe(y.fleet);
 
     await signIn('owner', 'darvoza');
-    const group = page.locator('#inside .yard-group', { hasText: p.name });
-    await expect(group).toContainText(`${other.list.length} ta`);
-    await expect(page.locator('#inside .yard-group').first(), 'the main yard first').toContainText(y.main);
-    await expect(page.locator('#inside .inside-row a', { hasText: row.label })).toHaveCount(1);
-    await expect(page.locator('#gTiles .tile').nth(2).locator('.tile-value')).toHaveText(String(y.fleet));
-    await expect(page.locator('#gpsOnly'), 'one card for all the yards').toHaveCount(0);
+    const group = page.locator('#inside .yard-box', { hasText: p.name });
+    await expect(group.locator('.count')).toHaveText(String(other.list.length));
+    await expect(page.locator('#inside .yard-box').first(), 'the main yard first').toContainText(y.main);
+    await expect(page.locator('#inside .yard-truck', { hasText: row.label })).toHaveCount(1);
+    await expect(page.locator('#insideCount')).toHaveText(String(y.fleet + y.inside.filter((x) => !x.fleet).length));
   });
 
   test('an ordinary place stays one when its form is saved', async ({ page, signIn, owner }) => {
@@ -490,13 +491,14 @@ test.describe('Joylar page', () => {
   test('dispatcher: reads, no edit button', async ({ page, signIn, owner }) => {
     const p = await sitePlace(owner);
     await signIn('dispatcher', `joylar?place=${p.id}`);
-    await expect(page.locator('#plDetail h3')).toHaveText(p.name);
+    await expect(page.locator('#plDetail h2')).toHaveText(p.name);
     await expect(page.locator('#plEdit')).toHaveCount(0);
   });
 
   test('the period is kept in the URL', async ({ page, signIn, owner }) => {
     await sitePlace(owner);
     await signIn('owner', 'joylar');
+    await page.click('#plRangeCtl summary');
     await page.click('#plRangeCtl [data-p=d7]');
     await expect(page).toHaveURL(new RegExp(`from=${addDays(tashkentDay(), -6)}`));
   });
@@ -505,6 +507,7 @@ test.describe('Joylar page', () => {
 test.describe('a truck standing where nothing is named ("Notanish joy")', () => {
   // A point no simulated truck stops at, far from the yard: nothing is named there.
   const SPOT = { lat: 41.1905, lng: 69.1203 };
+  test.beforeEach(({ owner }) => owner.post('/api/alerts/ack-all')); // an earlier one of the same truck would fold the two into one line
   const stopAlert = (server) => alert(server, {
     type: 'unknown_stop', severity: 'warning', vehicleId: FLEET.mixer, title: 'Notanish joyda turibdi: 10 870 HAD', body: '14:05 dan beri turibdi (25 daqiqa) · 9 Bog\' ko\'chasi',
     data: { ...SPOT, since: Date.now() - 25 * 60e3, address: "9 Bog' ko'chasi", near: null, from: null, others: [], quiet: false, leftAt: null },
@@ -513,10 +516,10 @@ test.describe('a truck standing where nothing is named ("Notanish joy")', () => 
   test('owner: from the alert to the map and to naming the place; a named place is not offered again', async ({ page, signIn, owner, server }) => {
     const id = stopAlert(server);
     await signIn('owner', 'ogohlantirish');
-    const row = page.locator(`.arow[data-id="${id}"]`);
-    await expect(row.locator('.pill')).toHaveText('Notanish joy');
-    await expect(row.locator('.arow-meta a', { hasText: 'Xaritada' })).toHaveAttribute('href', `#/xarita?v=${FLEET.mixer}`);
-    await row.locator('.arow-meta a', { hasText: 'Joyni nomlash' }).click();
+    const row = page.locator(`#alList [data-group=unknown_stop] [data-id="${id}"]`);
+    await expect(row).toContainText('Hali shu yerda');
+    await expect(row.locator('a[title=Xaritada]')).toHaveAttribute('href', `#/xarita?v=${FLEET.mixer}`);
+    await row.locator('a[title="Joyni nomlash"]').click();
 
     const panel = page.locator('.place-panel');
     await expect(panel).toContainText('Yangi joy');
@@ -536,7 +539,7 @@ test.describe('a truck standing where nothing is named ("Notanish joy")', () => 
 
     // The same link again: the place is there now, so it is shown, not named twice.
     await page.goto(`${server.url}/#/ogohlantirish`);
-    await page.locator(`.arow[data-id="${id}"] .arow-meta a`, { hasText: 'Joyni nomlash' }).click();
+    await page.locator(`#alList [data-id="${id}"] a[title="Joyni nomlash"]`).click();
     await expect(page.locator('#plTable tr.pl-selected')).toContainText(n);
     await expect(page.locator('.place-panel')).toHaveCount(0);
   });
@@ -544,8 +547,8 @@ test.describe('a truck standing where nothing is named ("Notanish joy")', () => 
   test('dispatcher: sees where it is, cannot name it', async ({ page, signIn, server }) => {
     const id = stopAlert(server);
     await signIn('dispatcher', 'ogohlantirish');
-    const link = page.locator(`.arow[data-id="${id}"] .arow-meta a[href*="joylar"]`);
-    await expect(link, 'the link does not promise what a dispatcher cannot do').toHaveText("Joyni ko'rish");
+    const link = page.locator(`#alList [data-id="${id}"] a[href*="joylar"]`);
+    await expect(link, 'the link does not promise what a dispatcher cannot do').toHaveAttribute('title', "Joyni ko'rish");
     await link.click();
     await expect(page.locator('#plMap path.place-draft')).toHaveCount(1);
     await expect(page.locator('.toast', { hasText: 'Joyga nomni rahbar beradi' })).toBeVisible();
@@ -565,27 +568,26 @@ test.describe('a truck standing where nothing is named ("Notanish joy")', () => 
   });
 });
 
-test.describe('vehicle page: period numbers', () => {
-  test('average fuel per 100 km and utilization, the same as the API', async ({ page, signIn, dispatcher }) => {
+test.describe('truck page: the numbers of 14 days', () => {
+  test('days worked and fuel per 100 km, the same as the API', async ({ page, signIn, dispatcher }) => {
     const y = yesterday(), from = addDays(y, -13);
     const s = (await dispatcher.get(`/api/vehicles/${FLEET.fuel}/summary?from=${from}&to=${y}`)).data;
     await signIn('dispatcher', `transport/${FLEET.fuel}?day=${y}`);
-    await expect(page.locator('#tileUse .tile-value')).toContainText(`${s.utilization}`);
-    await expect(page.locator('#tileUse .tile-sub')).toContainText(`${s.activeDays} kun ishladi`);
-    await expect(page.locator('#tileFuel100')).toContainText('L/100 km');
-    if (s.fuelPer100 != null) await expect(page.locator('#tileFuel100 .tile-value')).toContainText(String(s.fuelPer100));
+    await expect(page.locator('#tileUse')).toHaveText(`${s.activeDays}kun ishladi (${s.utilization}%)`);
+    if (s.fuelPer100 != null) await expect(page.locator('#tileFuel100')).toHaveText(new RegExp(`^${s.fuelPer100.toFixed(1)}L/100 km`));
   });
 
-  test('no fuel sensor: says so instead of a zero', async ({ page, signIn }) => {
+  test('no fuel sensor: nothing about fuel, not a zero', async ({ page, signIn }) => {
     await signIn('dispatcher', `transport/${FLEET.mixer}`);
-    await expect(page.locator('#tileFuel100 .tile-sub')).toContainText("yoqilg'i ma'lumoti yo'q");
-    await expect(page.locator('#tileFuel100 .tile-value')).toContainText('—');
+    await expect(page.locator('#tileUse')).toBeVisible();
+    await expect(page.locator('#tileFuel100')).toHaveCount(0);
   });
 
   test('the numbers failing to load does not break the page', async ({ page, signIn }) => {
     await page.route('**/api/vehicles/*/summary*', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"x"}' }));
     await signIn('dispatcher', `transport/${FLEET.fuel}`);
-    await expect(page.locator('#dayTiles .tile')).toHaveCount(5);
-    await expect(page.locator('#avgTiles .tile')).toHaveCount(0);
+    await expect(page.locator('#dayNums')).toContainText('reys');
+    await expect(page.locator('#ch14 svg')).toBeVisible();
+    await expect(page.locator('#avgTiles span')).toHaveCount(0);
   });
 });

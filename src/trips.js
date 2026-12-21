@@ -48,7 +48,7 @@ const TODAY_EVERY_MS = 15 * 60e3;
 const BACKFILL_DAYS = 45;
 const BACKFILL_GAP_MS = 60e3; // history goes slowly: GoGPS is shared with the live polling
 const FUEL_EVERY_MS = 60e3;
-const VERSION = 2; // bump when the rules change: everything is worked out again once (2: yards besides the main one, 9 Dec 2026)
+const VERSION = 3; // bump when the rules change: everything is worked out again once (2: yards besides the main one, 9 Dec 2026; 3: which yard, 21 Dec)
 const LANE = { lane: 'bulk', retries: 2 };
 
 /**
@@ -173,6 +173,8 @@ class Trips {
     this.pending = null;
     this.onGate = () => this.soon();
     this.onYards = () => this.rebuild(0); // a yard marked or unmarked: every trip may start or end elsewhere
+    this.inYard = new Map(); // vehicle id -> the yard place it is in: there are no cameras there to tell of a pass
+    this.onPositions = (list) => this.crossed(list);
   }
 
   // --- GoGPS's moves and stops -------------------------------------------------------------------
@@ -342,8 +344,9 @@ class Trips {
     const stored = h.all(`SELECT * FROM trips WHERE vehicle_id = ? AND ${anchor} >= ? ORDER BY ${anchor}`, vehicleId, from);
     const key = (s, e) => `${s ?? ''}:${e ?? ''}`;
     const fuelKnown = new Map(stored.filter((r) => r.fuel_checked).map((r) => [key(r.start_t, r.end_t), r.fuel_used]));
-    const sig = (t) => JSON.stringify([t.start_t, t.end_t, t.start_src, t.end_src, t.out_event, t.in_event, r1(t.km), t.km_src, t.far_m, t.near, t.stops, t.refuel_l, t.drain_l]);
-    const asRow = (t) => ({ start_t: t.startT, end_t: t.endT, start_src: t.startSrc, end_src: t.endSrc, out_event: t.outEvent, in_event: t.inEvent, km: t.km, km_src: t.kmSrc, far_m: t.farM, near: t.near, stops: JSON.stringify(t.stops), refuel_l: t.refuel, drain_l: t.drain });
+    const sig = (t) => JSON.stringify([t.start_t, t.end_t, t.start_src, t.end_src, t.out_event, t.in_event, r1(t.km), t.km_src, t.far_m, t.near, t.stops, t.refuel_l, t.drain_l, t.start_yard, t.end_yard]);
+    const asRow = (t) => ({ start_t: t.startT, end_t: t.endT, start_src: t.startSrc, end_src: t.endSrc, out_event: t.outEvent, in_event: t.inEvent, km: t.km, km_src: t.kmSrc, far_m: t.farM, near: t.near, stops: JSON.stringify(t.stops), refuel_l: t.refuel, drain_l: t.drain,
+      start_yard: t.startT == null ? null : t.startYard, end_yard: t.endT == null ? null : t.endYard });
     const rows = fresh.map(asRow);
     // What didn't change stays as it is, with its id: a row can be open on someone's screen.
     let same = 0;
@@ -353,9 +356,9 @@ class Trips {
       for (const r of stored.slice(same)) h.run('DELETE FROM trips WHERE id = ?', r.id);
       for (const r of rows.slice(same)) {
         const k = key(r.start_t, r.end_t);
-        h.run(`INSERT INTO trips (vehicle_id, day, start_t, end_t, start_src, end_src, out_event, in_event, km, km_src, far_m, near, stops, refuel_l, drain_l, fuel_used, fuel_checked)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, vehicleId, T.dayOf(r.start_t ?? r.end_t), r.start_t, r.end_t, r.start_src, r.end_src, r.out_event, r.in_event,
-        r.km, r.km_src, r.far_m, r.near, r.stops, r.refuel_l, r.drain_l, fuelKnown.get(k) ?? null, fuelKnown.has(k) ? 1 : 0);
+        h.run(`INSERT INTO trips (vehicle_id, day, start_t, end_t, start_src, end_src, out_event, in_event, km, km_src, far_m, near, stops, refuel_l, drain_l, start_yard, end_yard, fuel_used, fuel_checked)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, vehicleId, T.dayOf(r.start_t ?? r.end_t), r.start_t, r.end_t, r.start_src, r.end_src, r.out_event, r.in_event,
+        r.km, r.km_src, r.far_m, r.near, r.stops, r.refuel_l, r.drain_l, r.start_yard, r.end_yard, fuelKnown.get(k) ?? null, fuelKnown.has(k) ? 1 : 0);
       }
     });
     return true;
@@ -378,6 +381,18 @@ class Trips {
       }
       if (changed) bus.emit('trips');
     });
+  }
+
+  /** Trucks that have just left or reached a yard place: their trips are worked out now, not at the next quarter of an hour. */
+  crossed(list) {
+    let any = false;
+    for (const p of list) {
+      if (p.lat == null || p.status === 'offline') continue;
+      const yard = this.places?.yardAt?.(p.lat, p.lng)?.id ?? null;
+      if (this.inYard.has(p.id) && this.inYard.get(p.id) !== yard) any = true;
+      this.inYard.set(p.id, yard);
+    }
+    if (any) this.soon();
   }
 
   /** After a gate event: soon, and only once for a burst of them. */
@@ -440,6 +455,28 @@ class Trips {
     return { trips: shown.slice(0, limit), truncated: shown.length > limit, nearCount, totals: this.totals(shown), destinations: this.destinations(shown) };
   }
 
+  /**
+   * The fleet's passes through the gates of both yards on one day, newest first: each trip out is one that left and one
+   * that came back. The same trips as analytics.today() counts (`near` ones left out), so the page and the numbers agree;
+   * the ones from yard to yard come marked `moved`. An exit says how long the truck had stood; a return, where it was.
+   */
+  passes(day) {
+    const from = T.dayStart(day), to = from + T.DAY;
+    const names = new Map([['main', this.cfg.yard.name], ...this.yardPlaces().map((p) => [`p${p.id}`, p.name])]);
+    const rows = this.h.all(`SELECT t.*, v.name, v.plate, v.display, v.type FROM trips t JOIN vehicles v ON v.id = t.vehicle_id AND v.active = 1
+      WHERE t.near IN (0, 2) AND COALESCE(t.start_t, t.end_t) >= ? AND COALESCE(t.start_t, t.end_t) < ? ORDER BY COALESCE(t.start_t, t.end_t)`, from - OPEN_MAX_MS - 2 * T.DAY, to);
+    const out = [], back = new Map(); // vehicle id -> when it last came back
+    const within = (t) => t != null && t >= from && t < to;
+    for (const r of rows) {
+      const v = this.view(r, { name: r.name, plate: r.plate, display: r.display, type: r.type });
+      const pass = (t, dir, yard, more) => out.push({ key: `${dir}${r.vehicle_id}:${t}`, t, dir, vehicleId: v.vehicleId, label: v.label, type: v.type, yard: names.get(yard) ?? null, moved: v.betweenYards, ...more });
+      if (within(v.startT)) pass(v.startT, 'out', r.start_yard, { eventId: v.outEventId, stayS: back.has(r.vehicle_id) ? Math.round((v.startT - back.get(r.vehicle_id)) / 1000) : null, away: v.endT == null });
+      if (within(v.endT)) pass(v.endT, 'in', r.end_yard, { eventId: v.inEventId, tripS: v.durationS, km: v.km, place: v.destination?.name || null, address: v.destination?.address || null });
+      if (v.endT != null) back.set(r.vehicle_id, v.endT); else back.delete(r.vehicle_id);
+    }
+    return out.sort((a, b) => b.t - a.t);
+  }
+
   totals(rows) {
     const whole = rows.filter((t) => t.durationS != null);
     const fuelled = rows.filter((t) => t.fuelUsed != null);
@@ -477,6 +514,7 @@ class Trips {
     bus.on('gate', this.onGate);
     bus.on('gate:update', this.onGate);
     bus.on('yards', this.onYards);
+    bus.on('positions', this.onPositions);
     const later = (fn, ms) => { const t = setTimeout(fn, ms); this.timers.push(t); };
     const first = async () => {
       if (this.h.kvGet('trips_version') !== VERSION) {
@@ -520,6 +558,7 @@ class Trips {
     bus.off('gate', this.onGate);
     bus.off('gate:update', this.onGate);
     bus.off('yards', this.onYards);
+    bus.off('positions', this.onPositions);
   }
 }
 

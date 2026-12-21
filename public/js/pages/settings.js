@@ -2,6 +2,7 @@
 // The open tab lives in the URL (?tab=).
 import { get, post, patch, del, state } from '../api.js';
 import { $, $$, html, setHtml, el, icon, when, ago, dur, num, toast, toastError, modal, confirmDialog } from '../ui.js';
+import { art } from '../art.js';
 import { replaceQuery } from './reports.js';
 
 const TABS = [
@@ -185,7 +186,7 @@ async function renderPush(panel) {
           <div class="setting-row"><div><div><b>Kirishlar</b></div><div class="small muted">Darvozadan kirgan har bir mashina (rasm bilan)</div></div>${switchHtml('gateIn', prefs.gateIn, 'Kirishlar')}</div>
           <div class="setting-row"><div><div><b>Chiqishlar</b></div><div class="small muted">GPS chiqishni tasdiqlagandan keyin</div></div>${switchHtml('gateOut', prefs.gateOut, 'Chiqishlar')}</div>
           <div class="setting-row"><div><div><b>Faqat o'z transportlarimiz</b></div><div class="small muted">Begona mashinalar va o'qilmagan raqamlar haqida xabar bermaslik</div></div>${switchHtml('onlyFleet', prefs.onlyFleet, "Faqat o'z transportlarimiz")}</div>
-          <div class="setting-row"><div><div><b>Ogohlantirishlar (yoqilg'i to'kilishi, tezlik, signal yo'q…)</b></div><div class="small muted">Qoidalar bo'yicha ogohlantirishlar</div></div>${switchHtml('alerts', prefs.alerts, 'Ogohlantirishlar')}</div>
+          <div class="setting-row"><div><div><b>Ogohlantirishlar</b></div><div class="small muted">Yoqilg'i to'kilishi, notanish joyda turish, GPS signali yo'q</div></div>${switchHtml('alerts', prefs.alerts, 'Ogohlantirishlar')}</div>
           ${state.isOwner ? html`<div class="setting-row"><div><div><b>Tizim holati (kameralar, internet, GPS)</b></div><div class="small muted">Kamera, NVR, zavod interneti yoki GPS ishlamay qolsa — sababi bilan; tiklanganda ham xabar keladi. Tinch soatlarda ham yuboriladi</div></div>${switchHtml('system', prefs.system, 'Tizim holati')}</div>` : ''}
           <div class="setting-row" style="flex-wrap:wrap">
             <div><div><b>Tinch soatlar</b></div><div class="small muted">Bu oraliqda bildirishnoma kelmaydi (masalan, 22:00 – 07:00)</div></div>
@@ -328,15 +329,15 @@ async function renderUsers(panel) {
     setHtml(panel, html`<section class="card">
       <div class="card-head"><h3>Foydalanuvchilar</h3><span class="small muted">${users.length} ta</span><span class="spacer"></span>
         <button class="btn btn-primary btn-sm" type="button" data-act="new">${icon('user')}<span>Yangi foydalanuvchi</span></button></div>
-      <div class="table-wrap"><table class="table">
+      <div class="table-wrap"><table class="table stack">
         <thead><tr><th scope="col">Ism</th><th scope="col">Login</th><th scope="col">Rol</th><th scope="col">Holat</th><th scope="col">Telegram</th><th scope="col">Oxirgi kirish</th><th scope="col" aria-label="Amallar"></th></tr></thead>
         <tbody>${users.map((u) => html`<tr data-id="${u.id}">
           <td><b>${u.name}</b>${u.id === me ? html` <span class="small muted">(siz)</span>` : ''}</td>
-          <td class="mono">${u.username}</td>
-          <td><span class="pill ${u.role === 'owner' ? 'info' : ''}">${ROLE[u.role] || u.role}</span></td>
-          <td>${u.disabled ? html`<span class="pill bad">O'chirilgan</span>` : html`<span class="pill good">Faol</span>`}</td>
-          <td class="nowrap">${u.telegram ? html`<span class="pill info" title="Telegram ilovasi parolsiz ochiladi">${u.telegram.name || 'ulangan'}</span> <button class="btn btn-ghost btn-sm" type="button" data-act="unlink">Uzish</button>` : html`<span class="muted small">—</span>`}</td>
-          <td class="nowrap" title="${u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('ru-RU', { timeZone: 'Asia/Tashkent' }) : ''}">${u.lastLoginAt ? when(u.lastLoginAt) : html`<span class="muted">hech qachon</span>`}</td>
+          <td class="mono" data-l="Login">${u.username}</td>
+          <td data-l="Rol"><span class="pill ${u.role === 'owner' ? 'info' : ''}">${ROLE[u.role] || u.role}</span></td>
+          <td data-l="Holat">${u.disabled ? html`<span class="pill bad">O'chirilgan</span>` : html`<span class="pill good">Faol</span>`}</td>
+          <td class="nowrap" data-l="Telegram">${u.telegram ? html`<span class="pill info" title="Telegram ilovasi parolsiz ochiladi">${u.telegram.name || 'ulangan'}</span> <button class="btn btn-ghost btn-sm" type="button" data-act="unlink">Uzish</button>` : html`<span class="muted small">—</span>`}</td>
+          <td class="nowrap" data-l="Oxirgi kirish" title="${u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('ru-RU', { timeZone: 'Asia/Tashkent' }) : ''}">${u.lastLoginAt ? when(u.lastLoginAt) : html`<span class="muted">hech qachon</span>`}</td>
           <td class="nowrap right">
             <button class="btn btn-ghost btn-sm" type="button" data-act="edit">Tahrirlash</button>
             <button class="btn btn-ghost btn-sm" type="button" data-act="password">Parol</button>
@@ -345,7 +346,7 @@ async function renderUsers(panel) {
           </td></tr>`)}</tbody>
       </table></div>
     </section>
-    <p class="small muted" style="margin:10px 2px 0">Rahbar hamma narsani ko'radi (tahlil, sozlamalar). Dispetcher — xarita, darvoza, ogohlantirishlar, transport va hisobotlar. "O'chirish" foydalanuvchini bloklaydi (tarix saqlanadi); "O'chirib tashlash" uni butunlay o'chiradi. Telegram: foydalanuvchi botning ilovasiga bir marta login va parol bilan kirgan, endi u parolsiz ochiladi.</p>`);
+    <p class="small muted" style="margin:14px 2px 0">Rahbar hamma narsani ko'radi. Dispetcherda umumiy hisobot, foydalanuvchilar, transportlar va tizim sozlamalari yo'q. "O'chirish" foydalanuvchini bloklaydi (tarix saqlanadi); "O'chirib tashlash" uni butunlay o'chiradi. Telegram: foydalanuvchi botning ilovasiga bir marta login va parol bilan kirgan, endi u parolsiz ochiladi.</p>`);
   };
   const refresh = async () => { users = await get('/api/users'); draw(); };
   const roleSelect = (v) => html`<label class="field"><span>Rol</span><select name="role">
@@ -429,32 +430,31 @@ async function renderVehicles(panel) {
   for (const v of list) orig.set(v.id, snapshot(v));
 
   const rowHtml = (v) => html`<tr data-id="${v.id}"${v.active ? '' : ' class="inactive"'}>
-    <td style="min-width:150px"><div style="font-weight:650">${v.gpsName}</div>
+    <td><div class="cell-truck">${art(v.type === 'auto' || !v.type ? 'mixer' : v.type)}<b>${v.gpsName}</b></div>
       <div class="small muted">${v.model || '—'}${v.cameraOnly ? html` · <span class="pill">Faqat kamera</span>` : v.inGps ? '' : html` · <span class="pill warn">GPS'da yo'q</span>`}</div>
       ${v.linked?.length ? html`<div class="small muted" title="Rahbar shu transportga biriktirgan raqamlar">Raqam: ${v.linked.join(', ')}</div>` : ''}</td>
-    <td><input name="display" value="${v.display}" placeholder="GPS nomi" maxlength="40" style="width:150px" aria-label="Ko'rinadigan nom: ${v.gpsName}" /></td>
-    <td style="min-width:170px"><input name="plate" value="${v.plate}" placeholder="kiritilmagan" style="width:130px;font-family:var(--mono)" autocapitalize="characters" spellcheck="false" aria-label="Davlat raqami: ${v.gpsName}" />
-      ${v.suggestedPlate ? html`<div><button class="btn btn-ghost btn-sm" type="button" data-suggest="${v.suggestedPlate}" title="Kamera shu transport uchun o'qigan raqam" style="padding:0 4px;height:24px;color:var(--accent)">Taklif: ${v.suggestedPlate}</button></div>` : ''}
+    <td data-l="Ko'rinadigan nom"><input name="display" value="${v.display}" placeholder="GPS nomi" maxlength="40" aria-label="Ko'rinadigan nom: ${v.gpsName}" /></td>
+    <td data-l="Haqiqiy davlat raqami"><input name="plate" value="${v.plate}" placeholder="kiritilmagan" autocapitalize="characters" spellcheck="false" aria-label="Davlat raqami: ${v.gpsName}" />
+      ${v.suggestedPlate ? html`<div><button class="btn btn-ghost btn-sm" type="button" data-suggest="${v.suggestedPlate}" title="Kamera shu transport uchun o'qigan raqam">Taklif: ${v.suggestedPlate}</button></div>` : ''}
       ${v.learned?.length ? html`<div class="small muted" title="Kamera o'qigan va shu transportga bog'langan raqamlar (necha marta)">Kamera: ${v.learned.map((l, i) => html`${i ? ', ' : ''}<span class="mono">${l.plate}</span> (${l.hits})`)}</div>` : ''}</td>
-    <td><select name="type" aria-label="Turi: ${v.gpsName}">${Object.entries(VTYPES).map(([k, label]) => html`<option value="${k}" ${k === (v.type || 'auto') ? 'selected' : ''}>${label}</option>`)}</select></td>
-    <td><input name="make" value="${v.make || ''}" placeholder="—" maxlength="40" style="width:120px" aria-label="Modeli: ${v.gpsName}" /></td>
-    <td style="white-space:nowrap"><input type="number" name="capacity" value="${v.capacity ?? ''}" min="0" step="0.5" placeholder="—" style="width:68px" aria-label="Sig'imi: ${v.gpsName}" />
+    <td data-l="Turi"><select name="type" aria-label="Turi: ${v.gpsName}">${Object.entries(VTYPES).map(([k, label]) => html`<option value="${k}" ${k === (v.type || 'auto') ? 'selected' : ''}>${label}</option>`)}</select></td>
+    <td data-l="Modeli"><input name="make" value="${v.make || ''}" placeholder="—" maxlength="40" aria-label="Modeli: ${v.gpsName}" /></td>
+    <td data-l="Sig'imi" class="nowrap"><input type="number" name="capacity" value="${v.capacity ?? ''}" min="0" step="0.5" placeholder="—" aria-label="Sig'imi: ${v.gpsName}" />
       <select name="capacityUnit" aria-label="Sig'im birligi: ${v.gpsName}">${[['m3', 'm³'], ['t', 't']].map(([k, label]) => html`<option value="${k}" ${k === (v.capacityUnit || 'm3') ? 'selected' : ''}>${label}</option>`)}</select></td>
-    <td><input name="driver" value="${v.driver || ''}" placeholder="Familiya Ism" maxlength="60" style="width:170px" aria-label="Haydovchi: ${v.gpsName}" /></td>
-    <td>${switchHtml('active', v.active, `Faol: ${v.gpsName}`)}</td>
+    <td data-l="Haydovchi"><input name="driver" value="${v.driver || ''}" placeholder="Familiya Ism" maxlength="60" aria-label="Haydovchi: ${v.gpsName}" /></td>
+    <td data-l="Faol">${switchHtml('active', v.active, `Faol: ${v.gpsName}`)}</td>
     <td class="right"><button class="btn btn-sm btn-primary" type="button" data-save disabled>Saqlash</button></td>
   </tr>`;
 
   setHtml(panel, html`<div class="grid" style="gap:16px">
-    <div class="notice">${icon('info')} <b>Nega haqiqiy davlat raqami muhim:</b> darvoza kameralari mashinani davlat raqamidan taniydi, GPS tizimida esa
-      mashina boshqacha nomlangan bo'lishi mumkin (masalan, "15" yoki "10 870 HAD"). Raqam to'g'ri kiritilsa, kamera hodisalari shu transportga
-      bog'lanadi va reyslar to'g'ri hisoblanadi. "Taklif" — kamera shu transport uchun o'qigan raqam.
-      Turi va haydovchisi Telegram hisobotiga chiqadi. Sig'im — bir to'la yuk.
-      Faol bo'lmagan transportlar xarita, hisobot va tahlilda ko'rsatilmaydi.</div>
+    <details class="notice"><summary><b>Haqiqiy davlat raqami nega kerak?</b></summary>
+      Kameralar mashinani davlat raqamidan taniydi, GPS tizimida esa u boshqacha nomlangan bo'lishi mumkin (masalan, "15" yoki "10 870 HAD").
+      Raqam to'g'ri kiritilsa, kamera hodisalari shu mashinaga bog'lanadi. "Taklif": kamera shu mashina uchun o'qigan raqam.
+      Turi va haydovchisi Telegram hisobotiga chiqadi, sig'imi bir to'la yuk. Faol bo'lmagan mashinalar xarita va hisobotlarda ko'rsatilmaydi.</details>
     <section class="card" id="plateBox" hidden></section>
     <section class="card">
       <div class="card-head"><h3>Transportlar</h3><span class="small muted">${list.length} ta · ${list.filter((v) => v.active).length} ta faol</span></div>
-      <div class="table-wrap"><table class="table veh-edit">
+      <div class="table-wrap"><table class="table veh-edit stack">
         <thead><tr><th scope="col">GPS nomi / model</th><th scope="col">Ko'rinadigan nom</th><th scope="col">Haqiqiy davlat raqami</th><th scope="col">Turi</th><th scope="col">Modeli</th><th scope="col">Sig'imi</th><th scope="col">Haydovchi</th><th scope="col">Faol</th><th scope="col"></th></tr></thead>
         <tbody>${list.map(rowHtml)}</tbody>
       </table></div>

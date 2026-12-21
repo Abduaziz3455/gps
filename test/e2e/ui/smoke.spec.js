@@ -9,6 +9,8 @@ test('log in, see the fleet on the map, log out', async ({ page, server }) => {
   await page.fill('[name=password]', 'owner12345');
   await page.click('#loginForm button');
   await expect(page.locator('#app')).toBeVisible();
+  await expect(page.locator('#tdFleet .hero'), 'the first page').toBeVisible();
+  await page.evaluate(() => { location.hash = '#/xarita'; });
   await expect(page.locator('.vrow')).toHaveCount(FLEET.total);
   await expect(page.locator('.leaflet-marker-pane .vm')).toHaveCount(FLEET.total);
   await page.click('#userBtn');
@@ -18,7 +20,7 @@ test('log in, see the fleet on the map, log out', async ({ page, server }) => {
 
 test('every section opens without an error', async ({ page, signIn }) => {
   await signIn('owner');
-  for (const [h, sel] of [['darvoza', '#gTiles .tile'], ['ogohlantirish', '#alCount'], [`transport/${FLEET.fuel}`, '#dayTiles .tile'], ['transport', 'tbody tr'], ['tahlil', '#anKpis .tile'], ['hisobot', '#repTable table'], ['sozlamalar', '#setPanel h3'], ['sozlamalar?tab=tizim', '#setPanel .card'], ['sozlamalar?tab=foydalanuvchilar', '#setPanel table'], ['sozlamalar?tab=transportlar', 'table.veh-edit']]) {
+  for (const [h, sel] of [['darvoza', '#gChips .chip'], ['ogohlantirish', '#alKinds .chip'], [`transport/${FLEET.fuel}`, '#dayNums b'], ['bugun', '#tdFleet .hero'], ['transport', '.tcard'], ['tahlil', '#anKpis .tile'], ['hisobot', '#repTable table'], ['sozlamalar', '#setPanel h3'], ['sozlamalar?tab=tizim', '#setPanel .card'], ['sozlamalar?tab=foydalanuvchilar', '#setPanel table'], ['sozlamalar?tab=transportlar', 'table.veh-edit']]) {
     await page.evaluate((x) => { location.hash = `#/${x}`; }, h);
     await expect(page.locator(sel).first(), h).toBeVisible({ timeout: 20_000 });
     await expect(page.locator('#main .notice.bad', { hasText: "ochib bo'lmadi" })).toHaveCount(0);

@@ -227,12 +227,16 @@ function addBackground(map) {
   return (dark) => setDark(dark);
 }
 
-/** Map with a theme-following background and the yard circle. Returns {map, destroy}. editPlaces: false shows places read-only. */
-export function createMap(node, { center, zoom = 12, editPlaces = true } = {}) {
+/**
+ * Map with a theme-following background and the yard circle. Returns {map, destroy}. editPlaces: false shows places
+ * read-only; zoomAt: the corner of the + and − buttons.
+ */
+export function createMap(node, { center, zoom = 12, editPlaces = true, zoomAt = 'topleft' } = {}) {
   const yard = state.me?.yard;
-  const map = L.map(node, { zoomControl: true, attributionControl: true, preferCanvas: false, maxZoom: MAX_ZOOM })
+  const map = L.map(node, { zoomControl: zoomAt === 'topleft', attributionControl: true, preferCanvas: false, maxZoom: MAX_ZOOM })
     .setView(center || (yard ? [yard.lat, yard.lng] : [41.31, 69.28]), zoom);
   map.attributionControl.setPrefix(false);
+  if (zoomAt !== 'topleft') L.control.zoom({ position: zoomAt }).addTo(map);
   const setDark = addBackground(map);
   const themed = () => setDark(isDark());
   const yardMark = yard ? drawYard(map, yard) : null;
@@ -339,12 +343,16 @@ class Trail {
   }
 }
 
-/** Keeps one marker per vehicle in sync with state.vehicles. `trail`: the chosen one with the road it has just driven. */
+/**
+ * Keeps one marker per vehicle in sync with state.vehicles. `trail`: the chosen one with the road it has just driven.
+ * `covered`: how much of the map lies under something else, {left, right, bottom} in px; views are made for the rest.
+ */
 export class VehicleLayer {
-  constructor(map, { onClick, filter = () => true, trail = false } = {}) {
+  constructor(map, { onClick, filter = () => true, trail = false, covered = null } = {}) {
     this.map = map;
     this.onClick = onClick;
     this.filter = filter;
+    this.covered = covered;
     this.markers = new Map();
     this.selected = null;
     this.trail = trail ? new Trail(map) : null;
@@ -433,9 +441,14 @@ export class VehicleLayer {
 
   _fitTo(points, padding, animate) {
     const yard = state.me?.yard;
-    const pts = yard && points.length ? [...points, L.latLng(yard.lat, yard.lng)] : points;
-    // More room on top: the map's buttons and the yard's name sit there.
-    if (pts.length) this.map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [padding, padding + 44], paddingBottomRight: [padding, padding], maxZoom: 15, animate });
+    if (points.length) this.show(yard ? [...points, L.latLng(yard.lat, yard.lng)] : points, 15, padding, animate);
+  }
+
+  /** These points, all in the part of the map that can be seen. */
+  show(points, maxZoom, padding = 48, animate = true) {
+    const { left = 0, right = 0, bottom = 0 } = this.covered?.() || {};
+    // More room on top: the yard's name (and on some pages the map's buttons) sit there.
+    this.map.fitBounds(L.latLngBounds(points), { paddingTopLeft: [padding + left, padding + 44], paddingBottomRight: [padding + right, padding + bottom], maxZoom, animate });
   }
 
   clear() { for (const m of this.markers.values()) m.remove(); this.markers.clear(); }

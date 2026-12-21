@@ -46,6 +46,15 @@ export function nameAt(lat, lng) {
   return placeAt(lat, lng)?.name || null;
 }
 
+/** A GPS address without the city and country every one of them ends with (as the bot's reports do). */
+export function shortAddress(a = '') {
+  for (const tail of [', Ташкент, Узбекистан', ', Узбекистан', ', Ташкент']) if (a.endsWith(tail) && a.length > tail.length) return a.slice(0, -tail.length);
+  return a;
+}
+
+/** Where a truck is, in the words people use. */
+export const whereText = (v) => (v.lat == null ? '' : nameAt(v.lat, v.lng) || shortAddress(v.address || ''));
+
 export async function loadPlaces() {
   [state.places, state.commonPlaces, state.ignoredPlaces] = await Promise.all([
     get('/api/places'),

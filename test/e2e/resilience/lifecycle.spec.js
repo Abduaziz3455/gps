@@ -180,7 +180,7 @@ test.describe('no GPS and no NVR configured', () => {
     await page.goto(`${s.url}/#/xarita`);
     await expect(page.locator('#vlist .empty')).toHaveText('Transport topilmadi');
     await expect(page.locator('#healthBox')).toBeVisible();
-    for (const [h, sel, txt] of [['darvoza', '#feed .empty', "hodisa yo'q"], ['hisobot', '#repTable .empty', "ma'lumot yo'q"], ['sozlamalar?tab=tizim', '#setPanel', '.env faylida sozlanmagan'], ['tahlil', '#anChart .empty', "ma'lumot yo'q"], ['transport', '#main', 'Transportni tanlang']]) {
+    for (const [h, sel, txt] of [['darvoza', '#feed .empty', "o'tishlar yo'q"], ['hisobot', '#repTable .empty', "ma'lumot yo'q"], ['sozlamalar?tab=tizim', '#setPanel', '.env faylida sozlanmagan'], ['tahlil', '#anChart .empty', "ma'lumot yo'q"], ['transport', '#trCards .empty', "yo'q"]]) {
       await page.evaluate((x) => { location.hash = `#/${x}`; }, h);
       await expect(page.locator(sel).first(), h).toContainText(txt);
     }
@@ -264,11 +264,13 @@ test.describe('losing the connection', () => {
     await open(page, context, s, 'hisobot');
     await expect(page.locator('#repTable table')).toBeVisible();
     await context.setOffline(true);
+    await page.click('#repRange summary');
     await page.click('[data-p=yesterday]');
     await expect(page.locator('.toast.bad')).toContainText("Server bilan aloqa yo'q");
     await expect(page.locator('#repTable')).not.toHaveClass(/is-loading/);
     await context.setOffline(false);
     await sleep(100);
+    await page.click('#repRange summary');
     await page.click('[data-p=today]');
     await expect(page.locator('#repTable table')).toBeVisible();
   });

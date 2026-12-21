@@ -68,7 +68,7 @@ function buildApi(ctx) {
     return vehicleRows().filter((v) => v.active).map((v) => {
       const s = stats.get(v.id), g = lastGate.get(v.id);
       return {
-        ...liveView(v, poller?.live.get(v.id)),
+        ...liveView(v, poller?.live.get(v.id)), driver: v.driver || '',
         today: { km: s ? Math.round(s.km * 10) / 10 : 0, trips: reys.get(v.id) || 0, fuel: s?.fuel_used ?? null, fuelLevel: s?.fuel_end ?? null },
         lastGate: g ? { id: g.id, t: g.t, direction: g.direction } : null,
       };
@@ -301,6 +301,30 @@ function buildApi(ctx) {
   };
   r.get('/api/gate-events', (req) => { user(req); return gateEvents(req.query); });
 
+  /**
+   * Everything that went through the gates on one day, newest first: the fleet's trips out and back, by GPS, at both yards
+   * (`kind` out | in), with the camera's photo where there is one; vehicles that aren't ours (`outside`); and what is
+   * neither (`other`): moves from yard to yard, and passes the cameras saw that were no trip.
+   */
+  r.get('/api/passes', (req) => {
+    user(req);
+    const day = T.isDay(req.query.day) ? req.query.day : T.today();
+    const from = T.dayStart(day);
+    const events = new Map(h.all(`SELECT * FROM gate_events WHERE t >= ? AND t < ? ${req.query.all === '1' ? '' : "AND status != 'vetoed'"} ORDER BY t`, from - T.DAY, from + 2 * T.DAY).map((g) => [g.id, g]));
+    const used = new Set();
+    const list = trips.passes(day).map((x) => {
+      const g = events.get(x.eventId);
+      if (g) used.add(g.id);
+      return { ...x, kind: x.moved ? 'other' : x.dir, event: g ? gateView(g, h) : null };
+    });
+    for (const g of events.values()) {
+      if (used.has(g.id) || g.t < from || g.t >= from + T.DAY) continue;
+      const e = gateView(g, h);
+      list.push({ key: `e${g.id}`, t: g.t, dir: g.direction, kind: g.vehicle_id ? 'other' : 'outside', vehicleId: g.vehicle_id, label: e.vehicleLabel || e.plateText, type: e.vehicleType || 'unknown', yard: config.yard.name, moved: false, event: e });
+    }
+    return { day, passes: list.sort((a, b) => b.t - a.t) };
+  });
+
   r.get('/api/gate-events/:id', (req, res, p) => {
     user(req);
     const row = h.get('SELECT * FROM gate_events WHERE id = ?', intParam(p.id, 'id'));
@@ -441,7 +465,11 @@ function buildApi(ctx) {
   });
   r.post('/api/alerts/ack-all', (req) => {
     user(req);
-    const n = h.run('UPDATE alerts SET acked_by = ?, acked_name = ?, acked_at = ? WHERE acked_at IS NULL', ...acker(req), Date.now()).changes;
+    // `ids`: only these (a truck's or a kind's, on the site); without it every open one.
+    const { ids } = req.body;
+    if (ids !== undefined && (!Array.isArray(ids) || ids.length > 1000 || !ids.every(Number.isInteger))) throw httpError(400, "ids noto'g'ri");
+    const n = h.run(`UPDATE alerts SET acked_by = ?, acked_name = ?, acked_at = ? WHERE acked_at IS NULL${ids ? ' AND id IN (SELECT value FROM json_each(?))' : ''}`,
+      ...acker(req), Date.now(), ...(ids ? [JSON.stringify(ids)] : [])).changes;
     bus.emit('alert:update', null);
     return { acked: n };
   });

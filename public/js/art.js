@@ -1,6 +1,7 @@
-// The app's pictures: the trucks from the side, coloured by their status, and a number plate as it is on the truck.
-// Drawn here as one SVG sheet put in the page once, so they cost no request and take the theme's colours (css/tg.css).
-import { html, raw } from '../ui.js';
+// The pictures of the site and the mini app: the trucks from the side, coloured by their status, a number plate as it is
+// on the truck, an icon on a patch of its colour. The trucks are one SVG sheet put in the page once, so they cost no
+// request and take the theme's colours (css/app.css).
+import { html, icon, raw } from './ui.js';
 
 const wheel = (x) => `<circle cx="${x}" cy="33" r="5" fill="var(--art-dark)"/><circle cx="${x}" cy="33" r="2" fill="var(--art-light)"/>`;
 const cab = `<path d="M43 29V13.5A2.5 2.5 0 0 1 45.500 11H52a4 4 0 0 1 3.400 1.900l4.700 7.700a4 4 0 0 1 .6 2.100V29Z" fill="var(--art)"/>
@@ -35,3 +36,6 @@ export function plate(label, cls = '') {
   const m = /^(\d\d) ?(\S.*)$/.exec(label || '');
   return m && /\d/.test(m[2]) && m[2].length <= 9 ? html`<b class="plate uz ${cls}"><i>${m[1]}</i> <span>${m[2]}</span></b>` : html`<b class="plate ${cls}">${label}</b>`;
 }
+
+/** An icon on a soft patch of its colour: blue, green, red, amber, violet, grey. */
+export const patch = (name, tone = 'blue') => html`<span class="patch ${tone}">${icon(name)}</span>`;

@@ -164,7 +164,7 @@ uiTest('a truck with no tracker: not on the live map, a clear page of its own; a
     await expect(page.locator('#vlist .vrow').first()).toBeVisible();
     await expect(page.locator('#vlist')).not.toContainText(TEXT);
     await page.goto(`${s.url}/#/transport`);
-    await expect(page.locator('tr', { hasText: TEXT })).toContainText('Faqat kamera');
+    await expect(page.locator('.tcard', { hasText: TEXT })).toContainText('Faqat kamera');
     await page.goto(`${s.url}/#/transport/${made.vehicleId}`);
     await expect(page.locator('#infoCard')).toContainText('kameralari');
 

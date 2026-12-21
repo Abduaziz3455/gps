@@ -261,6 +261,10 @@ CREATE TABLE IF NOT EXISTS tg_alerts (         -- what was sent for a gate event
 
 /** Columns added after the first release. CREATE TABLE IF NOT EXISTS doesn't touch a table that already exists. */
 const ADDED_COLUMNS = {
+  trips: {
+    start_yard: 'TEXT',      // main, or p<id> of the place marked as a yard it left from; NULL with start_t
+    end_yard: 'TEXT',
+  },
   places: {
     counts_trip: 'INTEGER NOT NULL DEFAULT 1', // 0: a visit there is no reys (the second yard, a filling station); still listed in the reports
     yard: 'INTEGER NOT NULL DEFAULT 0',        // 1: a yard of the fleet besides the main one (TBB Hovli-2): never a reys; trips start and end there

@@ -209,33 +209,7 @@ a.tg-row:active, a.tg-line:active, button.tg-line:active, a.tg-figure:active { b
 .tg .modal-body { padding-bottom: max(20px, env(safe-area-inset-bottom)); }
 .tg .toasts { left: 12px; right: 12px; bottom: 76px; width: auto; }
 
-/* --- the look: pictures, colour and depth ------------------------------------------------------- */
-body.tg { --card: 0 1px 2px rgba(20, 40, 70, .06), 0 6px 18px rgba(20, 40, 70, .07); --brand-1: #0f3a78; --brand-2: #2a78d6;
-  --art: #2a78d6; --art-dark: #34404f; --art-light: #c9d2dc; --art-body: #d7dfe8; --art-glass: #dff0ff;
-  --t-blue: #2a78d6; --t-green: #0a8f3c; --t-red: #d03b3b; --t-amber: #b87400; --t-violet: #7c3aed; }
-:root[data-theme="dark"] body.tg { --card: 0 1px 0 rgba(255, 255, 255, .05) inset, 0 6px 18px rgba(0, 0, 0, .22); --art: #4c97ee; --art-dark: #8896a6; --art-light: #2b3642; --art-body: #b9c5d2; --art-glass: #17324f;
-  --t-blue: #6aaef8; --t-green: #4fcf7e; --t-red: #f47c7c; --t-amber: #f0b440; --t-violet: #b79bff; }
-.art { display: block; width: 52px; height: auto; flex: none; }
-.art.moving { --art: var(--st-moving); }
-.art.idle { --art: var(--st-idle); }
-.art.stopped { --art: var(--st-stopped); }
-.art.offline { --art: var(--st-offline); opacity: .75; }
-
-/* a number plate */
-.plate { font-family: inherit; font-weight: 700; }
-.plate.uz { justify-self: start; align-self: center; display: inline-flex; align-items: stretch; width: max-content; max-width: 100%; border: 1.5px solid #1d2530; border-radius: 6px; background: #fff; color: #12171e;
-  font-size: 15px; line-height: 22px; letter-spacing: .03em; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.plate.uz i { font-style: normal; padding: 0 5px; border-right: 1.5px solid #1d2530; }
-.plate.uz span { padding: 0 7px; }
-.plate.uz.large { font-size: 20px; line-height: 30px; border-radius: 7px; }
-.plate.uz.large i { padding: 0 7px; } .plate.uz.large span { padding: 0 9px; }
-:root[data-theme="dark"] .plate.uz { background: #e6ebf1; border-color: #e6ebf1; }
-:root[data-theme="dark"] .plate.uz i { border-color: #77828f; }
-
-/* an icon on a patch of its colour */
-.tg-patch { --t: var(--t-blue); flex: none; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; color: var(--t); background: color-mix(in srgb, var(--t) 14%, var(--surface)); }
-.tg-patch.green { --t: var(--t-green); } .tg-patch.red { --t: var(--t-red); } .tg-patch.amber { --t: var(--t-amber); } .tg-patch.violet { --t: var(--t-violet); }
-.tg-patch .i { width: 21px; height: 21px; }
+/* --- the look: pictures, colour and depth. The trucks, plates and icon patches are in app.css -------- */
 
 .tg-page { gap: 22px; }
 .tg-section { gap: 10px; }
@@ -333,7 +307,7 @@ a.tg-tile:active, .tg-shot:active { transform: scale(.97); }
 .tg-day-key .status.stopped::before { background: color-mix(in srgb, var(--st-stopped) 45%, var(--surface)); }
 .tg-truck .plate.uz { font-size: 18px; line-height: 27px; }
 .tg-truck .status { font-size: 14px; }
-.tg-trip .tg-patch { width: 36px; height: 36px; }
+.tg-trip .patch { width: 36px; height: 36px; }
 .tg-minimap { border-radius: 22px; box-shadow: var(--card); }
 .tg-nums { display: flex; flex-wrap: wrap; gap: 6px; }
 .tg-nums > span { display: inline-flex; align-items: center; gap: 5px; padding: 6px 10px; border-radius: 12px; background: var(--surface-2); font-size: 14px; }

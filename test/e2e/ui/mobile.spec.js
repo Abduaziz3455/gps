@@ -7,7 +7,7 @@ test('owner: the tab bar reaches the main sections', async ({ page, signIn }) =>
   await signIn('owner');
   await expect(page.locator('#tabbar')).toBeVisible();
   await expect(page.locator('.sidebar')).toBeHidden();
-  await expect(page.locator('#tabbar a')).toHaveCount(4);
+  await expect(page.locator('#tabbar a')).toHaveCount(5);
   for (const [path, title] of [['darvoza', 'Darvoza va hovli'], ['transport', 'Transport'], ['hisobot', 'Hisobotlar'], ['xarita', 'Jonli xarita']]) {
     await page.locator(`#tabbar a[data-path=${path}]`).tap();
     await expect(page.locator('#pageTitle')).toHaveText(title);
@@ -55,9 +55,7 @@ test('log in and out by touch', async ({ page, server }) => {
 
 test('map: tap a truck in the list; the card opens, closes, and its actions work', async ({ page, signIn }) => {
   await signIn('dispatcher');
-  await page.fill('#vsearch', '85 450');
-  await expect(page.locator('.vrow')).toHaveCount(1);
-  await page.locator('.vrow').tap();
+  await page.locator(`.vrow[data-id="${FLEET.fuel}"]`).tap();
   await expect(page.locator('#drawer h2')).toHaveText('85 450 KBA');
   await page.locator('#dTrack').tap();
   await expect(page.locator('#dTrack')).toContainText('Izni yashirish');
@@ -66,9 +64,8 @@ test('map: tap a truck in the list; the card opens, closes, and its actions work
 });
 
 for (const [what, hash, prepare] of [
-  ['a search with one result', 'xarita', async (page) => { await page.fill('#vsearch', '85 450'); await expect(page.locator('.vrow')).toHaveCount(1); }],
   ['a status filter', 'xarita', async (page) => { await page.locator('.fchip[data-f=offline]').tap(); }],
-  ['an empty alerts list', 'ogohlantirish', async (page) => { await expect(page.locator('#alCount')).toContainText('ta'); }],
+  ['an empty alerts list', 'ogohlantirish', async (page) => { await expect(page.locator('#alList .al-empty')).toBeVisible(); }],
   ['the settings account tab', 'sozlamalar?tab=hisob', async (page) => { await expect(page.locator('#pwForm')).toBeVisible(); }],
 ]) {
   test(`the tab bar stays a bar at the bottom: ${what}`, async ({ page, signIn, owner }) => {
@@ -93,7 +90,7 @@ test('gate: tap an event; the detail opens and closes', async ({ page, signIn, s
   const { gateEvent } = require('../support/seed');
   const id = gateEvent(server, { t: Date.now() - 1000, plate: '01A123BC', status: 'outside' });
   await signIn('dispatcher', 'darvoza');
-  await page.locator(`#feed .ev[data-id="${id}"]`).tap();
+  await page.locator(`#feed .pass[data-id="${id}"]`).tap();
   await expect(page.locator('.modal')).toBeVisible();
   await expect(page.locator('#evSave')).toBeInViewport();
   await page.locator('.modal-foot [data-close]').tap();
@@ -106,13 +103,17 @@ test('alerts: acknowledge by touch', async ({ page, signIn, server, owner }) => 
   await owner.post('/api/alerts/ack-all');
   const id = alert(server);
   await signIn('dispatcher', 'ogohlantirish');
-  await page.locator(`.arow[data-id="${id}"] [data-ack]`).tap();
-  await expect(page.locator(`.arow[data-id="${id}"]`)).toHaveCount(0);
+  await page.locator(`#alList [data-id="${id}"] [data-ack]`).tap();
+  await expect(page.locator(`#alList [data-id="${id}"]`)).toHaveCount(0);
 });
 
-test('report: the table scrolls inside its frame; CSV works', async ({ page, signIn }) => {
+test('report: a truck a line, sorted by what is chosen above them; nothing to scroll sideways; CSV works', async ({ page, signIn }) => {
   await signIn('dispatcher', 'hisobot');
   await expect(page.locator('#repTable table')).toBeVisible();
+  await expect(page.locator('#repTable thead')).toBeHidden();
+  await page.locator('.rp-sort select').selectOption('maxSpeed');
+  await expect(page.locator('#repTable tbody tr').first().locator('.m-only')).toContainText('Max km/s');
+  expect(await page.evaluate(() => { const w = document.querySelector('#repTable .table-wrap'); return w.scrollWidth - w.clientWidth; })).toBeLessThanOrEqual(1);
   const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('#repCsv').tap()]);
   expect(dl.suggestedFilename()).toMatch(/^hisobot_.*\.csv$/);
 });

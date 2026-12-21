@@ -2,7 +2,7 @@
 import { get, state } from '../../api.js';
 import { html, icon, setHtml, hms, dayOf, dur, lightbox, GATE_STATUS } from '../../ui.js';
 import { evLabel, wayWord, dayName, empty, typeOf } from '../parts.js';
-import { art, plate } from '../art.js';
+import { art, plate } from '../../art.js';
 
 const BY = { alias: 'sozlangan raqam bo\'yicha', similar: "o'xshash raqam bo'yicha", learned: "GPS chiqishlaridan o'rganilgan", gps: "GPS bo'yicha (raqam o'qilmadi)" };
 

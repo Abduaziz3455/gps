@@ -168,20 +168,39 @@ first start. Analytics pages read only from SQLite, so they are instant and don'
 
 Two roles. The owner sees everything the dispatcher sees.
 
-The menu has four items: Xarita, Darvoza, Transport and Hisobot. Tahlil, Hisobotlar and Joylar are tabs of Hisobot (Umumiy,
-Transportlar, Joylar). Alerts open from the bell at the top, which shows the open count, and settings from the user menu.
-Each page keeps its own address.
+The menu has five items: Bugun, Xarita, Darvoza, Transport and Hisobot. Umumiy (`#/tahlil`), Mashinalar (`#/hisobot`),
+Reyslar and Joylar are tabs of Hisobot. Alerts open from the bell at the top, which shows the open count, and settings
+from the user menu. Each page keeps its own address, and what is chosen on it (day, filter, truck) is in the address too.
 
 | Page | Dispatcher | Owner | What it shows |
 |---|:-:|:-:|---|
-| **Xarita** (live map) | ✓ | ✓ | All vehicles live; status filters and search; vehicle card (speed, address, signal age, today's km / trips, last gate event); follow mode; today's track; the road each working truck just drove; the yard on the map |
-| **Darvoza** (gate & yard) | ✓ | ✓ | Live feed of entries/exits with photos and the GPS check; who is inside now and for how long; today's counts; filters; photo viewer |
-| **Ogohlantirishlar** (alerts) | ✓ | ✓ | Rule hits (section 7), acknowledge, filter |
-| **Transport** (vehicle page) | ✓ | ✓ | One vehicle over a date range: track replay with stops, gate events, daily km / fuel / trips, refuels and drains; average L/100 km and utilization over 14 days; the owner marks a stop as a place here |
-| **Joylar** (places) | ✓ | ✓ | Trips to each named place for any range, which vehicles went, how long they stayed. The owner renames, resizes and deletes |
-| **Tahlil** (analytics) | — | ✓ | At a glance: trips, km, fuel and utilization vs the previous period; daily trips or km; what needs attention (fuel drains, over-norm fuel, idle vehicles, outside vehicles); vehicles ranked by trips. The full table is in Hisobot |
-| **Hisobotlar** (reports) | ✓ | ✓ | Daily and monthly tables per vehicle, CSV export |
+| **Bugun** (the first page) | ✓ | ✓ | How the day goes: the fleet by status, what needs attention, reys, exits, km and fuel so far, who is out, who stands in which yard, exits hour by hour |
+| **Xarita** (live map) | ✓ | ✓ | All vehicles live, over the map a list of those at work and those in the yards, with status filters; a truck's card (speed, where, since when, signal age, today's reys / km); follow mode; today's track; the road the pressed truck just drove; the yards on the map |
+| **Darvoza** (gate & yard) | ✓ | ✓ | A day's exits and returns at both yards, from GPS (`/api/passes`), with the photo when a camera saw it; vehicles that aren't ours and plates not read, from the cameras; who is inside now and for how long; filters; photo viewer; correcting a wrong truck |
+| **Ogohlantirishlar** (alerts) | ✓ | ✓ | Rule hits (section 7) by kind: a truck with several is one line that opens. One, a truck's, a kind's or all are marked as seen |
+| **Transport** | ✓ | ✓ | Every vehicle as a card with its picture, status, place and today's figures; status filters |
+| **A truck's page** (`#/transport/<id>`) | ✓ | ✓ | One day of one truck: the day as a coloured strip, the track with stops, the day in words (yards, road, stops, gate, fuel); reys or km over 14 days, L/100 km, days worked, places; the owner marks a stop as a place here |
+| **Hisobot > Umumiy** | — | ✓ | At a glance: reys, km, fuel and utilization against the period before, day by day, what needs attention (fuel drains, over-norm fuel, idle vehicles, outside vehicles), the ten trucks that worked most |
+| **Hisobot > Mashinalar** | ✓ | ✓ | Any range, a row per vehicle, totals, CSV, print |
+| **Hisobot > Reyslar** | ✓ | ✓ | A row per trip (section 6b), filters by truck and place, where trucks went most, CSV, print |
+| **Hisobot > Joylar** (places) | ✓ | ✓ | Reys to each named place for any range, which vehicles went, how long they stayed. The owner renames, resizes and deletes, and names suggested spots |
 | **Sozlamalar** (settings) | own notifications | ✓ | Users (create, reset password, disable, role), vehicles (type, plate), alert thresholds, yard, system health |
+
+### How the pages look
+
+Redesigned in December 2026 to match the mini app (section 7c), light and dark together:
+
+- **Pictures before words** (`public/js/art.js`, shared with the mini app): each kind of truck from the side, coloured by
+  its status, number plates as on the truck, icons on a patch of colour. They are SVG and CSS inside the page, so they
+  cost no request and follow the theme.
+- **One truck finder** at the top of every page (`finder.js`): part of a plate, the display name or the GPS name. On the
+  map it opens the truck's card, elsewhere its page.
+- **The day strip and the day in words** come from the same parts (`day.js`), worked out from positions, or for older days
+  from GoGPS's report, so the two always agree.
+- **Darvoza works without the cameras.** Since the fleet moved to Hovli-2, the gate cameras see almost none of it, so our
+  trucks' passes come from the trip record; its counts are the same as Bugun's.
+- **On a phone** a table row becomes one line with the figure that matters (`.as-rows` with an `.m-only` cell), or a card
+  with labels (`.stack`); nothing scrolls sideways.
 
 ## 5. Live status
 
@@ -217,11 +236,11 @@ Per day, per vehicle and for the fleet; ranges: today, yesterday, 7 / 30 days, t
 | Max speed | position samples | safety |
 | Data health | positions, NVR, GPS | vehicles without signal, camera reads not matched to GPS |
 
-The Tahlil page keeps to the headline: trips, km, fuel and utilization against the previous period, one daily
-chart, and an attention list. Per-vehicle detail (engine hours, idling, turnaround, refuels, max speed) is in the
-Hisobot table and on each vehicle's page.
+The Umumiy tab keeps to the headline: reys, km, fuel and utilization against the previous period, one daily chart (a
+day's bar opens that day in Mashinalar), an attention list and the ten trucks that worked most. Per-vehicle detail
+(engine hours, idling, turnaround, refuels, max speed) is in the Mashinalar table.
 
-The vehicle page's L/100 km and utilization come from the same query as the Hisobot row (`byVehicle`), over the 14
+The truck page's L/100 km and utilization come from the same query as the Mashinalar row (`byVehicle`), over the 14
 days ending on the chosen day. A single day's utilization would only ever be 0 or 100%.
 
 ## 6a. Places
@@ -238,7 +257,7 @@ opens that place instead.
 | A visit belongs to the day it began | A stay over midnight is one trip |
 
 This counts arrivals at a place, from GPS, and **it is the reys count everywhere**: the Tahlil and Hisobot pages, the
-vehicle page, "Bugun reys" on the live map, the mini app and the Telegram reports (section 7b), leaving out places the
+truck page, Bugun, the live map, the mini app and the Telegram reports (section 7b), leaving out places the
 owner marks "Reys hisoblanmaydi". Until 9 Dec 2026 the site counted max(exits, entries) from the gate cameras; they were
 down for weeks after the move to the home server (0 reys from 26 Nov while GPS had 20-40 a day), and the owner asked for
 the Telegram report's count on the site too. The cameras' exits and entries stay in `daily_stats` (`trips_out`,
@@ -339,6 +358,11 @@ trips at once. Many trackers give only "Ташкент" as the address, so namin
 **The count differs from "Reys" on the other pages on purpose.** Since 9 Dec 2026 that one is visits to named places (section 6a): a dump truck going back and forth
 between the quarry and a site makes many reys and no trip from the yard (7 Dec 2026: 22 reys, 8 trips). The page says so. Before, it was max(exits, entries) from the
 cameras alone: on the real month 747 trips against 694, within 15% on 21 of the 22 days the cameras recorded much, and 33 trips against 0 on 4 Nov 2026. Of the 747, 493 have both ends; the rest are mostly history from before the poller, when an unread exit left no trace.
+
+**Which yard.** Since 21 Dec 2026 a trip also says which yard it left and which it reached (`start_yard`, `end_yard`: `main`, or `p<id>` of a place marked as
+a yard). `passes(day)` turns the trips into the Darvoza list: each exit with how long the truck had stood, each return with how long it was away, its km and
+where it was. A trip from yard to yard is listed but not counted. When a truck crosses the edge of a yard place, trips are worked out at once: no camera is there to
+tell of it.
 
 ## 6c. Unknown plates
 
@@ -623,7 +647,7 @@ timed out behind them, for minutes after the tile requests had stopped. Three th
 - `docker-compose.yml`: the container uses 1.1.1.1 and 8.8.8.8 (about 60 ms) instead of the machine's Tailscale
   resolver (about 560 ms). The app has no Tailscale names to resolve; if one is ever added, this has to change.
 
-**The look.** `js/tg/art.js` draws the trucks (one picture for each kind, coloured by status through `--art`) and number
+**The look.** `js/art.js` (the site uses it too) draws the trucks (one picture for each kind, coloured by status through `--art`) and number
 plates as SVG and CSS in the page itself, so they cost no request and follow the theme. `parts.js` has the icon patches,
 the figure tiles and the columns by hour (`outByHour` in `/api/today`: the same exits as `tripsOut`). The bar on a
 truck's page is its day from the track; more than 10 minutes without a point is left empty, not counted as driving.

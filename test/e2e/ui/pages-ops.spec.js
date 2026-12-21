@@ -1,7 +1,7 @@
 'use strict';
 // The pages dispatchers live in: map, gate, alerts, vehicle.
 const { uiTest: test, expect } = require('../support/fixtures');
-const { uid, alert, gateEvent, reys, FLEET, tashkentDay, addDays, dayStart } = require('../support/seed');
+const { uid, alert, gateEvent, reys, tripTruck, FLEET, tashkentDay, addDays, dayStart } = require('../support/seed');
 
 const today = () => tashkentDay();
 
@@ -92,69 +92,52 @@ test.describe('live map', () => {
     await expect(page.locator('.fchip[data-f=offline]')).toHaveAttribute('aria-pressed', 'true');
   });
 
-  for (const [name, q] of [['with spaces', '85 450'], ['no spaces', '85450'], ['lower case', '85450kba'], ['part', '450 k']]) {
-    test(`search finds a truck, ${name}`, async ({ page, signIn }) => {
-      await signIn('dispatcher');
-      await ready(page);
-      await page.fill('#vsearch', q);
-      await expect(page.locator('.vrow')).toHaveCount(1);
-      await expect(page.locator('.vrow .vname')).toHaveText('85 450 KBA');
-    });
-  }
-
-  test('the map keeps its size when a search or filter shortens the list', async ({ page, signIn }) => {
+  test('the map keeps its size when a filter shortens the list', async ({ page, signIn }) => {
     await signIn('dispatcher');
     await ready(page);
     const height = () => page.locator('#main').evaluate((e) => Math.round(e.getBoundingClientRect().height));
     const full = await height();
-    await page.fill('#vsearch', '85 450');
-    await expect(page.locator('.vrow')).toHaveCount(1);
-    await page.waitForTimeout(300);
-    expect(await height(), 'the page must not collapse to the height of its content').toBe(full);
-    await page.fill('#vsearch', '');
     await page.click('.fchip[data-f=offline]');
     await page.waitForTimeout(300);
-    expect(await height(), 'nor with a status filter').toBe(full);
+    expect(await height(), 'the page must not collapse to the height of its content').toBe(full);
   });
 
-  test('search and filter combine; no match says so', async ({ page, signIn }) => {
+  test('the list and the card lie on the map; the chosen truck is in the part left free', async ({ page, signIn }) => {
+    await signIn('dispatcher', `xarita?v=${FLEET.fuel}`);
+    await expect(page.locator('#drawer h2')).toBeVisible();
+    await page.waitForTimeout(900); // the map moves there
+    const box = (sel) => page.locator(sel).first().boundingBox();
+    const map = await box('#map'), list = await box('.live-side'), card = await box('#drawer'), truck = await box('.leaflet-marker-pane .vm.selected');
+    expect(list.x, 'over the map, not beside it').toBeGreaterThanOrEqual(map.x);
+    expect(list.x + list.width).toBeLessThan(map.x + map.width);
+    expect(truck.x, 'not under the list').toBeGreaterThan(list.x + list.width);
+    const under = truck.x + truck.width > card.x && truck.x < card.x + card.width && truck.y + truck.height > card.y && truck.y < card.y + card.height;
+    expect(under, 'not under the card').toBe(false);
+  });
+
+  test('two groups, those at work and those in the yards; in each the moving first, silent trackers last', async ({ page, signIn }) => {
     await signIn('dispatcher');
     await ready(page);
-    await page.fill('#vsearch', 'zzz');
-    await expect(page.locator('#vlist .empty')).toHaveText('Transport topilmadi');
-    await page.fill('#vsearch', '');
-    await expect(page.locator('.vrow')).toHaveCount(FLEET.total);
-  });
-
-  test('a real plate or display name is searchable', async ({ page, signIn, owner }) => {
-    await owner.patch(`/api/vehicles/${FLEET.mixer}`, { display: 'Mikser 31' });
-    try {
-      await signIn('dispatcher');
-      await ready(page);
-      await page.fill('#vsearch', 'mikser');
-      await expect(page.locator('.vrow')).toHaveCount(1);
-      await expect(page.locator('.vrow .vname')).toHaveText('Mikser 31');
-    } finally { await owner.patch(`/api/vehicles/${FLEET.mixer}`, { display: '' }); }
-  });
-
-  test('order: moving first, silent trackers last', async ({ page, signIn }) => {
-    await signIn('dispatcher');
-    await ready(page);
-    const order = { moving: 0, idle: 1, stopped: 2, offline: 3 };
-    const statuses = await page.locator('.vrow .vmeta .status').evaluateAll((els) => els.map((e) => e.classList[1]));
-    const ranks = statuses.map((s) => order[s]);
-    expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
+    const order = ['moving', 'idle', 'stopped', 'offline'];
+    const groups = await page.locator('#vlist [role=group]').evaluateAll((els) => els.map((g) => ({ name: g.querySelector('h3').textContent, n: Number(g.querySelector('.count').textContent),
+      rows: [...g.querySelectorAll('.vrow')].map((r) => ['moving', 'idle', 'stopped', 'offline'].find((c) => r.classList.contains(c))) })));
+    expect(groups.length).toBeGreaterThan(0);
+    expect(groups.reduce((a, g) => a + g.rows.length, 0)).toBe(FLEET.total);
+    for (const g of groups) {
+      expect(g.rows, g.name).toHaveLength(g.n);
+      const ranks = g.rows.map((r) => order.indexOf(r));
+      expect(ranks, g.name).toEqual([...ranks].sort((a, b) => a - b));
+    }
   });
 
   test('clicking a row opens the card; the URL can be shared; the card closes', async ({ page, signIn }) => {
     await signIn('dispatcher');
     await ready(page);
-    await page.fill('#vsearch', '85 450');
-    await expect(page.locator('.vrow')).toHaveCount(1);
-    await page.locator('.vrow').click();
+    const row = page.locator(`.vrow[data-id="${FLEET.fuel}"]`);
+    await row.click();
     await expect(page.locator('#drawer h2')).toHaveText('85 450 KBA');
     await expect(page).toHaveURL(new RegExp(`#/xarita\\?v=${FLEET.fuel}`));
-    await expect(page.locator('.vrow').first()).toHaveAttribute('aria-selected', 'true');
+    await expect(row).toHaveAttribute('aria-selected', 'true');
     await page.click('#dClose');
     await expect(page.locator('#drawer')).toBeHidden();
     await expect(page).toHaveURL(/#\/xarita$/);
@@ -166,7 +149,7 @@ test.describe('live map', () => {
   test("an open card's reys today go up when a visit is counted, without reloading the page; a gate pass is no reys", async ({ page, signIn, server, owner }) => {
     // Reys are GPS visits to named places. The silent tracker has none in the simulator, so only this test's count for it.
     const id = gateEvent(server, { direction: 'out', plate: '10999ZZA', vehicleId: null, status: 'outside' });
-    const trips = page.locator('#drawer .mini-stats div', { hasText: 'Bugun reys' }).locator('b');
+    const trips = page.locator('#drawer .tk-nums span', { hasText: 'reys' }).locator('b');
     let visit = null;
     try {
       await signIn('dispatcher', `xarita?v=${FLEET.dead}`);
@@ -193,7 +176,7 @@ test.describe('live map', () => {
 
   test("a reys counted while the live stream was down is on the card once it's back", async ({ page, signIn, server, owner }) => {
     let visit = null;
-    const trips = page.locator('#drawer .mini-stats div', { hasText: 'Bugun reys' }).locator('b');
+    const trips = page.locator('#drawer .tk-nums span', { hasText: 'reys' }).locator('b');
     // Chromium keeps a stream to localhost open even "offline": keep the page's streams within reach to cut one.
     await page.addInitScript(() => {
       const Original = window.EventSource;
@@ -247,7 +230,7 @@ test.describe('live map', () => {
     await expect(page.locator('#drawer h2')).not.toBeEmpty();
   });
 
-  test('card: follow, today\'s track, link to the vehicle page', async ({ page, signIn }) => {
+  test('card: follow, today\'s track, link to the truck\'s page', async ({ page, signIn }) => {
     await signIn('dispatcher', `xarita?v=${FLEET.fuel}`);
     await page.click('#dFollow');
     await expect(page.locator('#dFollow')).toHaveAttribute('aria-pressed', 'true');
@@ -266,16 +249,15 @@ test.describe('live map', () => {
   test('card: a silent tracker reads "no signal", with how long ago', async ({ page, signIn }) => {
     await signIn('dispatcher', `xarita?v=${FLEET.dead}`);
     await expect(page.locator('#drawer')).toContainText("Signal yo'q");
-    await expect(page.locator('#drawer')).toContainText('kun oldin');
+    await expect(page.locator('#drawer .status')).toContainText('kun');
+    await expect(page.locator('#drawer')).toContainText('Oxirgi signal:');
   });
 
   test('the track of the first vehicle goes away when another is selected', async ({ page, signIn }) => {
     await signIn('dispatcher', `xarita?v=${FLEET.fuel}`);
     await page.click('#dTrack');
     await expect(page.locator('#dTrack')).toContainText('Izni yashirish');
-    await page.fill('#vsearch', '85 159');
-    await expect(page.locator('.vrow')).toHaveCount(1);
-    await page.locator('.vrow').click();
+    await page.locator('.vrow', { hasText: '85 159 YAA' }).click();
     await expect(page.locator('#drawer h2')).toHaveText('85 159 YAA');
     await expect(page.locator('#dTrack')).toContainText('Bugungi iz');
   });
@@ -326,30 +308,55 @@ test.describe('gate', () => {
     };
   };
 
-  test('tiles and today\'s side panels load', async ({ page, signIn }) => {
+  const row = (page, id) => page.locator(`#feed .pass[data-id="${id}"]`);
+  const more = (page) => page.click('#gMore');
+
+  test('today: the day, the counts and who is in the yards', async ({ page, signIn }) => {
     await signIn('dispatcher', 'darvoza');
-    await expect(page.locator('#gTiles .tile')).toHaveCount(4);
-    await expect(page.locator('#insideCount')).toContainText('ta');
+    await expect(page.locator('#gChips [data-f=""]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#gChips [data-f=out] b')).toHaveText(/^\d+$/);
+    await expect(page.locator('#inside .yard-box').first()).toBeVisible();
     await expect(page.locator('#gDay')).toHaveValue(today());
     await expect(page.locator('#gDay')).toHaveAttribute('max', today());
+    await expect(page.locator('#gNext')).toBeDisabled();
   });
 
-  test('a past day: its events in order, each with direction and status label', async ({ page, signIn, server }) => {
+  test('our trucks\' passes come from GPS: no camera event is needed; a row opens the truck\'s day', async ({ page, signIn, server, owner }) => {
+    const truck = tripTruck(server);
+    try {
+      await owner.patch(`/api/gate-events/${truck.out}`, { hidden: false });
+      const trips = () => owner.get(`/api/trips?from=${truck.day}&to=${truck.day}&vehicle=${truck.id}`).then((r) => r.data.trips.length);
+      await expect.poll(trips, { timeout: 30_000 }).toBe(1);
+      server.run('DELETE FROM gate_events WHERE vehicle_id = ?', truck.id); // as with the cameras idle
+      await signIn('dispatcher', `darvoza?day=${truck.day}`);
+      const passes = page.locator('#feed .pass', { hasText: truck.name });
+      const show = async () => { while (await page.locator('#moreBtn').isVisible()) await page.click('#moreBtn'); };
+      await expect(page.locator('#feed .pass').first()).toBeVisible();
+      await show();
+      await expect(passes).toHaveCount(2);
+      await expect(passes.first()).toContainText('Kirdi');
+      await expect(passes.first()).toContainText('reys 1 soat 00 daq');
+      await expect(passes.first()).toHaveAttribute('href', `#/transport/${truck.id}?day=${truck.day}`);
+    } finally { truck.done(); }
+  });
+
+  test('a past day: newest first, each with its way and what the camera saw', async ({ page, signIn, server }) => {
     seedDay(server);
     await signIn('dispatcher', 'darvoza');
     await pick(page, DAY);
-    await expect(page.locator('#feed .ev')).toHaveCount(4);
-    await expect(page.locator('#feed .ev').first()).toContainText("Raqam o'qilmadi");
-    await expect(page.locator('#feed .ev').last()).toContainText('85 450 KBA');
-    await expect(page.locator('#feed .ev').last().locator('.dir')).toHaveText('KIRDI');
-    await expect(page.locator('#feed .ev').last().locator('.pill')).toHaveText('GPS tasdiqladi');
-    await expect(page.locator('#feed .ev', { hasText: 'Ichkarida: 1 soat' })).toHaveCount(1);
+    await expect(page.locator('#feed .pass')).toHaveCount(4);
+    await expect(page.locator('#feed .pass').first()).toContainText("Raqam o'qilmadi");
+    const last = page.locator('#feed .pass').last();
+    await expect(last).toContainText('85 450 KBA');
+    await expect(last.locator('.pass-dir')).toHaveText('Kirdi');
+    await expect(last.locator('.pass-about')).toContainText('GPS tasdiqladi');
+    await expect(page).toHaveURL(new RegExp(`day=${DAY}`));
   });
 
-  test('a day with no events says so', async ({ page, signIn }) => {
+  test('a day with no passes says so', async ({ page, signIn }) => {
     await signIn('dispatcher', 'darvoza');
     await pick(page, '2019-03-08');
-    await expect(page.locator('#feed .empty')).toHaveText("8-mart: hodisa yo'q");
+    await expect(page.locator('#feed .empty')).toHaveText("8-mart: o'tishlar yo'q");
     await expect(page.locator('#moreBtn')).toBeHidden();
   });
 
@@ -358,37 +365,38 @@ test.describe('gate', () => {
     await pick(page, '2019-03-08');
     await page.fill('#gDay', '');
     await page.dispatchEvent('#gDay', 'change');
-    await expect(page.locator('#feed .empty, #feed .ev').first()).toBeVisible();
+    await expect(page.locator('#gDay')).toHaveValue(today());
+    await expect(page.locator('#feed .empty, #feed .pass').first()).toBeVisible();
     await expect.poll(() => page.locator('#feed .empty', { hasText: '8-mart' }).count()).toBe(0);
   });
 
-  test('filters: direction, kind, plate, hidden; they combine', async ({ page, signIn, server }) => {
+  test('filters: kind, plate, hidden; they combine, and the kind is in the address', async ({ page, signIn, server }) => {
     seedDay(server);
     await signIn('dispatcher', 'darvoza');
     await pick(page, DAY);
-    await expect(page.locator('#feed .ev')).toHaveCount(4);
-    await page.click('#segDir button[data-v=in]');
-    await expect(page.locator('#feed .ev')).toHaveCount(2);
-    await expect(page.locator('#segDir button[data-v=in]')).toHaveAttribute('aria-pressed', 'true');
-    await page.click('#segKind button[data-v=outside]');
-    await expect(page.locator('#feed .ev')).toHaveCount(1);
-    await page.click('#segDir button[data-v=""]');
-    await page.click('#segKind button[data-v=""]');
-    await expect(page.locator('#feed .ev')).toHaveCount(4);
+    await expect(page.locator('#feed .pass')).toHaveCount(4);
+    await expect(page.locator('#gChips [data-f=outside] b')).toHaveText('2');
+    await page.click('#gChips [data-f=outside]');
+    await expect(page.locator('#feed .pass')).toHaveCount(2);
+    await expect(page).toHaveURL(/tur=outside/);
+    await expect(page.locator('#gPlate')).toBeHidden();
+    await more(page);
     await page.fill('#gPlate', '01 a 123');
-    await expect(page.locator('#feed .ev')).toHaveCount(1);
+    await expect(page.locator('#feed .pass')).toHaveCount(1);
+    await expect(page.locator('#gChips [data-f=outside] b')).toHaveText('1');
     await page.fill('#gPlate', '');
-    await expect(page.locator('#feed .ev')).toHaveCount(4);
+    await page.click('#gChips [data-f=outside]');
+    await expect(page.locator('#feed .pass')).toHaveCount(4);
     await page.check('#gAll');
-    await expect(page.locator('#feed .ev')).toHaveCount(5);
-    await expect(page.locator('#feed .ev.vetoed')).toHaveCount(1);
+    await expect(page.locator('#feed .pass')).toHaveCount(5);
+    await expect(page.locator('#feed .pass.vetoed')).toHaveCount(1);
   });
 
   test('detail: photo, facts, correct vehicle', async ({ page, signIn, server }) => {
     const { a } = seedDay(server);
     await signIn('dispatcher', 'darvoza');
     await pick(page, DAY);
-    await page.locator(`#feed .ev[data-id="${a}"]`).click();
+    await row(page, a).click();
     const m = page.locator('.modal');
     await expect(m).toBeVisible();
     await expect(m.locator('h2')).toHaveText('Kirish: 85 450 KBA');
@@ -403,7 +411,7 @@ test.describe('gate', () => {
     const { a } = seedDay(server);
     await signIn('dispatcher', 'darvoza');
     await pick(page, DAY);
-    await page.locator(`#feed .ev[data-id="${a}"]`).click();
+    await row(page, a).click();
     await page.locator('.photos img').first().click();
     await expect(page.locator('.lightbox img')).toBeVisible();
     await page.keyboard.press('Escape');
@@ -415,7 +423,7 @@ test.describe('gate', () => {
     const { a } = seedDay(server);
     await signIn('dispatcher', 'darvoza');
     await pick(page, DAY);
-    const open = async () => { await page.locator(`#feed .ev[data-id="${a}"]`).click(); await expect(page.locator('.modal')).toBeVisible(); };
+    const open = async () => { await row(page, a).click(); await expect(page.locator('.modal')).toBeVisible(); };
     await open();
     await page.keyboard.press('Escape');
     await expect(page.locator('.modal')).toHaveCount(0);
@@ -434,17 +442,8 @@ test.describe('gate', () => {
     const { a } = seedDay(server);
     await signIn('dispatcher', 'darvoza');
     await pick(page, DAY);
-    await page.locator(`#feed .ev[data-id="${a}"]`).focus();
+    await row(page, a).focus();
     await page.keyboard.press('Enter');
-    await expect(page.locator('.modal')).toBeVisible();
-  });
-
-  test('keyboard: Space opens an event too (it is marked as a button)', async ({ page, signIn, server }) => {
-    const { a } = seedDay(server);
-    await signIn('dispatcher', 'darvoza');
-    await pick(page, DAY);
-    await page.locator(`#feed .ev[data-id="${a}"]`).focus();
-    await page.keyboard.press('Space');
     await expect(page.locator('.modal')).toBeVisible();
   });
 
@@ -452,7 +451,7 @@ test.describe('gate', () => {
     const { a } = seedDay(server);
     await signIn('dispatcher', 'darvoza');
     await pick(page, DAY);
-    await page.locator(`#feed .ev[data-id="${a}"]`).click();
+    await row(page, a).click();
     await expect(page.locator('.modal')).toBeVisible();
     for (let i = 0; i < 25; i++) {
       await page.keyboard.press('Tab');
@@ -464,39 +463,39 @@ test.describe('gate', () => {
     const { c } = seedDay(server);
     await signIn('dispatcher', 'darvoza');
     await pick(page, DAY);
-    await page.locator(`#feed .ev[data-id="${c}"]`).click();
+    await row(page, c).click();
     await page.selectOption('#evVehicle', String(FLEET.fuel2));
     await page.click('#evSave');
     await expect(page.locator('.toast', { hasText: 'Saqlandi' })).toBeVisible();
-    await expect(page.locator(`#feed .ev[data-id="${c}"] .ev-title`)).toHaveText('85 159 YAA');
-    await expect(page.locator(`#feed .ev[data-id="${c}"] .ev-sub`)).toContainText('Kamera: 01 A 123 BC');
-    await page.locator(`#feed .ev[data-id="${c}"]`).click();
+    await expect(row(page, c).locator('.plate')).toHaveText('85 159 YAA');
+    await row(page, c).click();
     await page.selectOption('#evVehicle', '');
     await page.click('#evSave');
-    await expect(page.locator(`#feed .ev[data-id="${c}"] .ev-title`)).toHaveText('01 A 123 BC');
+    await expect(row(page, c).locator('.plate')).toHaveText('01 A 123 BC');
   });
 
   test('hide an event, and bring it back', async ({ page, signIn, server }) => {
     const { b } = seedDay(server);
     await signIn('dispatcher', 'darvoza');
     await pick(page, DAY);
+    await more(page);
     await page.check('#gAll');
-    await page.locator(`#feed .ev[data-id="${b}"]`).click();
+    await row(page, b).click();
     await page.click('#evHide');
-    await expect(page.locator(`#feed .ev[data-id="${b}"]`)).toHaveClass(/vetoed/);
-    await page.locator(`#feed .ev[data-id="${b}"]`).click();
+    await expect(row(page, b)).toHaveClass(/vetoed/);
+    await row(page, b).click();
     await expect(page.locator('#evHide')).toContainText('Qaytarish');
     await page.click('#evHide');
-    await expect(page.locator(`#feed .ev[data-id="${b}"]`)).not.toHaveClass(/vetoed/);
+    await expect(row(page, b)).not.toHaveClass(/vetoed/);
   });
 
-  test('a hidden event leaves the normal feed without a reload', async ({ page, signIn, server }) => {
+  test('a hidden event leaves the normal list without a reload', async ({ page, signIn, server }) => {
     const { b } = seedDay(server);
     await signIn('dispatcher', 'darvoza');
     await pick(page, DAY);
-    await page.locator(`#feed .ev[data-id="${b}"]`).click();
+    await row(page, b).click();
     await page.click('#evHide');
-    await expect(page.locator(`#feed .ev[data-id="${b}"]`)).toHaveCount(0);
+    await expect(row(page, b)).toHaveCount(0);
   });
 
   test('direct link from a notification opens the event', async ({ page, signIn, server }) => {
@@ -508,7 +507,7 @@ test.describe('gate', () => {
   test('a link to a deleted event: a readable error, the page works', async ({ page, signIn }) => {
     await signIn('dispatcher', 'darvoza?event=99999999');
     await expect(page.locator('.toast.bad')).toContainText('Hodisa topilmadi');
-    await expect(page.locator('#gTiles .tile')).toHaveCount(4);
+    await expect(page.locator('#inside .yard-box').first()).toBeVisible();
   });
 
   test('load more: pages through a busy day without duplicates', async ({ page, signIn, server }) => {
@@ -521,31 +520,31 @@ test.describe('gate', () => {
     });
     await signIn('dispatcher', 'darvoza');
     await pick(page, DAY);
-    await expect(page.locator('#feed .ev')).toHaveCount(60);
+    await expect(page.locator('#feed .pass')).toHaveCount(60);
     await page.click('#moreBtn');
-    await expect(page.locator('#feed .ev')).toHaveCount(120);
+    await expect(page.locator('#feed .pass')).toHaveCount(120);
     await page.click('#moreBtn');
-    await expect(page.locator('#feed .ev')).toHaveCount(130);
+    await expect(page.locator('#feed .pass')).toHaveCount(130);
     await expect(page.locator('#moreBtn')).toBeHidden();
-    const ids = await page.locator('#feed .ev').evaluateAll((e) => e.map((x) => x.dataset.id));
+    const ids = await page.locator('#feed .pass').evaluateAll((e) => e.map((x) => x.dataset.id));
     expect(new Set(ids).size).toBe(130);
     clear(server);
   });
 
-  test('outside vehicle in the yard: listed, without a link; long stays are marked', async ({ page, signIn, server }) => {
+  test('outside vehicle in the yard: listed apart; long stays are marked', async ({ page, signIn, server }) => {
     const plate = '01B321CD';
     const id = gateEvent(server, { t: Date.now() - 3 * 3600e3, direction: 'in', plate, status: 'outside' });
     await signIn('dispatcher', 'darvoza');
-    const row = page.locator('#inside .inside-row', { hasText: '01 B 321 CD' });
-    await expect(row).toContainText('Begona');
-    await expect(row).toHaveClass(/long/);
-    await expect(row.locator('a')).toHaveCount(0);
+    const inside = page.locator('#inside .yard-truck', { hasText: '01 B 321 CD' });
+    await expect(page.locator('#inside .yard-box', { hasText: 'Begona mashinalar' })).toContainText('01 B 321 CD');
+    await expect(inside).toHaveClass(/long/);
+    await expect(inside, 'what the camera saw of it').toHaveAttribute('href', `#/darvoza?event=${id}`);
     server.run('DELETE FROM gate_events WHERE id = ?', id);
   });
 
   test('a fleet vehicle in the yard links to its page', async ({ page, signIn }) => {
     await signIn('dispatcher', 'darvoza');
-    const link = page.locator('#inside a, #gpsOnly a').first();
+    const link = page.locator('#inside a[href^="#/transport/"]').first();
     if (await link.count()) {
       await link.click();
       await expect(page).toHaveURL(/#\/transport\/\d+/);
@@ -555,99 +554,155 @@ test.describe('gate', () => {
 
 test.describe('alerts page', () => {
   const clean = async (owner) => owner.post('/api/alerts/ack-all');
+  const one = (page, id) => page.locator(`#alList [data-id="${id}"]`);
+  const kind = (page, k) => page.locator(`#alList [data-group="${k}"]`);
 
-  test('all fields of an alert; link to the vehicle', async ({ page, signIn, owner, server }) => {
+  test('a card for each kind, in it the truck, how bad, when and where; the truck opens the day it was on', async ({ page, signIn, owner, server }) => {
     await clean(owner);
-    const id = alert(server, { type: 'fuel_drain', severity: 'critical', vehicleId: FLEET.fuel, title: "Yoqilg'i to'kildi: 85 450 KBA", body: '−42 L, 14:05' });
+    const t = dayStart(addDays(today(), -1)) + 14 * 3600e3;
+    const drain = alert(server, { type: 'fuel_drain', severity: 'critical', vehicleId: FLEET.fuel, t, title: "Yoqilg'i to'kildi: 85 450 KBA", body: '−42 L, 14:00',
+      data: { litres: 42, lat: 41.3, lng: 69.3, near: { name: 'Sheben Klines', m: 0 } } });
+    const sys = alert(server, { type: 'system', severity: 'critical', title: "Kameralarga ulanib bo'lmayapti", body: "NVR o'chgan" });
     await signIn('dispatcher', 'ogohlantirish');
-    const row = page.locator(`.arow[data-id="${id}"]`);
-    await expect(row.locator('.arow-title')).toHaveText("Yoqilg'i to'kildi: 85 450 KBA");
-    await expect(row.locator('.arow-body')).toHaveText('−42 L, 14:05');
-    await expect(row.locator('.pill')).toHaveText("Yoqilg'i to'kilishi");
-    await expect(row.locator('.sev')).toHaveClass(/critical/);
-    await expect(row.locator('.sev')).toHaveAttribute('aria-label', 'Muhim');
-    await row.locator('.arow-meta a').click();
-    await expect(page).toHaveURL(new RegExp(`#/transport/${FLEET.fuel}`));
+    await expect(kind(page, 'fuel_drain').locator('h2')).toHaveText("Yoqilg'i to'kildi");
+    const row = one(page, drain);
+    await expect(row.locator('.plate')).toHaveText('85 450 KBA');
+    await expect(row).toContainText('−42 L');
+    await expect(row).toContainText('Kecha 14:00, Sheben Klines');
+    await expect(one(page, sys)).toContainText("Kameralarga ulanib bo'lmayapti");
+    await expect(one(page, sys)).toContainText("NVR o'chgan");
+    await expect(page.locator('#alKinds [data-f=""] b')).toHaveText('2');
+    await expect(page.locator('#alKinds [data-f=fuel_drain] b')).toHaveText('1');
+    await row.locator('.al-main a').click();
+    await expect(page).toHaveURL(new RegExp(`#/transport/${FLEET.fuel}\\?day=${addDays(today(), -1)}`));
   });
 
-  test('nothing open: a calm message, the bulk button disabled', async ({ page, signIn, owner }) => {
+  test('an old alert without details still says what it knew', async ({ page, signIn, owner, server }) => {
     await clean(owner);
+    const id = alert(server, { type: 'fuel_drain', severity: 'critical', vehicleId: FLEET.fuel, title: "Yoqilg'i to'kildi: 85 450 KBA", body: '−37 L, 2026-11-12 09:15 · Sergeli ko\'chasi' });
+    const speed = alert(server, { type: 'speeding', vehicleId: FLEET.fuel2, title: 'Tezlik oshirildi: 85 159 YAA', body: '97 km/soat' });
     await signIn('dispatcher', 'ogohlantirish');
-    await expect(page.locator('#alList .empty')).toContainText('Hammasi joyida');
-    await expect(page.locator('#alAckAll')).toBeDisabled();
-    await expect(page.locator('#alCount')).toHaveText('0 ta ochiq');
+    await expect(one(page, id)).toContainText('−37 L');
+    await expect(one(page, id)).toContainText("Sergeli ko'chasi");
+    await expect(one(page, speed)).toContainText('Tezlik oshirildi: 85 159 YAA');
+    await expect(one(page, speed)).toContainText('97 km/soat');
   });
 
-  test('acknowledge one: leaves the open list, the bell drops, "Hammasi" shows who', async ({ page, signIn, owner, server }) => {
+  test('nothing new: a calm message', async ({ page, signIn, owner }) => {
+    await clean(owner);
+    await signIn('dispatcher', 'ogohlantirish');
+    await expect(page.locator('#alList .al-empty')).toContainText('Hammasi joyida');
+    await expect(page.locator('#alAckAll')).toBeHidden();
+  });
+
+  test('a truck with several is one line that opens; one of them or all are marked as seen', async ({ page, signIn, owner, server }) => {
+    await clean(owner);
+    const ids = [3, 2, 1].map((h) => alert(server, { type: 'no_signal', vehicleId: FLEET.fuel, t: Date.now() - h * 3600e3, title: "GPS signal yo'q: 85 450 KBA", body: "Oxirgi ma'lumot: 2026-12-21 09:12 · TBB hovli" }));
+    const other = alert(server, { type: 'no_signal', vehicleId: FLEET.fuel2, title: "GPS signal yo'q: 85 159 YAA", body: "Oxirgi ma'lumot: 2026-12-21 09:12 · TBB hovli" });
+    await signIn('dispatcher', 'ogohlantirish');
+    const card = kind(page, 'no_signal'), times = card.locator('.al-times');
+    await expect(card.locator('.al-row')).toHaveCount(2);
+    await expect(times).toHaveText(/3 marta/);
+    await expect(one(page, ids[0]), 'folded').toHaveCount(0);
+    await times.click();
+    await expect(times).toHaveAttribute('aria-expanded', 'true');
+    await one(page, ids[1]).locator('[data-ack]').click();
+    await expect(times).toHaveText(/2 marta/);
+    await expect(one(page, ids[1])).toHaveCount(0);
+    await card.locator('.al-row', { hasText: '85 450 KBA' }).locator('[data-ack]').click(); // the truck's own button: both that are left
+    await expect(card.locator('.al-row')).toHaveCount(1);
+    await expect(one(page, other)).toBeVisible();
+    await expect(page.locator('#bellCount')).toHaveText('1');
+  });
+
+  test('a whole kind is marked after a question; the others stay', async ({ page, signIn, owner, server }) => {
+    await clean(owner);
+    for (const v of [FLEET.fuel, FLEET.fuel2]) alert(server, { type: 'no_signal', vehicleId: v, title: "GPS signal yo'q", body: 'x' });
+    const stays = alert(server, { type: 'system', title: 'NVR' });
+    await signIn('dispatcher', 'ogohlantirish');
+    await kind(page, 'no_signal').locator('header [data-ack]').click();
+    await expect(page.locator('.modal')).toContainText('2 ta ogohlantirish');
+    await page.locator('.modal [data-close]').last().click();
+    await expect(kind(page, 'no_signal')).toBeVisible();
+    await kind(page, 'no_signal').locator('header [data-ack]').click();
+    await page.locator('.modal [data-ok]').click();
+    await expect(kind(page, 'no_signal')).toHaveCount(0);
+    await expect(one(page, stays)).toBeVisible();
+  });
+
+  test('acknowledge one: leaves the new ones, the bell drops, "Barchasi" shows who', async ({ page, signIn, owner, server }) => {
     await clean(owner);
     const id = alert(server, { title: 'Bitta' });
     await signIn('dispatcher', 'ogohlantirish');
     await expect(page.locator('#bellCount')).toHaveText('1');
-    await page.locator(`.arow[data-id="${id}"] [data-ack]`).click();
-    await expect(page.locator(`.arow[data-id="${id}"]`)).toHaveCount(0);
+    await one(page, id).locator('[data-ack]').click();
+    await expect(one(page, id)).toHaveCount(0);
     await expect(page.locator('#bellCount')).toBeHidden();
     await page.click('#alState [data-s=all]');
-    const row = page.locator(`.arow[data-id="${id}"]`);
-    await expect(row).toHaveClass(/acked/);
-    await expect(row.locator('.arow-side')).toContainText("Ko'rdi: Dispetcher (demo)");
+    await expect(one(page, id)).toHaveClass(/acked/);
+    await expect(one(page, id)).toContainText("Ko'rdi: Dispetcher (demo)");
     await expect(page).toHaveURL(/state=all/);
   });
 
-  test('filter by type: list and URL; a reload keeps it', async ({ page, signIn, owner, server }) => {
+  test('filter by kind: list and URL; a reload keeps it', async ({ page, signIn, owner, server }) => {
     await clean(owner);
     alert(server, { type: 'speeding', title: 'A' });
     alert(server, { type: 'no_signal', title: 'B' });
     await signIn('dispatcher', 'ogohlantirish');
-    await expect(page.locator('.arow')).toHaveCount(2);
-    await page.selectOption('#alType', 'no_signal');
-    await expect(page.locator('.arow')).toHaveCount(1);
-    await expect(page.locator('.arow-title')).toHaveText('B');
+    await expect(page.locator('#alList .al-row')).toHaveCount(2);
+    await page.click('#alKinds [data-f=no_signal]');
+    await expect(page.locator('#alList .al-row')).toHaveCount(1);
+    await expect(page.locator('#alList .al-title')).toHaveText('B');
     await expect(page).toHaveURL(/type=no_signal/);
     await page.reload();
-    await expect(page.locator('#alType')).toHaveValue('no_signal');
-    await expect(page.locator('.arow')).toHaveCount(1);
+    await expect(page.locator('#alKinds [data-f=no_signal]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#alList .al-row')).toHaveCount(1);
   });
 
   test('acknowledge all: asks first; cancel changes nothing', async ({ page, signIn, owner, server }) => {
     await clean(owner);
     alert(server);
-    alert(server);
+    alert(server, { type: 'system' });
     await signIn('owner', 'ogohlantirish');
     await page.click('#alAckAll');
-    await expect(page.locator('.modal')).toContainText("2 ta ko'rinib turibdi");
+    await expect(page.locator('.modal')).toContainText('2 ta');
     await page.locator('.modal [data-close]').last().click();
-    await expect(page.locator('.arow')).toHaveCount(2);
+    await expect(page.locator('#alList .al-row')).toHaveCount(2);
     await page.click('#alAckAll');
     await page.locator('.modal [data-ok]').click();
     await expect(page.locator('.toast', { hasText: "ko'rildi deb belgilandi" })).toBeVisible();
-    await expect(page.locator('.arow')).toHaveCount(0);
+    await expect(page.locator('#alList .al-row')).toHaveCount(0);
     await expect(page.locator('#bellCount')).toBeHidden();
   });
 
-  test('a link from a notification highlights that alert, also when already acknowledged', async ({ page, signIn, owner, server }) => {
+  test('a link from a notification highlights that alert, also when already seen, also inside a truck\'s list', async ({ page, signIn, owner, server }) => {
     await clean(owner);
     const open = alert(server, { title: 'Ochiq' });
     await signIn('dispatcher', `ogohlantirish?id=${open}`);
-    await expect(page.locator(`.arow[data-id="${open}"]`)).toHaveClass(/focus/);
+    await expect(one(page, open)).toHaveClass(/focus/);
     const done = alert(server, { title: 'Yopilgan', ackedAt: Date.now(), ackedBy: 1 });
     await page.evaluate((i) => { location.hash = `#/ogohlantirish?id=${i}`; }, done);
-    await expect(page.locator(`.arow[data-id="${done}"]`)).toHaveClass(/focus/);
+    await expect(one(page, done)).toHaveClass(/focus/);
     await expect(page.locator('#alState [data-s=all]')).toHaveAttribute('aria-pressed', 'true');
+    const [first] = [2, 1].map((h) => alert(server, { type: 'long_stop', vehicleId: FLEET.fuel, t: Date.now() - h * 3600e3, title: 'x', body: '95 daqiqadan beri turibdi' }));
+    await page.evaluate((i) => { location.hash = `#/ogohlantirish?id=${i}`; }, first);
+    await expect(page.locator(`.al-list [data-id="${first}"]`)).toHaveClass(/focus/);
+    await expect(page.locator(`.al-list [data-id="${first}"]`)).toContainText('1 soat 35 daq');
   });
 
   test('a link to an alert that no longer exists: just the list', async ({ page, signIn }) => {
     await signIn('dispatcher', 'ogohlantirish?id=99999999');
-    await expect(page.locator('#alCount')).toContainText('ta');
-    await expect(page.locator('.arow.focus')).toHaveCount(0);
+    await expect(page.locator('#alKinds [data-f=""]')).toBeVisible();
+    await expect(page.locator('#alList .focus')).toHaveCount(0);
   });
 
   test('an update by someone else refreshes an open page', async ({ page, signIn, owner, server }) => {
     await clean(owner);
     const id = alert(server);
     await signIn('dispatcher', 'ogohlantirish');
-    await expect(page.locator(`.arow[data-id="${id}"]`)).toBeVisible();
+    await expect(one(page, id)).toBeVisible();
     await owner.post(`/api/alerts/${id}/ack`);
-    await expect(page.locator(`.arow[data-id="${id}"]`)).toHaveCount(0);
+    await expect(one(page, id)).toHaveCount(0);
   });
 
   test('a failed acknowledgement says so and lets you retry', async ({ page, signIn, owner, server }) => {
@@ -655,45 +710,60 @@ test.describe('alerts page', () => {
     const id = alert(server);
     await signIn('dispatcher', 'ogohlantirish');
     await page.route(`**/api/alerts/${id}/ack`, (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Server xatosi"}' }));
-    await page.locator(`.arow[data-id="${id}"] [data-ack]`).click();
+    await one(page, id).locator('[data-ack]').click();
     await expect(page.locator('.toast.bad')).toContainText('Server xatosi');
-    await expect(page.locator(`.arow[data-id="${id}"] [data-ack]`)).toBeEnabled();
+    await expect(one(page, id).locator('[data-ack]')).toBeEnabled();
   });
 });
 
 test.describe('vehicle page', () => {
-  test('without an id: a table of all vehicles; a row opens that vehicle', async ({ page, signIn }) => {
+  test('without an id: a card for each vehicle; a card opens that vehicle', async ({ page, signIn }) => {
     await signIn('dispatcher', 'transport');
-    await expect(page.locator('tbody tr.clickable')).toHaveCount(FLEET.total);
-    await page.locator('tbody tr.clickable', { hasText: '85 450 KBA' }).click();
+    await expect(page.locator('.tcard')).toHaveCount(FLEET.total);
+    await page.locator('.tcard', { hasText: '85 450 KBA' }).click();
     await expect(page).toHaveURL(new RegExp(`#/transport/${FLEET.fuel}`));
-    await expect(page.locator('#pageTitle')).toHaveText('Transport: 85 450 KBA');
+    await expect(page.locator('#tpPlate')).toHaveText('85 450 KBA');
   });
 
-  test('an unknown id: back to the table', async ({ page, signIn }) => {
+  test('an unknown id: back to the cards', async ({ page, signIn }) => {
     await signIn('dispatcher', 'transport/999999');
-    await expect(page.locator('tbody tr.clickable')).toHaveCount(FLEET.total);
+    await expect(page.locator('.tcard')).toHaveCount(FLEET.total);
   });
 
-  test('a day: map track, tiles, 14-day charts, timeline', async ({ page, signIn }) => {
+  test('cards by status, kept in the address', async ({ page, signIn }) => {
+    await signIn('dispatcher', 'transport?holat=offline');
+    const chip = page.locator('#trChips [data-f=offline]');
+    await expect(chip).toHaveAttribute('aria-pressed', 'true');
+    const n = Number(await chip.locator('b').textContent());
+    expect(n).toBeGreaterThanOrEqual(2);
+    await expect(page.locator('.tcard')).toHaveCount(n);
+    await expect(page.locator('.tcard.offline')).toHaveCount(n);
+    await chip.click();
+    await expect(page).toHaveURL(/#\/transport$/);
+    await expect(page.locator('.tcard')).toHaveCount(FLEET.total);
+    await expect(page.locator('#trChips [data-f=""]')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('a day: its numbers, the day on a line, the track, 14 days, the day in words', async ({ page, signIn }) => {
     const y = addDays(today(), -1);
     await signIn('dispatcher', `transport/${FLEET.fuel}?day=${y}`);
     await expect(page.locator('#vDay')).toHaveValue(y);
-    await expect(page.locator('#dayTiles .tile')).toHaveCount(5);
-    await expect(page.locator('#chKm svg')).toBeVisible();
-    await expect(page.locator('#chTrips svg')).toBeVisible();
-    await expect(page.locator('#vmap .leaflet-overlay-pane path').first()).toBeVisible();
-    await expect(page.locator('#timeline .tl-item').first()).toBeVisible();
+    await expect(page.locator('#dayNums span', { hasText: 'reys' }).locator('b')).toHaveText(/^\d+$/);
+    await expect(page.locator('#dayNums')).toContainText('km');
+    await expect(page.locator('#ch14 svg')).toBeVisible();
+    await expect(page.locator('#timeline .day-log li').first()).toBeVisible();
+    await expect(page.locator('#stripCard .strip i').first()).toBeVisible();
+    await expect(page.locator('#vmap .leaflet-overlay-pane path.leaflet-interactive').first(), 'the road it drove').toBeVisible();
     await expect(page.locator('#infoCard')).toContainText('85 450 KBA');
     await expect(page).toHaveURL(new RegExp(`day=${y}`));
   });
 
-  test('timeline is in time order', async ({ page, signIn }) => {
+  test('the day in words has the newest on top', async ({ page, signIn }) => {
     await signIn('dispatcher', `transport/${FLEET.fuel}?day=${addDays(today(), -1)}`);
-    await expect(page.locator('#timeline .tl-item').first()).toBeVisible();
+    await expect(page.locator('#timeline .day-log li').first()).toBeVisible();
     await page.waitForTimeout(700); // the GoGPS report arrives second
-    const times = await page.locator('.tl-time').allTextContents();
-    expect(times).toEqual([...times].sort());
+    const times = await page.locator('.day-log > li > time').allTextContents();
+    expect(times).toEqual([...times].sort().reverse());
   });
 
   test('previous / next day; next is off for today; future can\'t be picked', async ({ page, signIn }) => {
@@ -718,14 +788,15 @@ test.describe('vehicle page', () => {
     await page.route('**/api/vehicles/*/stops*', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"moves":[],"stops":[]}' }));
     await signIn('dispatcher', `transport/${FLEET.fuel}?day=2019-05-05`);
     await expect(page.locator('#timeline .empty')).toHaveText("5-may: ma'lumot yo'q");
-    await expect(page.locator('#dayTiles .tile').first()).toContainText('0');
+    await expect(page.locator('#dayNums span').first()).toHaveText('0reys');
+    await expect(page.locator('#stripCard')).toBeHidden();
   });
 
   test('choosing another vehicle keeps the day', async ({ page, signIn }) => {
     const y = addDays(today(), -1);
     await signIn('dispatcher', `transport/${FLEET.fuel}?day=${y}`);
     await page.selectOption('#vSel', String(FLEET.fuel2));
-    await expect(page.locator('#pageTitle')).toHaveText('Transport: 85 159 YAA');
+    await expect(page.locator('#tpPlate')).toHaveText('85 159 YAA');
     await expect(page).toHaveURL(new RegExp(`transport/${FLEET.fuel2}\\?day=${y}`));
   });
 
@@ -736,27 +807,33 @@ test.describe('vehicle page', () => {
 
   test('an impossible day in the URL: today, not a broken page', async ({ page, signIn }) => {
     await signIn('dispatcher', `transport/${FLEET.fuel}?day=2026-13-45`);
-    await expect(page.locator('#dayTiles .tile')).toHaveCount(5);
+    await expect(page.locator('#dayNums')).toContainText('reys');
     await expect(page.locator('.toast.bad')).toHaveCount(0);
   });
 
-  test('chart hover shows the day and value', async ({ page, signIn }) => {
-    await signIn('dispatcher', `transport/${FLEET.fuel}?day=${addDays(today(), -1)}`);
-    await expect(page.locator('#chKm svg')).toBeVisible();
-    await page.locator('#chKm g.col').last().hover({ force: true });
-    await expect(page.locator('#chKm .tooltip')).toContainText('km');
+  test('14 days: hovering says the day and its km, "Reys" changes it, pressing a bar opens that day', async ({ page, signIn }) => {
+    const y = addDays(today(), -1);
+    await signIn('dispatcher', `transport/${FLEET.fuel}?day=${y}`);
+    await expect(page.locator('#ch14 g.col')).toHaveCount(14);
+    await page.locator('#ch14 g.col').last().hover({ force: true });
+    await expect(page.locator('#ch14 .tooltip')).toContainText('km');
+    await page.click('#chWhat [data-v=trips]');
+    await expect(page.locator('#chWhat [data-v=trips]')).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('#ch14 g.col .bar-hit').nth(11).click();
+    await expect(page.locator('#vDay')).toHaveValue(addDays(y, -2));
+    await expect(page).toHaveURL(new RegExp(`day=${addDays(y, -2)}`));
   });
 
   test('live link back to the map', async ({ page, signIn }) => {
     await signIn('dispatcher', `transport/${FLEET.fuel}`);
-    await page.locator('.page-head a.btn').click();
+    await page.click('#liveLink');
     await expect(page.locator('#drawer h2')).toHaveText('85 450 KBA');
   });
 
   test('the excavator (no trips, parked away): the page still reads well', async ({ page, signIn }) => {
     await signIn('dispatcher', `transport/${FLEET.parked}`);
     await expect(page.locator('#infoCard')).toContainText('85 117 АА');
-    await expect(page.locator('#dayTiles .tile')).toHaveCount(5);
+    await expect(page.locator('#dayNums')).toContainText('reys');
   });
 
   test('a report failing: the page says so', async ({ page, signIn }) => {

@@ -2,10 +2,12 @@
 import { api, get, post, state, connectStream } from './api.js';
 import { $, $$, html, icon, setHtml, toast, hm, hms, when, esc } from './ui.js';
 import { loadPlaces } from './places.js';
+import { wireFinder } from './finder.js';
 
 // `nav`: in the sidebar and the phone's bottom bar. `section`: a tab of that page (reportTabs in pages/reports.js).
 // The rest have their own way in at the top of the screen: the bell for alerts, the user menu for settings.
 const PAGES = [
+  { path: 'bugun', title: 'Bugun', label: 'Bugun', icon: 'home', nav: true, load: () => import('./pages/today.js') }, // also what an address nobody knows opens
   { path: 'xarita', title: 'Jonli xarita', label: 'Xarita', icon: 'map', nav: true, load: () => import('./pages/live.js') },
   { path: 'darvoza', title: 'Darvoza va hovli', label: 'Darvoza', icon: 'gate', nav: true, load: () => import('./pages/gate.js') },
   { path: 'ogohlantirish', title: 'Ogohlantirishlar', load: () => import('./pages/alerts.js') },
@@ -70,10 +72,13 @@ async function startApp() {
   $('#userAvatar').textContent = (user.name || user.username).slice(0, 1).toUpperCase();
   $('#userRole').textContent = `${user.username} · ${user.role === 'owner' ? 'Rahbar' : 'Dispetcher'}`;
   setHtml($('#bell'), html`${icon('bell')}<span id="bellCount" class="badge" hidden>0</span>`);
-  setHtml($('#themeBtn'), icon('theme'));
+  setHtml($('#settingsLink'), html`${icon('settings')}<span>Sozlamalar</span>`);
+  setHtml($('#themeBtn'), html`${icon('theme')}<span>Yorug' yoki qorong'i ko'rinish</span>`);
   setHtml($('#logoutBtn'), html`${icon('logout')}<span>Chiqish</span>`);
+  setHtml($('#finder .i'), icon('search'));
   buildNav();
   wireHeader();
+  wireFinder($('#finder'));
   await loadVehicles();
   await loadPlaces().catch(() => {}); // the app works without them
   stopStream?.();
@@ -81,6 +86,7 @@ async function startApp() {
   wireLive();
   refreshAlertsCount();
   window.addEventListener('hashchange', route);
+  $('#main').addEventListener('scroll', (e) => $('.topbar').classList.toggle('over', e.target.scrollTop > 4), { passive: true });
   route();
   setInterval(tickClock, 1000);
   tickClock();
@@ -226,7 +232,7 @@ function tickClock() {
 
 async function route() {
   const seq = ++routeSeq;
-  const hash = location.hash.replace(/^#\/?/, '') || 'xarita';
+  const hash = location.hash.replace(/^#\/?/, '') || 'bugun';
   const [pathPart, query = ''] = hash.split('?');
   const [path, ...rest] = pathPart.split('/');
   let page = PAGES.find((p) => p.path === path) || PAGES[0];

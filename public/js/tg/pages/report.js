@@ -2,7 +2,7 @@
 import { get, qs, state } from '../../api.js';
 import { html, setHtml, num, today, addDays, dayLabel, MONTHS, debounce, toastError } from '../../ui.js';
 import { seg, wireSeg, figures, empty, typeOf, keep, last } from '../parts.js';
-import { art, plate } from '../art.js';
+import { art, plate } from '../../art.js';
 
 const PERIODS = [{ id: 'bugun', label: 'Bugun' }, { id: 'kecha', label: 'Kecha' }, { id: 'oy', label: 'Shu oy' }];
 

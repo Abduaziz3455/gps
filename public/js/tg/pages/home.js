@@ -2,7 +2,7 @@
 import { get, state } from '../../api.js';
 import { html, icon, setHtml, num, today as todayIs, debounce } from '../../ui.js';
 import { eventRow, alertRow, wireAck, statusCounts, SHORT_STATUS, patch, columns, wireColumns, keep, last } from '../parts.js';
-import { art } from '../art.js';
+import { art } from '../../art.js';
 import * as tg from '../telegram.js';
 
 const tile = (href, name, tone, label, value, unit = '') => html`<a class="tg-tile" href="${href}">${patch(name, tone)}<b>${value}${unit ? html`<small> ${unit}</small>` : ''}</b><span>${label}</span></a>`;
