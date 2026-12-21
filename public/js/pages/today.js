@@ -1,15 +1,16 @@
 // Bugun: how the day is going, for everyone. The fleet right now, what needs attention, the day's figures, who is out and
-// who stands in which yard, then the exits hour by hour. A truck here opens its own page; "Xaritada" opens the map.
+// who stands in which yard. A truck here opens its own page; "Xaritada" opens the map.
 import { get, post, state } from '../api.js';
 import { $, html, raw, setHtml, icon, num, when, today, dayLabel, debounce, toastError } from '../ui.js';
 import { art, patch, plate } from '../art.js';
-import { barChart, responsive } from '../charts.js';
 import { whereText } from '../places.js';
 import { yardBoxes } from '../yard.js';
-import { SHORT, statusCounts, statusText, byStatus, redraw } from '../fleet.js';
+import { SHORT, doneToday, speedText, statusCounts, statusText, byStatus, redraw } from '../fleet.js';
 
 const ON_BANNER = 5;
 const ALERTS = 3;
+const FEW = 4; // trucks outside the yards that always show
+const MORE_PX = 56; // the button under them
 const TONE = { critical: 'red', warning: 'amber', info: 'blue' };
 const ALERT_ICON = { fuel_drain: 'fuel', system: 'alert', long_stop: 'clock', unknown_stop: 'pin' };
 
@@ -31,7 +32,7 @@ function fleet() {
     <div class="hero">${SCENE}
       <a class="hero-text" href="#/xarita"><b>${c.moving}</b><span>ta mashina harakatda</span><small>jami ${total} ta</small></a>
       <div class="hero-road ${road.length ? 'go' : ''}">${road.length
-        ? road.slice(0, ON_BANNER).map((v) => html`<a class="hero-truck" href="#/transport/${v.id}" title="${v.label}: ${num(v.speed)} km/soat">${plate(v.label)}${art(v.type, 'on-blue')}</a>`)
+        ? road.slice(0, ON_BANNER).map((v) => html`<a class="hero-truck" href="#/transport/${v.id}" title="${v.label}: ${speedText(v)}">${plate(v.label)}${art(v.type, 'on-blue')}</a>`)
         : html`<span class="hero-truck">${art('mixer', 'on-blue')}</span>`}</div>
     </div>
     <div class="split" aria-hidden="true">${Object.keys(SHORT).map((s) => (c[s] ? html`<i class="${s}" style="flex-grow:${c[s]}"></i>` : ''))}</div>
@@ -58,52 +59,54 @@ export default {
       </div>
       <div class="tiles today-tiles" id="tdTiles"></div>
       <div class="grid grid-2 today-where">
-        <section class="card"><div class="card-head"><h2>Hovlidan tashqarida</h2><span class="count" id="tdAwayN"></span><span class="spacer"></span><a href="#/xarita">Xaritada</a></div><div class="truck-list" id="tdAway"></div></section>
-        <section class="card"><div class="card-head"><h2>Hovlilarda</h2><span class="count" id="tdYardN"></span><span class="spacer"></span><a href="#/darvoza">Darvoza</a></div><div id="tdYards"></div></section>
+        <section class="card"><div class="card-head"><h2>Hovlidan tashqarida</h2><span class="count" id="tdAwayN"></span><span class="spacer"></span><a href="#/xarita">Xaritada</a></div><div class="truck-list" id="tdAway"></div><button class="btn btn-ghost more" type="button" id="tdMore" aria-controls="tdAway" hidden></button></section>
+        <section class="card"><div class="card-head"><h2>Hovlida</h2><span class="count" id="tdYardN"></span><span class="spacer"></span><a href="#/darvoza">Darvoza</a></div><div id="tdYards"></div></section>
       </div>
-      <section class="card"><div class="card-head"><h2>Soat bo'yicha chiqishlar</h2></div><div class="card-body" id="tdHours"></div></section>
     </div>`);
     const at = (id) => $(`#${id}`, main);
-    let day = null, yard = null, chart = null, hours = '';
+    let day = null, yard = null, open = false;
 
     const drawLive = () => {
       redraw(at('tdFleet'), fleet());
       const away = live().filter((v) => !v.yard && !v.inYard).sort(byStatus); // with those in the yards: the whole fleet
       at('tdAwayN').textContent = away.length || '';
-      redraw(at('tdAway'), away.length ? html`${away.map((v) => truckRow(v, v.status === 'moving' ? html`<b>${num(v.speed)}</b> km/soat`
+      redraw(at('tdAway'), away.length ? html`${away.map((v) => truckRow(v, v.status === 'moving' && v.speed >= 1 ? html`<b>${num(v.speed)}</b> km/soat`
         : html`<span class="status ${v.status}">${statusText(v)}</span>`))}` : html`<div class="empty">Hamma mashina hovlida</div>`);
+      fit();
       drawTiles();
     };
 
     const drawTiles = () => {
       if (!day) return;
-      const trips = live().reduce((n, v) => n + (v.today?.trips || 0), 0);
+      const { trips, worked } = doneToday();
       redraw(at('tdTiles'), html`
-        ${tile('#/darvoza?tur=out', 'out', 'blue', 'Hovlidan chiqdi', num(day.tripsOut))}
-        ${tile('#/darvoza?tur=in', 'in', 'green', 'Hovliga qaytdi', num(day.tripsIn))}
-        ${tile('#/reyslar', 'pin', 'violet', 'Reys', num(trips))}
+        ${tile('#/darvoza', 'home', 'violet', 'Hozir hovlida', yard ? num(yard.fleet) : '—')}
+        ${tile('#/reyslar', 'pin', 'green', 'Bugungi reys', num(trips))}
+        ${tile('#/transport', 'truck', 'blue', 'Mashina ishladi', num(worked))}
         ${tile('#/hisobot', 'route', 'blue', 'Yurgan masofa', num(day.km ?? 0), 'km')}
         ${tile('#/hisobot', 'fuel', 'amber', "Yoqilg'i sarfi", day.fuel == null ? '—' : num(day.fuel), day.fuel == null ? '' : 'L')}`);
     };
 
-    const drawDay = () => {
-      drawTiles();
-      const out = day.outByHour || [];
-      if (String(out) === hours) return; // the chart and its tooltip stay as they are
-      hours = String(out);
-      chart?.();
-      chart = null;
-      const box = at('tdHours');
-      if (!out.some(Boolean)) { setHtml(box, html`<div class="empty">Bugun hali hech kim chiqmadi</div>`); return; }
-      const from = Math.min(6, out.findIndex((n) => n > 0));
-      const data = out.slice(from).map((n, i) => { const h = String(from + i).padStart(2, '0'); return { label: `${h}:00`, value: n, tip: `<b>${h}:00–${h}:59</b> ${n} ta chiqdi` }; });
-      chart = responsive(box, () => barChart(box, data, { height: 180, whole: true }));
+    /** Of the trucks outside, as many as reach the bottom of the yards' card beside them; the button shows the rest. */
+    const fit = () => {
+      const rows = [...at('tdAway').querySelectorAll('.truck-row')];
+      const [away, yards] = main.querySelectorAll('.today-where > .card');
+      const button = at('tdMore');
+      const beside = away.offsetLeft !== yards.offsetLeft;
+      const room = at('tdYards').offsetTop + at('tdYards').offsetHeight - at('tdAway').offsetTop - MORE_PX;
+      const fits = beside && rows[0]?.offsetHeight ? Math.floor(room / rows[0].offsetHeight) : 0;
+      const shown = Math.max(FEW, fits);
+      const long = rows.length > shown + 1; // a button for one truck would take that truck's place
+      rows.forEach((row, i) => { row.hidden = long && !open && i >= shown; });
+      button.hidden = !long;
+      button.setAttribute('aria-expanded', String(open));
+      redraw(button, html`${open ? "Yig'ish" : `Yana ${rows.length - shown} ta`} ${icon('down')}`);
+      main.querySelector('.today-where').classList.toggle('open', open);
     };
 
     const drawYards = () => {
-      const { count, markup } = yardBoxes(yard);
-      at('tdYardN').textContent = count || '';
-      redraw(at('tdYards'), markup);
+      at('tdYardN').textContent = yard.fleet || ''; // as the tile says; vehicles that aren't ours have their own count below
+      redraw(at('tdYards'), yardBoxes(yard).markup);
     };
 
     const loadAlerts = async () => {
@@ -116,11 +119,14 @@ export default {
       const [d, y] = await Promise.all([get('/api/today'), get('/api/yard')]);
       if (!main.isConnected) return;
       day = d; yard = y;
-      drawDay();
+      drawTiles();
       drawYards();
     };
 
     drawLive();
+    const sizes = new ResizeObserver(fit); // the yards' card grew, or the window changed
+    sizes.observe(at('tdYards'));
+    at('tdMore').addEventListener('click', () => { open = !open; fit(); });
     const first = await Promise.allSettled([loadDay(), loadAlerts()]);
     const failed = first.find((r) => r.status === 'rejected');
     if (failed) toastError(failed.reason);
@@ -140,6 +146,6 @@ export default {
       state.on('vehicles:changed', debounce(() => { if (main.isConnected) drawLive(); }, 400)),
     ];
     const every = setInterval(() => { if (!document.hidden) { dayAgain(); if (yard) drawYards(); } }, 60e3);
-    return () => { clearInterval(every); chart?.(); offs.forEach((off) => off()); };
+    return () => { clearInterval(every); sizes.disconnect(); offs.forEach((off) => off()); };
   },
 };

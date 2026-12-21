@@ -3,6 +3,7 @@ import { post, state } from '../api.js';
 import { html, icon, hm, shortDay, dayOf, dayLabel, today, addDays, when, dur, num, STATUS, ago, toastError } from '../ui.js';
 import { shortAddress, whereText } from '../places.js';
 import { art, patch, plate } from '../art.js';
+import { speedText, statusCounts } from '../fleet.js';
 import * as tg from './telegram.js';
 
 /** The last answer each screen got. A screen opened again draws it at once, then asks for news. */
@@ -16,7 +17,7 @@ export const empty = (text) => html`<div class="tg-empty">${art('mixer', 'offlin
 
 /** A truck's kind, for its picture. */
 export const typeOf = (id) => state.vehicles.get(id)?.type;
-export { patch, shortAddress, whereText };
+export { patch, shortAddress, statusCounts, whereText };
 
 /** One pass through the gate: which way, who, when; what GPS says only when it is not what one expects. Opens the pass.
  * `known`: on the truck's own page, which needs no plate on every row. */
@@ -87,7 +88,7 @@ const FRESH_MS = 10 * 60e3;
 export function truckHead(v, side = '') {
   const old = v.status === 'offline' || !v.recordTime || Date.now() - v.recordTime > FRESH_MS;
   return html`<div class="tg-truck"><span class="tg-pic big">${art(v.type, v.status)}</span>
-      <div class="tg-row-main">${plate(v.label)}<span class="small"><span class="status ${v.status}">${STATUS[v.status] || v.status}</span>${v.status === 'moving' ? ` · ${num(v.speed)} km/soat` : ''}${old && !v.cameraOnly ? html` <span class="muted">· signal ${ago(v.recordTime)}</span>` : ''}</span></div>
+      <div class="tg-row-main">${plate(v.label)}<span class="small"><span class="status ${v.status}">${STATUS[v.status] || v.status}</span>${v.status === 'moving' && v.speed >= 1 ? ` · ${speedText(v)}` : ''}${old && !v.cameraOnly ? html` <span class="muted">· signal ${ago(v.recordTime)}</span>` : ''}</span></div>
       ${side}</div>
     <div class="tg-where">${icon('pin')}<span>${whereText(v) || (v.cameraOnly ? "GPS trekeri yo'q" : "Joy noma'lum")}</span></div>
     ${v.gpsName && v.gpsName !== v.label ? html`<div class="small muted">GPS'da: ${v.gpsName}</div>` : ''}`;
@@ -98,45 +99,17 @@ export function vehicleRow(v) {
   return html`<a class="tg-row tg-veh" href="#/xarita" data-pick="${v.id}">
     <span class="tg-pic">${art(v.type, v.status)}</span>
     <span class="tg-row-main">${plate(v.label)}
-      <span class="small muted">${v.status === 'moving' ? `${num(v.speed)} km/soat · ` : v.status === 'offline' ? `${ago(v.recordTime)} · ` : ''}${whereText(v) || STATUS[v.status]}</span></span>
+      <span class="small muted">${v.status === 'moving' ? `${speedText(v)} · ` : v.status === 'offline' ? `${ago(v.recordTime)} · ` : ''}${whereText(v) || STATUS[v.status]}</span></span>
     ${v.today ? html`<span class="tg-row-side small">${v.today.trips ? html`${v.today.trips} reys<br>` : ''}${v.today.km >= 0.5 ? `${num(v.today.km)} km` : ''}</span>` : ''}
   </a>`;
 }
 
-/** Status counts of the trucks GoGPS tracks (not camera-only ones, nor ones removed from GoGPS). */
-export function statusCounts() {
-  const c = { moving: 0, idle: 0, stopped: 0, offline: 0 };
-  for (const v of state.vehicles.values()) if (v.inGps && c[v.status] !== undefined) c[v.status]++;
-  return c;
-}
 /** The statuses in words short enough for four in a row on a phone. */
 export const SHORT_STATUS = { moving: 'Harakatda', idle: 'Salt', stopped: "To'xtagan", offline: 'Signalsiz' };
 
 /** Figures as tiles: [label, value, unit, icon, tone]. Empty ones are left out. */
 export const figures = (list) => html`<div class="tg-tiles">${list.filter(Boolean).map(([label, value, unit = '', name = 'info', tone = 'blue']) => html`<div class="tg-tile">
   ${patch(name, tone)}<b>${value}${unit ? html`<small> ${unit}</small>` : ''}</b><span>${label}</span></div>`)}</div>`;
-
-/** Columns of one thing by hour. `values`: [{label, text, value}], text: what a tap on the column says. The last is now. */
-export function columns(values, name) {
-  const max = Math.max(1, ...values.map((v) => v.value));
-  const said = (v) => `${v.label}: ${v.text}`;
-  return html`<div class="tg-cols" role="img" aria-label="${name}. ${values.filter((v) => v.value).map(said).join(', ')}">
-    <div class="tg-cols-plot">${values.map((v) => html`<span class="tg-col" data-say="${said(v)}"><i style="height:${v.value ? Math.max(6, Math.round((v.value / max) * 100)) : 0}%"></i></span>`)}</div>
-    <div class="tg-cols-axis"><span>${values[0]?.label}</span><span data-said>${name}</span><span>${values.at(-1)?.label}</span></div></div>`;
-}
-/** A finger or the mouse on a column: its hour and number under the chart. */
-export function wireColumns(root) {
-  const say = (e) => {
-    const col = e.target.closest?.('.tg-col');
-    if (!col) return;
-    const box = col.closest('.tg-cols');
-    for (const c of box.querySelectorAll('.tg-col.on')) c.classList.remove('on');
-    col.classList.add('on');
-    box.querySelector('[data-said]').textContent = col.dataset.say;
-  };
-  root.addEventListener('pointerover', say);
-  root.addEventListener('click', say);
-}
 
 /** Buttons that choose one of `options` [{id, label}]; calls onPick(id). */
 export function seg(options, current) {

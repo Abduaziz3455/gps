@@ -153,17 +153,16 @@ test('a vehicle removed from GoGPS stays in the list (for its history) but not i
   assert.equal(status.moving + status.idle + status.stopped + status.offline, 1);
 });
 
-test('the road behind each working truck: the last 10 minutes, oldest first; none for a parked one', async (t) => {
-  const live = new Map([[1, { id: 1, status: 'moving' }], [2, { id: 2, status: 'stopped' }]]);
-  const { srv, call, login, h } = await server({ poller: { live } });
+test('the way of a truck: from its last real stop, for users only', async (t) => {
+  const { srv, call, login, h } = await server();
   t.after(() => srv.close());
   const now = Date.now();
-  for (const [vid, ago] of [[1, 11], [1, 1], [1, 9], [1, 5], [2, 2]]) {
-    h.run("INSERT INTO positions (vehicle_id, t, lat, lng, speed, course, status) VALUES (?, ?, 41.3, ?, 30, 0, 'moving')", vid, now - ago * 60e3, 69 + ago / 100);
-  }
-  assert.equal((await call('/api/trails')).status, 401);
-  const { data } = await call('/api/trails', { cookie: await login('disp', 'disp-pass-1') });
-  assert.deepEqual(data, { 1: [9, 5, 1].map((ago) => [now - ago * 60e3, 41.3, 69 + ago / 100]) });
+  const at = (ago, lng, status) => h.run('INSERT INTO positions (vehicle_id, t, lat, lng, speed, course, status) VALUES (1, ?, 41.3, ?, 30, 0, ?)', now - ago * 60e3, lng, status);
+  at(30, 69.1, 'moving'); at(25, 69.2, 'stopped'); at(18, 69.2, 'stopped'); at(15, 69.21, 'moving'); at(9, 69.25, 'stopped'); at(8, 69.26, 'moving'); at(1, 69.3, 'moving');
+  assert.equal((await call('/api/vehicles/1/way')).status, 401);
+  const { data } = await call('/api/vehicles/1/way', { cookie: await login('disp', 'disp-pass-1') });
+  assert.deepEqual(data.from, { t: now - 15 * 60e3, lat: 41.3, lng: 69.2, name: null });
+  assert.deepEqual(data.points.map((p) => p[2]), [69.2, 69.21, 69.25, 69.26, 69.3], 'the minute at the traffic light is a part of the way');
 });
 
 test('Telegram mini app: link once with the password, then open without it; unlink, move, disable', async (t) => {
@@ -208,7 +207,6 @@ test('Telegram mini app: link once with the password, then open without it; unli
   assert.equal(screen.me.user.username, 'disp');
   assert.deepEqual(screen.vehicles, (await call('/api/vehicles', { cookie: linked.cookie })).data);
   assert.deepEqual(screen.today, (await call('/api/today', { cookie: linked.cookie })).data);
-  assert.equal(screen.today.outByHour.reduce((n, x) => n + x, 0), screen.today.tripsOut, 'the exits by the hour add up to the exits');
   assert.deepEqual(screen.places, (await call('/api/places', { cookie: linked.cookie })).data);
   assert.equal(screen.unacked, (await call('/api/alerts?state=open', { cookie: linked.cookie })).data.length);
   assert.equal((await call('/api/alerts?count=1', { cookie: linked.cookie })).data.count, screen.unacked);
@@ -388,7 +386,7 @@ test('Telegram mini app: a member of a group with full access is a dispatcher wi
   assert.equal((await open(333)).data.linked, false, 'not in the group: the login form');
   const r = await open(222);
   assert.deepEqual([r.data.linked, r.data.viewer, r.data.user.role, r.data.user.name], [true, undefined, 'dispatcher', 'Ali']);
-  assert.ok(r.data.screen.today && r.data.screen.alerts.length === 2);
+  assert.ok(r.data.screen.today && r.data.screen.unacked === 2);
   const cookie = cookieOf(r);
   for (const path of ['/api/me', '/api/gate-events', '/api/alerts', '/api/today', '/api/yard', '/api/trips', '/api/passes', '/api/vehicles/1/days', `/api/reports/vehicles?from=${T.today()}&to=${T.today()}`]) {
     assert.equal((await call(path, { cookie })).status, 200, path);

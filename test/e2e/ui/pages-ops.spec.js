@@ -32,18 +32,19 @@ test.describe('live map', () => {
     void server;
   });
 
-  test('a pressed truck shows the road it just drove, broken where its signal was lost; no lines before, none for a parked one', async ({ page, signIn }) => {
+  test('a pressed truck shows its whole way and where it comes from; no lines before, none for one parked for days', async ({ page, signIn }) => {
     let ids = [];
-    await page.route(/\/api\/stream/, (r) => r.abort()); // the positions stay as set here, and in view: Leaflet leaves out what is off the map
+    await page.route(/\/api\/stream/, (r) => r.abort()); // the positions stay as set here
     await page.route(/\/api\/vehicles$/, async (r) => {
       const list = await (await r.fetch()).json();
       ids = list.slice(0, 2).map((v) => v.id);
       list.forEach((v, i) => Object.assign(v, { lat: 41.3, lng: 69.3 + i / 1000, status: i ? 'stopped' : 'moving', recordTime: Date.now() }));
       await r.fulfill({ json: list });
     });
-    await page.route(/\/api\/trails$/, (r) => {
+    await page.route(/\/api\/vehicles\/\d+\/way$/, (r) => {
       const at = (min, lng) => [Date.now() - min * 60e3, 41.3, lng];
-      return r.fulfill({ json: { [ids[0]]: [at(9, 69.289), at(8.5, 69.291), at(2, 69.295), at(1, 69.297)], [ids[1]]: [at(2, 69.298), at(1, 69.299)] } });
+      const mine = r.request().url().endsWith(`/${ids[0]}/way`);
+      return r.fulfill({ json: mine ? { from: { t: at(40)[0], lat: 41.3, lng: 69.1, name: 'Karyer' }, points: [at(41, 69.1), at(40, 69.11), at(30, 69.2), at(1, 69.297)] } : { from: null, points: [] } });
     });
     test.info().annotations.push({ type: 'allow-errors' });
     await signIn('dispatcher');
@@ -54,16 +55,23 @@ test.describe('live map', () => {
     await expect(line, 'nothing pressed yet').toHaveCount(0);
     await press(1);
     await expect(page.locator('#drawer')).toBeVisible();
-    await expect(line, 'parked').toHaveCount(0);
+    await expect(line, 'parked for days').toHaveCount(0);
+    await expect(page.locator('.tk-from')).toHaveCount(0);
     await press(0);
     await expect(line).toHaveCount(1);
-    await expect.poll(async () => ((await line.getAttribute('d')).match(/M/g) || []).length, 'two pieces: 6.5 minutes without a signal between them').toBe(2);
+    await expect(page.locator('.tk-from')).toHaveText(/Karyer'dan .*\d\d:\d\d da chiqqan/);
+    await expect(page.locator('.leaflet-trails-pane path.trail-gap'), 'dotted where its signal was lost').toHaveCount(1);
+    await expect.poll(async () => { // 17 km away: the map moved so that the start can be seen, beside the list and the card
+      const [ring, map, side] = await Promise.all(['.way-from', '#map', '.live-side'].map((s) => page.locator(s).boundingBox()));
+      return !!ring && ring.x > side.x + side.width && ring.x < map.x + map.width && ring.y > map.y && ring.y < map.y + map.height;
+    }).toBe(true);
     await page.click('.fchip[data-f=stopped]');
     await expect(line, 'gone with its truck').toHaveCount(0);
     await page.click('.fchip[data-f=stopped]');
     await expect(line).toHaveCount(1);
     await page.click('#dClose');
     await expect(line, 'gone with the card').toHaveCount(0);
+    await expect(page.locator('.way-from')).toHaveCount(0);
   });
 
   test('status filter: list and markers follow; click again clears', async ({ page, signIn }) => {

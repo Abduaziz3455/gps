@@ -67,6 +67,7 @@ const config = {
     pollSeconds: num(env.GPS_POLL_SECONDS, 10),
     minGapMs: num(env.GPS_MIN_GAP_MS, 1000), // the API rejects requests closer than 1 s
     offlineMinutes: num(env.OFFLINE_MINUTES, 30),
+    stopConfirmMinutes: num(env.STOP_CONFIRM_MINUTES, 4), // standing on the road this long is a stop; shorter is a traffic light
   },
 
   yard: {

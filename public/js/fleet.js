@@ -6,8 +6,11 @@ export const ORDER = { moving: 0, idle: 1, stopped: 2, offline: 3 };
 /** The statuses in words short enough for four in a row. */
 export const SHORT = { moving: 'Harakatda', idle: 'Salt', stopped: "To'xtagan", offline: "Signal yo'q" };
 
+/** "39 km/soat"; standing at a traffic light it is on the road, not at "0 km/soat". */
+export const speedText = (v) => (v.speed >= 1 ? `${num(v.speed)} km/soat` : "yo'lda");
+
 /** What a truck is doing, in a few words: "39 km/soat", "To'xtagan", "Signal yo'q: 2 soat". */
-export const statusText = (v) => (v.status === 'moving' ? `${num(v.speed)} km/soat`
+export const statusText = (v) => (v.status === 'moving' ? speedText(v)
   : v.status === 'offline' && v.recordTime ? `${SHORT.offline}: ${ago(v.recordTime).replace(/ oldin$/, '')}` : SHORT[v.status]);
 
 /** Trucks by status: those GoGPS tracks (not camera-only ones, nor ones removed from GoGPS). */
@@ -15,6 +18,17 @@ export function statusCounts() {
   const c = { moving: 0, idle: 0, stopped: 0, offline: 0 };
   for (const v of state.vehicles.values()) if (v.inGps && c[v.status] !== undefined) c[v.status]++;
   return c;
+}
+
+/** Today so far: reys by GPS, and how many trucks have worked (a reys or 5 km, as in the reports). */
+export function doneToday() {
+  let trips = 0, worked = 0;
+  for (const v of state.vehicles.values()) {
+    if (!v.inGps || !v.today) continue;
+    trips += v.today.trips;
+    if (v.today.trips > 0 || v.today.km >= 5) worked++;
+  }
+  return { trips, worked };
 }
 
 /** Working trucks first, the fastest on top; then by name. */

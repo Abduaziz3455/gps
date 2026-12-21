@@ -11,6 +11,7 @@ const { normalizeLast, haversineM } = require('./normalize');
 const SAMPLE_MOVE_M = 25;
 const SAMPLE_EVERY_MS = 120e3;
 const VEHICLES_EVERY_MS = 3600e3;
+const SAME_STOP_M = 100; // moving this little after a stop is a creep in a queue or a yard, not a new trip
 
 class Poller {
   constructor({ h, gps, config, log = console }) {
@@ -18,7 +19,8 @@ class Poller {
     this.gps = gps;
     this.cfg = config;
     this.log = log;
-    this.live = new Map(); // vehicleId -> normalized last data (+ inYard, yard)
+    // vehicleId -> normalized last data (+ inYard, yard; `shown`: the status for people, see _shown). `status` stays GoGPS's own.
+    this.live = new Map();
     // The yard places (src/places.js): (lat, lng) -> the yard place there or null. `inYard` stays the main yard alone, where the
     // gate cameras are (yard_visits, matching a camera pass); `yard` is the name of any yard the truck is in, for people.
     this.lastSample = new Map(); // vehicleId -> {t, lat, lng, status}
@@ -96,7 +98,8 @@ class Poller {
     }
     this.lastOk = Date.now();
     this.lastError = null;
-    const changed = [];
+    const changed = new Map(); // vehicleId -> its live row
+    const before = new Map([...this.live].map(([id, p]) => [id, p.shown]));
     const offlineMs = this.cfg.gps.offlineMinutes * 60e3;
     for (const row of rows) {
       const p = normalizeLast(row, Date.now(), offlineMs);
@@ -104,8 +107,9 @@ class Poller {
       p.inYard = this.inYard(p);
       p.yard = this.yardName(p);
       const prev = this.live.get(p.id);
+      this._standing(p, prev);
       this.live.set(p.id, p);
-      if (!prev || prev.recordTime !== p.recordTime || prev.status !== p.status) changed.push(p);
+      if (!prev || prev.recordTime !== p.recordTime || prev.status !== p.status) changed.set(p.id, p);
       if (p.recordTime && (!prev || p.recordTime > (prev.recordTime || 0))) {
         this._sample(p);
         if (p.status !== 'offline') this._yard(p);
@@ -115,15 +119,37 @@ class Poller {
     for (const [id, p] of this.live) {
       if (p.status !== 'offline' && p.recordTime && Date.now() - p.recordTime > offlineMs) {
         p.status = 'offline';
-        changed.push(p);
+        changed.set(id, p);
       }
-      void id;
+      p.shown = this._shown(p, Date.now()); // a stop is confirmed by time alone too
+      if (p.shown !== before.get(id)) changed.set(id, p);
     }
-    if (changed.length) bus.emit('positions', changed);
+    if (changed.size) bus.emit('positions', [...changed.values()]);
     if (!this._snapAt || Date.now() - this._snapAt > 60e3) {
       this._snapAt = Date.now();
       this.h.kvSet('live_snapshot', [...this.live.values()]);
     }
+  }
+
+  /** Since when the truck stands (`stillSince`, null while it drives, 0 when not known), and where it last really stopped (`stood`). */
+  _standing(p, prev) {
+    p.stood = prev?.stood ?? null;
+    if (p.stood && haversineM(p.stood[0], p.stood[1], p.lat, p.lng) > SAME_STOP_M) p.stood = null;
+    if (p.status === 'moving') p.stillSince = null;
+    else p.stillSince = prev?.status === 'moving' ? p.recordTime : prev?.stillSince ?? 0;
+  }
+
+  /**
+   * The status for people. On the road a truck stands at every traffic light, so it stays "moving" until it has stood
+   * for `stopConfirmMinutes` (14 days of our trucks: 97% of the stops on the road were over by then). In a yard, or when
+   * it only crept on from where it had stopped, a stop shows at once. Everything that is counted uses `status`.
+   */
+  _shown(p, now) {
+    if (p.status !== 'idle' && p.status !== 'stopped') return p.status;
+    const waiting = p.stillSince && now - p.stillSince < this.cfg.gps.stopConfirmMinutes * 60e3;
+    if (waiting && !p.yard && !p.stood) return 'moving';
+    p.stood ??= [p.lat, p.lng];
+    return p.status;
   }
 
   _sample(p) {

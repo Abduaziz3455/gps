@@ -281,7 +281,7 @@ class Reports {
         const name = place ? place.name : main;
         if (!byYard.has(name)) byYard.set(name, []);
         byYard.get(name).push({ since, text: `• ${this.name(v)} — ${now - since > 24 * 3600e3 ? "24 soatdan ko'proq" : `${hmOn(since, now)} dan beri`}` });
-      } else if (p.status === 'moving') away.push(`• ${this.name(v)} — yo'lda`);
+      } else if ((p.shown ?? p.status) === 'moving') away.push(`• ${this.name(v)} — yo'lda`);
       else away.push(`• ${this.name(v)} — turibdi: ${escape(this.places?.at(p.lat, p.lng)?.name || shortAddress(p.address || ''))}`);
     }
     const yards = [...byYard].filter(([name, list]) => list.length || name === main);

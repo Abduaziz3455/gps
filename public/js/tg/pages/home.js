@@ -1,12 +1,13 @@
-// Bugun: the fleet right now, what needs attention, today's numbers, today's latest passes. Nothing that is empty.
+// Bugun: the fleet right now, today's numbers, today's latest passes. Nothing that is empty. Open alerts are one bell with
+// their count, not a list.
 import { get, state } from '../../api.js';
 import { html, icon, setHtml, num, today as todayIs, debounce } from '../../ui.js';
-import { eventRow, alertRow, wireAck, statusCounts, SHORT_STATUS, patch, columns, wireColumns, keep, last } from '../parts.js';
+import { eventRow, statusCounts, SHORT_STATUS, patch, keep, last } from '../parts.js';
 import { art } from '../../art.js';
+import { doneToday } from '../../fleet.js';
 import * as tg from '../telegram.js';
 
 const tile = (href, name, tone, label, value, unit = '') => html`<a class="tg-tile" href="${href}">${patch(name, tone)}<b>${value}${unit ? html`<small> ${unit}</small>` : ''}</b><span>${label}</span></a>`;
-const hour = (h) => `${String(h).padStart(2, '0')}:00`;
 
 /** The fleet: how many are on the road, and all of it by status, as one bar and in numbers. */
 function fleet() {
@@ -15,8 +16,9 @@ function fleet() {
   return html`<section class="tg-fleet">
     <a class="tg-hero" href="#/xarita">
       <span class="tg-hero-text"><b>${c.moving}</b><span>ta mashina yo'lda</span><small>jami ${total} ta</small></span>
-      <span class="tg-road${c.moving ? ' go' : ''}">${art('mixer', 'hero')}</span>
+      <span class="tg-road${c.moving ? ' go' : ''}">${art('mixer', 'on-road')}</span>
     </a>
+    <a class="tg-bell" href="#/ogohlantirish" aria-label="Ogohlantirishlar${state.unacked ? `: ${state.unacked} ta ochiq` : ''}">${icon('bell')}${state.unacked ? html`<span class="badge">${state.unacked > 99 ? '99+' : state.unacked}</span>` : ''}</a>
     <div class="tg-split" aria-hidden="true">${Object.keys(SHORT_STATUS).map((s) => (c[s] ? html`<i class="${s}" style="flex-grow:${c[s]}"></i>` : ''))}</div>
     <div class="tg-figures">${Object.entries(SHORT_STATUS).map(([s, name]) => html`<a class="tg-figure${c[s] ? '' : ' none'}" href="#/xarita?status=${s}"><b>${c[s]}</b><span class="status ${s}">${name}</span></a>`)}</div>
   </section>`;
@@ -27,24 +29,18 @@ export default {
     let offer = false;
 
     const draw = () => {
-      const { today: t, alerts, events } = last('home');
-      const out = t.outByHour || [];
-      const firstHour = Math.min(6, Math.max(0, out.findIndex((n) => n > 0)));
+      const { today: t, events } = last('home');
+      const { trips, worked } = doneToday();
       setHtml(host, html`
         ${fleet()}
-        ${alerts.length ? html`<section class="tg-section">
-          <div class="tg-h-row"><h2 class="tg-h">Ogohlantirishlar</h2><a href="#/ogohlantirish">Hammasi${state.unacked > alerts.length ? ` (${state.unacked})` : ''}</a></div>
-          <div class="tg-cards">${alerts.map(alertRow)}</div>
-        </section>` : html`<a class="tg-fine" href="#/ogohlantirish">${patch('check', 'green')}<span>Ochiq ogohlantirish yo'q</span></a>`}
         <section class="tg-section">
           <div class="tg-h-row"><h2 class="tg-h">Bugun</h2><a href="#/hisobot">Hisobot</a></div>
-          <div class="tg-card tg-moves">
-            <div class="tg-moves-nums"><div>${patch('out', 'blue')}<span><b>${t.tripsOut ?? '—'}</b>Hovlidan chiqdi</span></div>
-              <div>${patch('in', 'green')}<span><b>${t.tripsIn ?? '—'}</b>Hovliga qaytdi</span></div></div>
-            ${t.tripsOut && out.length - firstHour > 1 ? columns(out.slice(firstHour).map((n, i) => ({ label: hour(firstHour + i), text: `${n} ta chiqdi`, value: n })), "Chiqishlar soatlar bo'yicha") : ''}
+          <div class="tg-tiles">
+            ${tile('#/darvoza?tab=hovli', 'home', 'violet', t.insideOutside ? `Hovlida, +${t.insideOutside} begona` : 'Hozir hovlida', t.insideFleet ?? '—')}
+            ${tile('#/hisobot', 'pin', 'green', 'Bugungi reys', trips)}
+            ${tile('#/hisobot', 'truck', 'blue', 'Mashina ishladi', worked)}
           </div>
           <div class="tg-tiles">
-            ${tile('#/darvoza?tab=hovli', 'home', 'violet', t.insideOutside ? `Hovlida, +${t.insideOutside} begona` : 'Hovlida', t.insideFleet ?? '—')}
             ${tile('#/hisobot', 'route', 'blue', 'Yurgan masofa', num(t.km ?? 0), 'km')}
             ${t.fuel != null ? tile('#/hisobot', 'fuel', 'amber', "Yoqilg'i sarfi", num(t.fuel), 'L') : ''}
           </div>
@@ -58,20 +54,17 @@ export default {
     };
 
     const load = async () => {
-      const [today, alerts, events] = await Promise.all([
+      const [today, events] = await Promise.all([
         get('/api/today'),
-        get('/api/alerts?state=open&limit=3'),
         get(`/api/gate-events?from=${todayIs()}&limit=3`),
       ]);
-      keep('home', { today, alerts, events });
+      keep('home', { today, events });
       if (host.isConnected) draw();
     };
     const quiet = () => load().catch(() => {});
     draw();
     if (!(Date.now() - last('home').at < 5000)) quiet(); // at the start the login's answer brought it a moment ago
 
-    wireAck(host, quiet);
-    wireColumns(host);
     offerHome().then((yes) => { if (yes && host.isConnected) { offer = true; draw(); } });
     host.addEventListener('click', (e) => {
       const add = e.target.closest('[data-home]');
@@ -83,7 +76,8 @@ export default {
     });
 
     const reload = debounce(quiet, 800);
-    const offs = ['gate', 'gate:update', 'stats', 'alert', 'alert:update', 'trips', 'woke'].map((e) => state.on(e, reload));
+    const offs = ['gate', 'gate:update', 'stats', 'trips', 'woke'].map((e) => state.on(e, reload));
+    offs.push(state.on('unacked', () => draw()));
     offs.push(state.on('vehicles:changed', debounce(() => { if (host.isConnected) draw(); }, 400)));
     return () => offs.forEach((off) => off());
   },

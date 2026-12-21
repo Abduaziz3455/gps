@@ -422,6 +422,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .tk-id .status { font-size: 14px; font-weight: 650; color: var(--text); }
 .tk-where { display: flex; gap: 7px; margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
 .tk-where .i { margin-top: 2px; color: var(--text-3); }
+.tk-from { margin-top: -6px; }
 .tk-where small { display: block; font-size: 13px; color: var(--text-3); }
 .tk-nums { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 10px 0; border-block: 1px solid var(--border); }
 .tk-nums span { display: grid; font-size: 13px; color: var(--text-3); }
@@ -448,6 +449,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .vm.offline .vm-body { inset: 10px; background: var(--surface); color: var(--st-offline); border: 1.5px dashed var(--st-offline); box-shadow: none; opacity: .9; }
 .vm.offline .vm-body svg { width: 11px; height: 11px; }
 .vm.selected .vm-body { box-shadow: 0 0 0 4px rgba(42, 120, 214, .55), 0 2px 6px rgba(0,0,0,.35); }
+.vm-arrow, .vm-pulse { pointer-events: none; } /* turned, they reach over what is beside the truck */
 .vm-arrow { position: absolute; inset: 0; display: none; }
 .vm.moving .vm-arrow { display: block; }
 .vm-arrow::before { content: ""; position: absolute; left: 50%; top: -9px; transform: translateX(-50%); border: 8px solid transparent; border-bottom: 12px solid var(--st-moving); border-top: 0; }
@@ -467,6 +469,8 @@ table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .leaflet-trails-pane { z-index: 430; pointer-events: none; }
 .trail { stroke: var(--st-moving); stroke-width: 4.5; }
 .trail-edge { stroke: #fff; stroke-width: 8; stroke-opacity: .9; }
+.trail-gap { stroke: var(--st-moving); stroke-width: 3; stroke-dasharray: 2 8; } /* no signal: its way here is not known */
+.way-from { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border: 5px solid var(--st-moving); border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px #fff, 0 1px 4px 2px rgba(0, 0, 0, .35); }
 /* the yard: its true area on the map, plus a marker that keeps it findable when that area is only a few pixels */
 .yard-area { stroke: var(--yard); stroke-width: 3; fill: var(--yard); fill-opacity: .2; }
 /* Zoomed out, a mark stands for the area: a dot in its middle instead of a tiny circle inside it (drawYard, drawPlaces). */
@@ -521,6 +525,37 @@ table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .place-mark.is-yard .place-label .mark-more { background: rgba(255,255,255,.28); }
 :root[data-theme="dark"] .place-mark.is-yard .place-label { color: #17102b; }
 @media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) .place-mark.is-yard .place-label { color: #17102b; } }
+/* the map on a phone (js/calm.js): a truck is a round mark with its number, a place is a dot or its name with a count */
+.map-calm .vm-body { inset: 3px; border-width: 1.5px; font-size: 12px; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.map-calm .vm-arrow::before { top: -7px; }
+.map-calm .vm-body b { font-weight: 750; }
+.map-calm .vm.moving .vm-body { background: color-mix(in srgb, var(--st-moving) 86%, #000); }
+.map-calm .vm.idle .vm-body { inset: 4px; }
+.map-calm .vm.stopped .vm-body { inset: 6px; font-size: 11px; }
+.map-calm .vm.offline .vm-body { inset: 6px; font-size: 11px; color: var(--text-2); opacity: 1; }
+.map-calm .vm.stopped .vm-body svg, .map-calm .vm.offline .vm-body svg { width: 15px; height: 15px; }
+.map-calm .vm.stopped .vm-label, .map-calm .vm.offline .vm-label { display: block; top: 37px; }
+.map-calm .vm.no-label:not(.selected) .vm-label { display: none; }
+.vm-more { position: absolute; top: -3px; right: -5px; padding: 0 5px; border-radius: 9px; font-size: 10.5px; font-weight: 750; line-height: 17px; color: #fff; background: #1f2a36; box-shadow: 0 0 0 1.5px #fff; }
+.spot { position: relative; width: 0; height: 0; pointer-events: none; }
+.spot-dot { position: absolute; left: -3.5px; top: -3.5px; width: 7px; height: 7px; border-radius: 50%; background: var(--place); box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--surface) 70%, transparent); }
+.spot.is-yard .spot-dot { background: var(--yard); }
+.spot.no-dot .spot-dot { display: none; }
+.spot-label { position: absolute; left: var(--dx, 0); bottom: var(--m); transform: translateX(-50%); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 11.5px; font-weight: 600; line-height: 16px; color: var(--text-2); text-shadow: 0 0 3px var(--surface), 0 0 3px var(--surface), 0 0 2px var(--surface); }
+.spot-label[data-side="below"] { bottom: auto; top: var(--m); }
+.spot-label[data-side="right"], .spot-label[data-side="left"] { bottom: auto; top: 0; transform: translateY(-50%); }
+.spot-label[data-side="right"] { left: var(--m); } .spot-label[data-side="left"] { left: auto; right: var(--m); }
+.spot-label[data-side="on"] { bottom: auto; left: 0; top: 0; transform: translate(-50%, -50%); }
+.spot-name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.spot.no-name .spot-label { visibility: hidden; }
+.spot.is-main .spot-label { padding: 3px 9px; border-radius: 999px; color: #1a222c; background: #e6ecf3; text-shadow: none; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+.spot.is-yard .spot-label { color: #fff; background: var(--yard); font-weight: 700; }
+.spot-label .i { width: 14px; height: 14px; }
+.spot-n { min-width: 18px; margin-right: -6px; padding: 0 5px; border-radius: 9px; font-size: 11.5px; font-weight: 750; line-height: 18px; text-align: center; color: #fff; background: #5b7187; }
+.spot-n[hidden], .vm-more[hidden] { display: none; }
+.spot.is-yard .spot-n { color: #2b1463; background: #fff; }
+.spot.is-open .spot-label { pointer-events: auto; cursor: pointer; } /* pointer: phones look for it to tell what a finger meant */
+.spot.can-edit:not(.no-name) .spot-label { pointer-events: auto; cursor: pointer; }
 .cluster { width: 40px; height: 40px; border-radius: 50%; background: var(--accent-2); color: #fff; display: grid; place-items: center; font-weight: 800; border: 3px solid var(--surface); box-shadow: 0 2px 6px rgba(0,0,0,.35); }
 .leaflet-container { font: inherit; background: var(--surface-2); }
 .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--surface); color: var(--text); }
@@ -710,7 +745,11 @@ table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .round-btn { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 50%; background: var(--accent-soft); color: var(--accent); cursor: pointer; }
 .round-btn:hover { background: var(--accent-2); color: #fff; }
 .today-top { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(330px, 1fr); gap: 20px; }
-.today-where { align-items: start; }
+.today-where.open { align-items: start; }
+.today-where > .card { display: flex; flex-direction: column; }
+.today-where .truck-list { flex: 1; align-content: space-between; } /* both cards end on one line */
+.today-where .more { flex: none; }
+.today-where .more[aria-expanded="true"] svg { transform: rotate(180deg); }
 
 /* the fleet: the trucks on the road, then all of them by status */
 .fleet-card { display: flex; flex-direction: column; overflow: hidden; border-radius: 24px; }
@@ -761,7 +800,6 @@ a.tile:hover { text-decoration: none; transform: translateY(-2px); }
 .today-tiles .tile { display: flex; align-items: center; gap: 13px; padding: 14px 16px; }
 .today-tiles .tile > span:last-child { min-width: 0; display: grid; }
 .today-tiles .tile-value { line-height: 1.2; }
-
 /* a truck in a list: picture, plate, where, something at the right */
 .truck-list { display: grid; padding: 0 10px 10px; }
 .truck-row { display: grid; grid-template-columns: 60px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 9px 8px; border-radius: 14px; color: var(--text); }
@@ -824,14 +862,16 @@ a.tile:hover { text-decoration: none; transform: translateY(-2px); }
   .hero { min-height: 176px; gap: 14px; padding-left: 20px; }
   .hero-text { font-size: 16px; } .hero-text b { font-size: 60px; }
   .hero-truck { flex-basis: 116px; }
-  /* the exits and returns side by side, then the other three: five in a row are too narrow for their figures */
+  /* As in the mini app: the yard, reys and trucks at work, then the road and the fuel. The bell above holds the alerts. */
+  .today-alerts { display: none; }
   .tiles.today-tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .today-tiles .tile { grid-column: span 2; }
-  .today-tiles .tile:nth-child(-n + 2) { grid-column: span 3; }
+  .today-tiles .tile { grid-column: span 3; }
+  .today-tiles .tile:nth-child(-n + 3) { grid-column: span 2; }
 }
 @media (max-width: 699px) {
-  .today-tiles .tile { display: grid; gap: 6px; padding: 12px; }
-  .today-tiles .tile:nth-child(-n + 2) { display: flex; }
+  .today-where { display: none; } /* who is where: Xarita and Darvoza */
+  .today-tiles .tile { gap: 10px; padding: 12px; }
+  .today-tiles .tile:nth-child(-n + 3) { display: grid; gap: 6px; }
   .today-tiles .tile .tile-sub { font-size: 12.5px; }
   .hero { min-height: 160px; }
   .hero-truck:nth-child(n + 3) { display: none; }
@@ -954,24 +994,27 @@ details.notice > summary { cursor: pointer; } details.notice[open] > summary { m
 }
 @media (max-width: 699px) {
   /* the map on top, the list under it; the chosen truck's card is a sheet over the list */
-  .live { display: grid; grid-template-rows: 46% minmax(0, 1fr); padding: 0; }
+  .live { display: grid; grid-template-rows: 54% minmax(0, 1fr); padding: 0; }
   .live .map-wrap { order: 1; border-radius: 0; box-shadow: none; }
   .live-side { order: 2; position: relative; inset: auto; width: auto; margin-top: -18px; border-radius: 20px 20px 0 0; box-shadow: 0 -4px 18px rgba(20, 40, 70, .12); }
   .map-figs { padding-inline: 12px; }
   .map-tools { top: 10px; right: 10px; bottom: auto; }
+  .map-tools .btn { width: 42px; height: 42px; padding: 0; } .map-tools .btn .i + span { display: none; }
   .live .leaflet-control-zoom { display: none; } /* two fingers do it */
   .live .leaflet-bottom { bottom: 18px; }
+  .live .leaflet-control-attribution { font-size: 10px; }
   .vlist .truck-row { grid-template-columns: 58px minmax(0, 1fr) auto; }
   .vlist .truck-row .art { width: 58px; }
   .place-panel { position: static; width: auto; max-height: none; box-shadow: none; border: 0; border-top: 1px solid var(--border); border-radius: 0 0 var(--radius) var(--radius); }
   /* the live page has no room under its map: a sheet, like the vehicle card */
   .map-wrap .place-panel { position: fixed; top: auto; left: 8px; right: 8px; bottom: calc(64px + env(safe-area-inset-bottom)); max-height: 62dvh; z-index: 1500; border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); }
   .drawer { position: fixed; top: auto; bottom: calc(70px + env(safe-area-inset-bottom)); left: 8px; right: 8px; width: auto; max-height: 62dvh; z-index: 1250; }
-  .tk-card { grid-template: "pic id" auto "pic where" auto "nums nums" auto "acts acts" auto / 92px minmax(0, 1fr); gap: 4px 14px; align-items: center; }
+  .tk-card { grid-template: "pic id" auto "pic where" auto "from from" auto "nums nums" auto "acts acts" auto / 92px minmax(0, 1fr); gap: 4px 14px; align-items: center; }
   .tk-card .tk-pic { grid-area: pic; height: 76px; } .tk-card .tk-pic .art { width: 78px; }
   .tk-card .tk-id { grid-area: id; align-self: end; justify-content: start; padding-right: 44px; }
   .tk-card .tk-close { top: 10px; right: 10px; }
   .tk-card .tk-where { grid-area: where; align-self: start; }
+  .tk-card .tk-from { grid-area: from; margin: 4px 0 0; }
   .tk-card .tk-nums { grid-area: nums; margin: 8px 0; }
   .tk-card .tk-acts { grid-area: acts; }
   .tk-card #trackInfo { grid-column: 1 / -1; margin-top: 6px; }

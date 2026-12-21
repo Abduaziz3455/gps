@@ -14,11 +14,12 @@ const { view: gateView } = require('./gate');
 const { Places } = require('./places');
 const { Trips } = require('./trips');
 const { PlateLinks } = require('./platelinks');
+const { lastWay } = require('./way');
 const { verify: verifyInitData } = require('./telegram/webapp');
 
 const VEHICLE_TYPES = ['auto', 'mixer', 'dump', 'excavator', 'car', 'other'];
 const CAPACITY_UNITS = ['m3', 't'];
-const TRAIL_MS = 10 * 60e3;
+const WAY_MS = T.DAY; // a truck standing longer than this: the way that brought it there is no news
 /** What the owner wrote about a truck: model, one full load, driver. */
 const details = (v) => ({ make: v.make || '', capacity: v.capacity ?? null, capacityUnit: v.capacity_unit || null, driver: v.driver || '' });
 
@@ -54,7 +55,7 @@ function buildApi(ctx) {
     id: v.id, label: vehicleLabel(v), gpsName: v.name, plate: v.plate ? prettyPlate(v.plate) : null, model: v.model,
     type: vehicleType(v), active: !!v.active, inGps: !!v.in_gps, cameraOnly: !!v.camera_only,
     lat: p?.lat ?? null, lng: p?.lng ?? null, speed: p?.speed ?? 0, course: p?.course ?? 0,
-    status: p?.status ?? 'offline', recordTime: p?.recordTime ?? null, address: p?.address ?? '', inYard: !!p?.inYard,
+    status: p?.shown ?? p?.status ?? 'offline', recordTime: p?.recordTime ?? null, address: p?.address ?? '', inYard: !!p?.inYard,
     // Any yard, the main one or a place marked as a yard (TBB Hovli-2): "Hovlida" on the map. Worked out here too, so a
     // place just marked as a yard shows at once. inYard stays the main yard, where the gate cameras are.
     yard: p ? (p.inYard ? config.yard.name : places.yardAt(p.lat, p.lng)?.name ?? null) : null,
@@ -83,15 +84,14 @@ function buildApi(ctx) {
     return req.user ? vehiclesLive() : vehiclesMap();
   });
 
-  /** The road each working truck has just driven: its positions of the last 10 minutes, for the line behind the one chosen on the map. */
-  r.get('/api/trails', (req) => {
+  /** Where this truck comes from and the way since, for the line on the map once it is pressed (src/way.js). */
+  r.get('/api/vehicles/:id/way', (req, res, p) => {
     mapView(req);
-    const out = {};
-    for (const p of poller?.live.values() ?? []) {
-      if (p.status !== 'moving' && p.status !== 'idle') continue;
-      out[p.id] = h.all('SELECT t, lat, lng FROM positions WHERE vehicle_id = ? AND t > ? ORDER BY t', p.id, Date.now() - TRAIL_MS).map((x) => [x.t, x.lat, x.lng]);
-    }
-    return out;
+    const now = Date.now();
+    // A map group member: today's way only, as with the track.
+    const from = req.user ? now - WAY_MS : Math.max(now - WAY_MS, T.dayStart(T.today()));
+    const rows = h.all('SELECT t, lat, lng, status FROM positions WHERE vehicle_id = ? AND t > ? AND t <= ? ORDER BY t', intParam(p.id, 'id'), from, now);
+    return lastWay(rows, { now, stopMs: config.gps.stopConfirmMinutes * 60e3, nameAt: (lat, lng) => places.known(lat, lng) });
   });
 
   r.get('/api/tiles/:z/:x/:y', (req, res, p) => { mapView(req); return serveTile(req, res, p, ctx); });
@@ -520,7 +520,6 @@ function buildApi(ctx) {
    */
   const firstScreen = (u) => (u
     ? { me: meView(u), vehicles: vehiclesLive(), places: places.list(), today: todayNow(), health: health(), unacked: openAlerts(),
-      alerts: h.all('SELECT * FROM alerts WHERE acked_at IS NULL ORDER BY t DESC LIMIT 3').map((a) => rules.view(a)),
       events: gateEvents({ from: T.today(), limit: 3 }) }
     : { me: meView(null), vehicles: vehiclesMap(), places: places.list() });
   const withScreen = (req, answer, u) => (req.body.screen ? { ...answer, screen: firstScreen(u) } : answer);

@@ -1,7 +1,7 @@
 // Places: named areas on the map. Which place a point is in, and the panel that marks or edits one.
 /* global L */
 import { del, get, patch, post, state } from './api.js';
-import { $, confirmDialog, debounce, el, html, icon, toast, toastError } from './ui.js';
+import { $, confirmDialog, debounce, el, html, icon, toast, toastError, when } from './ui.js';
 
 export const RADIUS = { min: 50, max: 2000, def: 150 };
 
@@ -54,6 +54,9 @@ export function shortAddress(a = '') {
 
 /** Where a truck is, in the words people use. */
 export const whereText = (v) => (v.lat == null ? '' : nameAt(v.lat, v.lng) || shortAddress(v.address || ''));
+
+/** Where a truck comes from and when it left there, for its card. `from`: of /api/vehicles/:id/way. */
+export const cameFrom = (from) => `${from.name ? `${from.name}'dan` : 'Notanish joydan'} ${when(from.t)} da chiqqan`;
 
 export async function loadPlaces() {
   [state.places, state.commonPlaces, state.ignoredPlaces] = await Promise.all([

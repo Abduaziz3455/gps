@@ -448,7 +448,7 @@ test.describe('Joylar page', () => {
 
     await page.goto('/#/xarita');
     const row = page.locator(`.vrow[data-id="${FLEET.parked}"]`);
-    await expect(page.locator('#vlist [role=group]', { hasText: 'Hovlilarda' }).locator(`[data-id="${FLEET.parked}"]`), 'among those in the yards').toHaveCount(1);
+    await expect(page.locator('#vlist [role=group]', { hasText: 'Hovlida' }).locator(`[data-id="${FLEET.parked}"]`), 'among those in the yards').toHaveCount(1);
     await expect(row.locator('.vwhere')).toContainText(p.name);
     const label = page.locator('.place-mark.is-yard .place-label', { hasText: p.name });
     await expect(label, 'drawn in the main yard\'s colour').toHaveCount(1);

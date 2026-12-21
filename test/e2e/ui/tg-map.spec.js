@@ -53,7 +53,9 @@ test('a group member sees the live map, without tabs, alerts, figures or truck p
   await expect(page.locator('#tabbar')).toBeHidden();
 
   await page.fill('.tg-search input', '85 450');
-  await expect(markers).toHaveCount(1); // the only one: its card opens by itself
+  await expect(page.locator('.tg-drawer-list .tg-veh')).toHaveCount(1);
+  await expect(page.locator('.tg-veh .tg-row-side')).toHaveCount(0);
+  await page.locator('.tg-drawer-list .tg-veh').click();
   await expect(page.locator('.tg-sheet .plate')).toHaveText('85 450 KBA');
   await expect(page.locator('.tg-sheet .tg-nums')).toHaveCount(0);
   await expect(page.locator('.tg-sheet a', { hasText: 'Batafsil' })).toHaveCount(0);
@@ -67,9 +69,7 @@ test('a group member sees the live map, without tabs, alerts, figures or truck p
 
   // The list: a bar under the map opens it over the map's lower half; a row shows that truck on the map.
   await page.locator('.tg-sheet [data-close]').click();
-  await expect(page.locator('[data-drawer-toggle]')).toContainText('1 ta mashina');
-  await page.fill('.tg-search input', '');
-  await expect(page.locator('[data-drawer-toggle]')).toContainText(`${FLEET.total} ta mashina`);
+  await expect(page.locator('[data-drawer-toggle]')).toContainText(`${FLEET.total} ta`);
   await page.locator('[data-drawer-toggle]').click();
   await expect(page.locator('.tg-drawer')).toHaveClass(/open/);
   await expect(page.locator('.tg-drawer-list .tg-veh')).toHaveCount(FLEET.total);

@@ -123,11 +123,10 @@ async function start(screen, { viewer: asViewer = false } = {}) {
     if (!location.hash.startsWith('#/xarita')) history.replaceState(null, '', `${location.pathname}#/xarita`);
   } else {
     state.health = screen.health;
-    keep('home', { at: Date.now(), today: screen.today, alerts: screen.alerts, events: screen.events });
+    keep('home', { at: Date.now(), today: screen.today, events: screen.events });
     setHtml($('#tabbar'), html`${PAGES.filter((p) => p.tab).map((p) => html`<a href="#/${p.path}" data-path="${p.path}">${icon(p.icon)}<span>${p.title}</span></a>`)}`);
-    $('#tabbar a').insertAdjacentHTML('beforeend', '<span id="alertCount" class="badge" hidden></span>');
     for (const a of $$('#tabbar a')) a.addEventListener('click', () => tg.haptic('select'));
-    setUnacked(screen.unacked);
+    state.unacked = screen.unacked;
   }
   const menu = viewer ? viewerMenu : state.me.user.group ? memberMenu : userMenu;
   tg.settings(menu);
@@ -246,11 +245,9 @@ async function refreshAlerts() {
   try { setUnacked((await get('/api/alerts?count=1')).count); } catch { /* the next change asks again */ }
 }
 function setUnacked(n) {
+  if (n === state.unacked) return;
   state.unacked = n;
-  const b = $('#alertCount');
-  b.textContent = n > 99 ? '99+' : String(n);
-  b.hidden = !n;
-  b.setAttribute('aria-label', `${n} ta ochiq ogohlantirish`);
+  state.emit('unacked'); // the bell on the first screen
 }
 
 let lostAt = null;

@@ -76,7 +76,7 @@ test('every screen opens; the back button shows on screens opened from a tab', a
   await openApp(page, context, server);
   const screens = [
     ['bugun', '.tg-fleet .tg-figure', false],
-    ['xarita', '.leaflet-marker-pane .vm', false],
+    ['xarita', '.leaflet-marker-pane .vm:visible', false],
     ['darvoza', '.tg-ev', false],
     ['darvoza?tab=hovli', '.tg-h', false],
     ['hisobot', '.tg-tiles .tg-tile', false],
@@ -109,20 +109,34 @@ test('the map: status filter and search narrow the trucks; a tap opens the card'
   await page.evaluate(() => { location.hash = '#/xarita'; });
   const markers = page.locator('.leaflet-marker-pane .vm');
   await expect(markers).toHaveCount(FLEET.total);
-  await page.locator('.tg-chip[data-s="offline"]').click();
-  const offline = Number(await page.locator('.tg-chip[data-s="offline"] b').textContent());
+  // Nothing lies over the map but the bar at the bottom: the filter and the list are in it, and a filter that is on shows.
+  await expect(page.locator('.tg-chip').first()).not.toBeInViewport();
+  await page.locator('[data-drawer-toggle]').click();
+  const chip = page.locator('[data-chips] .tg-chip[data-s="offline"]');
+  await chip.click();
+  const offline = Number(await chip.locator('b').textContent());
   await expect(markers).toHaveCount(offline);
-  await page.locator('.tg-chip[data-s="offline"]').click(); // again: all of them
+  await expect(page.locator('.tg-drawer-list .tg-veh')).toHaveCount(offline);
+  await page.locator('[data-drawer-toggle]').click();
+  await page.locator('.tg-chip.on-map').click(); // off: all of them
+  await expect(page.locator('.tg-chip.on-map')).toHaveCount(0);
   await expect(markers).toHaveCount(FLEET.total);
-  // The list: a bar under the map; a row shows that truck on the map.
+  // A row of the list shows that truck on the map.
   await page.locator('[data-drawer-toggle]').click();
   await expect(page.locator('.tg-drawer-list .tg-veh')).toHaveCount(FLEET.total);
   await page.locator('.tg-drawer-list .tg-veh', { hasText: '85 159 YAA' }).click();
   await expect(page.locator('.tg-sheet .plate')).toHaveText('85 159 YAA');
-  // A search with one answer goes straight to it.
+  await expect(page.locator('.vm.selected .vm-label')).toHaveText('85 159 YAA');
+  await page.locator('.tg-sheet [data-close]').click();
+  // A search has the whole screen while typing; Enter opens the first one found.
+  await page.locator('.tg-search input').click();
+  await expect(page.locator('.tg-drawer')).toHaveClass(/typing/);
   await page.fill('.tg-search input', '85 450');
-  await expect(markers).toHaveCount(1);
-  await expect(page.locator('.tg-sheet')).toBeVisible();
+  await expect(page.locator('.tg-drawer-list .tg-veh')).toHaveCount(1);
+  await page.press('.tg-search input', 'Enter');
+  await expect(page.locator('.tg-drawer')).not.toHaveClass(/open/);
+  await expect(page.locator('.tg-search input')).toHaveValue('');
+  await expect(markers, 'the search looks, it does not hide the others').toHaveCount(FLEET.total);
   await expect(page.locator('.tg-sheet .plate')).toHaveText('85 450 KBA');
   // "Yo'l": Telegram's own dialog asks which maps app; cancelling opens nothing.
   await page.locator('.tg-sheet [data-nav]').click();
@@ -165,8 +179,10 @@ test('alerts: acknowledged from the app, the site sees it', async ({ page, conte
   const title = `Uzoq to'xtash: sinov ${uid()}`;
   const id = alert(server, { type: 'long_stop', severity: 'info', vehicleId: FLEET.parked, title, key: `e2e-tg-${uid()}` });
   await openApp(page, context, server, { role: 'dispatcher' });
-  await expect(page.locator('#alertCount')).not.toHaveText('0');
-  await page.evaluate(() => { location.hash = '#/ogohlantirish'; });
+  // The first page has no list of them: one bell with how many are open.
+  await expect(page.locator('.tg-bell .badge')).toHaveText(String((await owner.get('/api/alerts?count=1')).data.count));
+  await expect(page.locator('#main .tg-alert')).toHaveCount(0);
+  await page.locator('.tg-bell').click();
   const row = page.locator(`.tg-alert[data-id="${id}"]`);
   await expect(row).toContainText(title);
   await row.locator('[data-ack]').click();
@@ -194,9 +210,9 @@ test('alerts: all seen at once with Telegram\'s own button, gone when there is n
   await page.evaluate(() => window.__tgMain());
   await expect(page.locator('#main')).toContainText("Ochiq ogohlantirish yo'q");
   expect(await page.evaluate(() => window.__tg.main)).toBe(null);
-  await expect(page.locator('#alertCount')).toBeHidden();
   await page.evaluate(() => { location.hash = '#/bugun'; });
-  await expect(page.locator('.tg-fine')).toContainText("ogohlantirish yo'q");
+  await expect(page.locator('.tg-bell')).toBeVisible();
+  await expect(page.locator('.tg-bell .badge')).toHaveCount(0);
 });
 
 test('opening: one request brings the login and the first screen; files are kept for good; no map library yet', async ({ page, context, server }) => {
@@ -231,15 +247,9 @@ test('the home screen icon is offered from the third opening, once', async ({ pa
   await expect(page.locator('.tg-offer')).toHaveCount(0);
 });
 
-test('the look: trucks as pictures, plates as plates, exits by the hour', async ({ page, context, server, owner }) => {
+test('the look: trucks as pictures, plates as plates', async ({ page, context, server }) => {
   await openApp(page, context, server);
-  const t = (await owner.get('/api/today')).data;
-  expect(t.outByHour.reduce((a, n) => a + n, 0)).toBe(t.tripsOut);
   await expect(page.locator('.tg-hero .art')).toBeVisible();
-  if (t.outByHour.length > 7 && t.tripsOut) { // the chart needs a few hours of the day
-    await page.locator('.tg-col').last().click();
-    await expect(page.locator('[data-said]')).toContainText('ta chiqdi');
-  }
   await page.evaluate(() => { location.hash = '#/darvoza'; });
   await expect(page.locator('.tg-ev .plate.uz').first()).toBeVisible();
   await expect(page.locator('.tg-ev .art').first()).toBeVisible();

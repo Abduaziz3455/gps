@@ -63,6 +63,67 @@ test('map: tap a truck in the list; the card opens, closes, and its actions work
   await expect(page.locator('#drawer')).toBeHidden();
 });
 
+test('Bugun on a phone, as in the mini app: the fleet, five numbers, and the bell for the alerts', async ({ page, signIn, server }) => {
+  const { alert } = require('../support/seed');
+  const id = alert(server);
+  await signIn('dispatcher', 'bugun');
+  await expect(page.locator('#tdTiles .tile:visible .tile-sub')).toHaveText(['Hozir hovlida', 'Bugungi reys', 'Mashina ishladi', 'Yurgan masofa', "Yoqilg'i sarfi"]);
+  for (const gone of ['.today-alerts', '.today-where']) await expect(page.locator(gone)).toBeHidden();
+  await expect(page.locator('#bellCount')).toBeVisible();
+  server.run('DELETE FROM alerts WHERE id = ?', id);
+});
+
+test('map on a phone: every truck is there or counted, nothing covers a name, a tap on a count zooms in', async ({ page, signIn, owner }) => {
+  await page.route('**/api/stream', (r) => r.abort()); // hold still while counting
+  test.info().annotations.push({ type: 'allow-errors' });
+  const { yard } = (await owner.get('/api/me')).data;
+  const near = [];
+  for (const [i, [a, b]] of [[0.006, 0], [0.012, 0], [0.009, 0.006], [-0.006, 0.004]].entries()) {
+    near.push((await owner.post('/api/places', { name: `Yaqin joy ${i}`, lat: yard.lat + a, lng: yard.lng + b })).data.id);
+  }
+  try {
+    await signIn('owner', 'xarita');
+    await expect(page.locator('.leaflet-marker-pane .vm')).toHaveCount(FLEET.total);
+    await page.waitForTimeout(600);
+    const read = () => page.evaluate(() => {
+      const seen = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+      const box = (e) => { const r = e.getBoundingClientRect(); return { t: e.textContent.trim(), l: r.left, r: r.right, top: r.top, b: r.bottom }; };
+      const hit = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 1.5 && Math.min(a.b, b.b) - Math.max(a.top, b.top) > 1.5;
+      const names = [...document.querySelectorAll('.spot-label')].filter(seen).map(box);
+      const trucks = [...document.querySelectorAll('.vm')].filter(seen);
+      const bodies = trucks.map((e) => box(e.querySelector('.vm-body')));
+      const count = (sel) => [...document.querySelectorAll(sel)].filter(seen).reduce((n, e) => n + Number(e.textContent), 0);
+      return {
+        trucks: trucks.length + count('.vm-more') + count('.spot-n'),
+        names: names.length,
+        covered: names.flatMap((a, i) => [...names.slice(i + 1), ...bodies].filter((b) => hit(a, b)).map((b) => `${a.t} / ${b.t}`)),
+      };
+    });
+    const zoom = async (dir) => { await page.evaluate((d) => document.querySelector(`.leaflet-control-zoom-${d}`).click(), dir); await page.waitForTimeout(500); };
+    await zoom('out');
+    const names = [];
+    for (let i = 0; i < 6; i++) {
+      await expect.poll(async () => (await read()).covered, { message: `zoom step ${i}` }).toEqual([]); // once the zoom has ended
+      const r = await read();
+      expect(r.trucks, `zoom step ${i}: every truck`).toBe(FLEET.total);
+      names.push(r.names);
+      await zoom('in');
+    }
+    expect(Math.max(...names), 'names come as the map is zoomed in').toBeGreaterThan(names[0]);
+    // Back to all of them; the yard's count comes apart when it is tapped.
+    await page.locator('#fitBtn').tap();
+    await page.waitForTimeout(600);
+    const open = page.locator('.spot.is-open .spot-label').first();
+    if (await open.count()) {
+      const scale = () => page.evaluate(() => Math.max(...[...document.querySelectorAll('path.yard-area')].map((e) => e.getBoundingClientRect().width)));
+      const before = await scale();
+      await open.tap();
+      await expect.poll(scale).toBeGreaterThan(before);
+      await expect(page.locator('#drawer')).toBeHidden();
+    }
+  } finally { for (const id of near) await owner.del(`/api/places/${id}`); }
+});
+
 for (const [what, hash, prepare] of [
   ['a status filter', 'xarita', async (page) => { await page.locator('.fchip[data-f=offline]').tap(); }],
   ['an empty alerts list', 'ogohlantirish', async (page) => { await expect(page.locator('#alList .al-empty')).toBeVisible(); }],

@@ -75,14 +75,14 @@ test('a Telegram outage loses nothing: queued, then delivered in order, once', a
   const s = await boot(tg);
   try {
     tg.down = true;
-    const id = liveEvent(s, { plate: '85902ZZA', vehicleId: FLEET.fuel2 });
+    const id = liveEvent(s, { plate: '01Z904ZA', vehicleId: null, status: 'outside', by: null }); // no simulated truck: one already in the yard gets no message
     await expect.poll(() => s.get("SELECT COUNT(*) n FROM outbox WHERE status = 'pending' AND ref = ?", id).n, { timeout: 60_000 }).toBe(2);
     await expect.poll(() => s.get('SELECT MAX(attempts) a FROM outbox WHERE ref = ?', id).a, { timeout: 60_000 }).toBeGreaterThanOrEqual(1);
     tg.down = false;
     // Back-off is 30 s after the first failure.
-    await expect.poll(() => tg.alerts().filter((a) => /85 902 ZZA/.test(a.caption)).length, { timeout: 90_000 }).toBe(2);
+    await expect.poll(() => tg.alerts().filter((a) => /01 Z 904 ZA/.test(a.caption)).length, { timeout: 90_000 }).toBe(2);
     await sleep(3000);
-    expect(tg.alerts().filter((a) => /85 902 ZZA/.test(a.caption)).length).toBe(2);
+    expect(tg.alerts().filter((a) => /01 Z 904 ZA/.test(a.caption)).length).toBe(2);
     expect(s.get("SELECT COUNT(*) n FROM outbox WHERE status = 'pending' AND ref = ?", id).n).toBe(0);
   } finally { await s.destroy(); }
 });

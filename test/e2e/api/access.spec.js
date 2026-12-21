@@ -10,7 +10,7 @@ const V = FLEET.fuel;
 // [method, route as written in api.js, concrete path, access]
 const ROUTES = [
   ['GET', '/api/vehicles', '/api/vehicles', 'user'],
-  ['GET', '/api/trails', '/api/trails', 'user'],
+  ['GET', '/api/vehicles/:id/way', '/api/vehicles/1/way', 'user'],
   ['GET', '/api/tiles/:z/:x/:y', '/api/tiles/1/0/0', 'user'],
   ['GET', '/api/basemap/:v/:z/:x/:y', '/api/basemap/v1/1/0/0', 'user'],
   ['PATCH', '/api/vehicles/:id', `/api/vehicles/${V}`, 'owner'],

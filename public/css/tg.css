@@ -48,7 +48,6 @@ body.tg { overflow: hidden; font-size: 16px; background: var(--bg); color: var(-
 .tg-tabs a { position: relative; display: grid; justify-items: center; gap: 2px; padding: 7px 0 6px; color: var(--text-3); font-size: 11px; font-weight: 500; }
 .tg-tabs a .i { width: 24px; height: 24px; }
 .tg-tabs a[aria-current="page"] { color: var(--accent); }
-.tg-tabs .badge { position: absolute; top: 3px; left: calc(50% + 6px); }
 /* a map group member: the map alone, no tabs (src/telegram/mapgroups.js) */
 .tg-viewer .tg-tabs { display: none; }
 .tg-viewer .tg-main { padding-bottom: max(env(safe-area-inset-bottom), var(--tg-safe-area-inset-bottom, 0px)); }
@@ -148,30 +147,34 @@ a.tg-row:active, a.tg-line:active, button.tg-line:active, a.tg-figure:active { b
 .tg-main.page-xarita { overflow: hidden; }
 .tg-main.page-xarita .tg-page { height: 100%; max-width: none; padding: 0; display: block; position: relative; }
 .tg-main.page-xarita .tg-page:empty { display: grid; }
-.tg-mapbar { position: absolute; z-index: 1001; top: 10px; left: 10px; right: 10px; display: flex; gap: 8px; }
-.tg-mapbar .icon-btn { flex: none; width: 44px; height: 44px; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
-.tg-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; border-radius: 12px; background: var(--surface); color: var(--text-3); box-shadow: var(--shadow); }
+.tg-maptop { position: absolute; z-index: 999; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between; pointer-events: none; }
+.tg-maptop button { pointer-events: auto; }
+.tg-round { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--surface); color: var(--text-2); box-shadow: var(--shadow); cursor: pointer; }
+.tg-round[hidden] { display: none; }
+.tg-round .i { width: 20px; height: 20px; }
+.tg-fit { position: absolute; z-index: 999; right: 12px; bottom: 80px; }
+.tg-chip.on-map { height: 40px; padding: 0 12px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+.tg-chip.on-map .i { width: 15px; height: 15px; margin-left: 2px; color: var(--text-3); }
+.tg-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; border-radius: 14px; background: var(--surface-2); color: var(--text-3); }
 .tg-search input { flex: 1; min-width: 0; border: 0; background: transparent; outline: 0; font-size: 16px; color: var(--text); }
 .tg-search:focus-within { box-shadow: 0 0 0 2px var(--accent-2); }
-.page-xarita .tg-chips { position: absolute; z-index: 1001; top: 62px; left: 0; right: 0; margin: 0; padding: 0 10px 6px; pointer-events: none; }
-.page-xarita .tg-chips { gap: 4px; }
-.page-xarita .tg-chip { height: 34px; padding: 0 8px; gap: 4px; pointer-events: auto; box-shadow: var(--shadow); font-size: 13px; }
 .tg-mapwrap { position: absolute; inset: 0; }
-.tg-map { position: absolute; inset: 0 0 52px; }
+.tg-map { position: absolute; inset: 0 0 48px; } /* the bar's round corners lie on it */
+.tg-map .leaflet-bottom { bottom: 20px; }
 .tg .vm-label { font-family: inherit; }
 .tg .leaflet-control-attribution { font-size: 10px; }
-.tg .leaflet-top { top: 100px; }
 @media (pointer: coarse) { .tg .leaflet-control-zoom { display: none; } } /* fingers zoom by themselves */
 
 /* the truck list: a bar under the map that opens over its lower half */
-.tg-drawer { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1000; display: flex; flex-direction: column; height: 52px; overflow: hidden;
+.tg-drawer { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1000; display: flex; flex-direction: column; height: 66px; overflow: hidden;
   background: var(--surface); border-radius: 14px 14px 0 0; box-shadow: 0 -2px 14px rgba(0, 0, 0, .12); transition: height .22s ease; }
 .tg-drawer.open { height: 62%; }
+.tg-drawer.open.typing { height: 100%; }
 .tg-drawer.behind { visibility: hidden; }
-.tg-drawer-head { flex: none; position: relative; height: 52px; width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 12px 0;
-  border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; }
-.tg-drawer-head b { font-weight: 600; }
-.tg-grip { position: absolute; top: 6px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--border-strong); }
+.tg-drawer-head { flex: none; position: relative; height: 66px; display: flex; align-items: center; gap: 4px; padding: 10px 4px 0 12px; }
+.tg-drawer-head button { flex: none; display: flex; align-items: center; gap: 9px; height: 48px; padding: 0 14px; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.tg-drawer-head b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.tg-grip { position: absolute; top: 5px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--border-strong); }
 .tg-chev { width: 8px; height: 8px; border-left: 2px solid var(--text-3); border-top: 2px solid var(--text-3); transform: rotate(45deg); margin-top: 4px; transition: transform .22s; }
 .tg-drawer.open .tg-chev { transform: rotate(225deg); margin-top: -4px; }
 .tg-drawer-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-radius: 0; border-top: 1px solid var(--border); }
@@ -180,11 +183,13 @@ a.tg-row:active, a.tg-line:active, button.tg-line:active, a.tg-figure:active { b
 .tg-sheet .tg-actions { margin-top: 4px; }
 @media (min-width: 720px) { /* Telegram Desktop: the list beside the map, always open */
   .tg-map { inset: 0 0 0 340px; }
-  .tg-mapbar { left: 350px; right: auto; width: 320px; }
-  .page-xarita .tg-chips { left: 340px; }
+  .tg-map .leaflet-bottom { bottom: 0; }
+  .tg-maptop { left: 350px; }
+  .tg-fit { bottom: 24px; }
   .tg-drawer, .tg-drawer.open { top: 0; right: auto; width: 340px; height: auto; border-radius: 0; border-right: 1px solid var(--border); box-shadow: none; }
   .tg-drawer.behind { visibility: visible; }
-  .tg-drawer-head { display: none; }
+  .tg-grip, .tg-drawer-head button { display: none; }
+  .tg-drawer-head { padding-right: 12px; }
   .tg-drawer-list { border-top: 0; }
   .tg-sheet { left: 348px; right: auto; width: 380px; }
 }
@@ -233,8 +238,8 @@ a.tg-row:active, a.tg-line:active, button.tg-line:active, a.tg-figure:active { b
 .tg-ev .tg-way:not(.mini) { width: 38px; height: 38px; margin: 0 7px; }
 
 /* the fleet */
-.tg-fleet { display: block; overflow: hidden; border-radius: 22px; background: var(--surface); box-shadow: var(--card); }
-.tg-hero { position: relative; display: flex; align-items: flex-end; justify-content: space-between; min-height: 148px; padding: 18px; overflow: hidden; color: #fff; background: linear-gradient(135deg, var(--brand-1), var(--brand-2)); }
+.tg-fleet { position: relative; display: block; overflow: hidden; border-radius: 22px; background: var(--surface); box-shadow: var(--card); }
+.tg-hero { position: relative; display: flex; align-items: flex-end; justify-content: space-between; min-height: 168px; padding: 18px; overflow: hidden; color: #fff; background: linear-gradient(135deg, var(--brand-1), var(--brand-2)); }
 .tg-hero-text { position: relative; z-index: 1; display: grid; align-self: center; line-height: 1.25; font-size: 16px; font-weight: 600; }
 .tg-hero-text b { font-size: 54px; line-height: 1; font-weight: 800; letter-spacing: -.02em; }
 .tg-hero-text small { font-size: 14px; font-weight: 400; color: #cfe0f7; }
@@ -243,7 +248,11 @@ a.tg-row:active, a.tg-line:active, button.tg-line:active, a.tg-figure:active { b
 .tg-road::after { content: ""; position: absolute; left: 12%; right: -40px; bottom: 8px; height: 3px; background: repeating-linear-gradient(90deg, rgba(255, 255, 255, .45) 0 18px, transparent 18px 40px); }
 .tg-road.go::after { animation: tg-road 1.6s linear infinite; }
 @keyframes tg-road { to { transform: translateX(-40px); } }
-.art.hero { position: absolute; right: 14px; bottom: 19px; width: 168px; --art: #ffb627; --art-dark: #0a2650; --art-light: #dbe8fa; --art-body: #fff; --art-glass: #16457f; }
+.art.on-road { position: absolute; right: 14px; bottom: 19px; width: 150px; --art: #ffb627; --art-dark: #0a2650; --art-light: #dbe8fa; --art-body: #fff; --art-glass: #16457f; }
+.tg-bell { position: absolute; top: 12px; right: 12px; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: #fff; background: rgba(255, 255, 255, .16); }
+.tg-bell:active { background: rgba(255, 255, 255, .3); }
+.tg-bell .i { width: 23px; height: 23px; }
+.tg-bell .badge { position: absolute; top: -2px; right: -3px; box-shadow: 0 0 0 2px var(--brand-2); }
 .tg-split { display: flex; gap: 2px; height: 8px; margin: 16px 16px 0; }
 .tg-split i { min-width: 8px; border-radius: 4px; background: var(--st-offline); }
 .tg-split .moving { background: var(--st-moving); } .tg-split .idle { background: var(--st-idle); } .tg-split .stopped { background: var(--st-stopped); }
@@ -256,28 +265,15 @@ a.tg-row:active, a.tg-line:active, button.tg-line:active, a.tg-figure:active { b
 .tg-alert { border-radius: 18px; background: var(--surface); box-shadow: var(--card); }
 .tg-alert.bad { background: color-mix(in srgb, var(--t-red) 7%, var(--surface)); }
 .tg-ack { width: 40px; height: 40px; margin-right: 4px; background: var(--accent-soft); }
-.tg-fine { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 18px; background: var(--surface); box-shadow: var(--card); color: var(--text); font-weight: 600; }
 
 /* figures as tiles */
 .tg-tiles { display: flex; flex-wrap: wrap; gap: 10px; }
 .tg-tile { flex: 1 1 30%; display: grid; align-content: start; gap: 2px; min-width: 0; padding: 12px; border-radius: 18px; background: var(--surface); box-shadow: var(--card); color: var(--text); }
 .tg-tile b { margin-top: 8px; font-size: 21px; font-weight: 700; line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tg-tile b small { font-size: 14px; font-weight: 500; color: var(--text-3); }
-.tg-tile > span:last-child { font-size: 13px; line-height: 1.3; color: var(--text-3); }
+.tg-tile > span:last-child { font-size: 12.5px; letter-spacing: -.01em; line-height: 1.3; color: var(--text-3); }
 a.tg-tile, .tg-hero, .tg-shot { transition: transform .12s ease; }
 a.tg-tile:active, .tg-shot:active { transform: scale(.97); }
-
-/* exits and returns, and the exits by the hour */
-.tg-moves { gap: 16px; padding: 14px; }
-.tg-moves-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.tg-moves-nums > div { display: flex; align-items: center; gap: 10px; }
-.tg-moves-nums > div > span:last-child { display: grid; font-size: 13px; line-height: 1.3; color: var(--text-3); }
-.tg-moves-nums b { font-size: 26px; font-weight: 700; line-height: 1.1; color: var(--text); }
-.tg-cols-plot { display: flex; height: 72px; border-bottom: 1px solid var(--border-strong); touch-action: pan-y; }
-.tg-col { flex: 1; display: flex; align-items: flex-end; justify-content: center; }
-.tg-col i { width: calc(100% - 4px); max-width: 24px; border-radius: 4px 4px 0 0; background: var(--bar); }
-.tg-cols-plot:has(.on) .tg-col:not(.on) i { opacity: .45; }
-.tg-cols-axis { display: flex; justify-content: space-between; gap: 8px; padding-top: 6px; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 
 /* a photo with its plate on it */
 .tg-shot, .tg-photo { position: relative; display: block; overflow: hidden; border-radius: 22px; background: var(--surface-3); box-shadow: var(--card); }
@@ -313,7 +309,10 @@ a.tg-tile:active, .tg-shot:active { transform: scale(.97); }
 .tg-nums > span { display: inline-flex; align-items: center; gap: 5px; padding: 6px 10px; border-radius: 12px; background: var(--surface-2); font-size: 14px; }
 .tg-nums .i { width: 16px; height: 16px; color: var(--accent); }
 .tg-sheet { border-radius: 22px; }
+.tg-from { display: flex; gap: 6px; font-size: 14.5px; color: var(--text-2); }
+.tg-from .i { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--st-moving); }
 .tg-drawer { border-radius: 22px 22px 0 0; }
+@media (min-width: 720px) { .tg-drawer { border-radius: 0; } }
 .tg-drawer-list { box-shadow: none; border-radius: 0; }
 
 /* choices, tabs, the rest */
@@ -323,8 +322,9 @@ a.tg-tile:active, .tg-shot:active { transform: scale(.97); }
 .tg-chip { font-weight: 500; box-shadow: var(--card); }
 .tg-chip .i { width: 16px; height: 16px; }
 .tg-chips { padding-bottom: 8px; padding-top: 4px; margin-top: -10px; margin-bottom: -14px; }
-.page-xarita .tg-chips { padding-top: 0; margin: 0; }
-.page-xarita .tg-chip { font-weight: 400; padding: 0 7px; letter-spacing: -.01em; }
+.tg-drawer .tg-chips { flex: none; gap: 5px; margin: 0; padding: 6px 12px 10px; }
+.tg-drawer .tg-chip { height: 36px; padding: 0 9px; font-size: 13px; background: var(--surface-2); box-shadow: none; }
+.tg-drawer .tg-chip[aria-pressed="true"] { background: var(--accent-2); }
 .tg-tabs { border-top: 0; box-shadow: 0 -4px 18px rgba(20, 40, 70, .08); position: relative; z-index: 2; }
 .tg-tabs a { gap: 3px; padding: 7px 0 7px; font-weight: 600; }
 .tg-tabs a .i { box-sizing: content-box; padding: 4px 18px; border-radius: 16px; transition: background .15s; }
@@ -336,5 +336,5 @@ a.tg-tile:active, .tg-shot:active { transform: scale(.97); }
 .tg-offer button:first-child { display: flex; align-items: center; gap: 10px; }
 .tg-offer, .tg-screen-card input[name] { border-radius: 14px; }
 .tg-screen-card .brand-mark { width: 88px; height: 88px; border-radius: 22px; box-shadow: 0 10px 28px rgba(15, 58, 120, .3); margin-bottom: 6px; }
-@media (max-width: 350px) { .tg-tile { padding: 10px; } .tg-tile b { font-size: 18px; } .tg-fleet .tg-figure { padding: 4px 4px; } .art.hero { width: 136px; } }
+@media (max-width: 350px) { .tg-tile { padding: 10px; } .tg-tile b { font-size: 18px; } .tg-fleet .tg-figure { padding: 4px 4px; } .art.on-road { width: 124px; } }
 @media (prefers-reduced-motion: reduce) { .tg-road.go::after { animation: none; } a.tg-tile, .tg-shot { transition: none; } }

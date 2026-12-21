@@ -174,7 +174,7 @@ from the user menu. Each page keeps its own address, and what is chosen on it (d
 
 | Page | Dispatcher | Owner | What it shows |
 |---|:-:|:-:|---|
-| **Bugun** (the first page) | ✓ | ✓ | How the day goes: the fleet by status, what needs attention, reys, exits, km and fuel so far, who is out, who stands in which yard, exits hour by hour |
+| **Bugun** (the first page) | ✓ | ✓ | How the day goes: the fleet by status, what needs attention, trucks in the yards, reys, trucks at work, km and fuel so far, who is out, who stands in which yard |
 | **Xarita** (live map) | ✓ | ✓ | All vehicles live, over the map a list of those at work and those in the yards, with status filters; a truck's card (speed, where, since when, signal age, today's reys / km); follow mode; today's track; the road the pressed truck just drove; the yards on the map |
 | **Darvoza** (gate & yard) | ✓ | ✓ | A day's exits and returns at both yards, from GPS (`/api/passes`), with the photo when a camera saw it; vehicles that aren't ours and plates not read, from the cameras; who is inside now and for how long; filters; photo viewer; correcting a wrong truck |
 | **Ogohlantirishlar** (alerts) | ✓ | ✓ | Rule hits (section 7) by kind: a truck with several is one line that opens. One, a truck's, a kind's or all are marked as seen |
@@ -198,7 +198,7 @@ Redesigned in December 2026 to match the mini app (section 7c), light and dark t
 - **The day strip and the day in words** come from the same parts (`day.js`), worked out from positions, or for older days
   from GoGPS's report, so the two always agree.
 - **Darvoza works without the cameras.** Since the fleet moved to Hovli-2, the gate cameras see almost none of it, so our
-  trucks' passes come from the trip record; its counts are the same as Bugun's.
+  trucks' passes come from the trip record.
 - **On a phone** a table row becomes one line with the figure that matters (`.as-rows` with an `.m-only` cell), or a card
   with labels (`.stack`); nothing scrolls sideways.
 
@@ -215,7 +215,15 @@ Checked on 3 Nov 2026 against `getlastdata` for all 20 vehicles:
 
 Rule: no record for `OFFLINE_MINUTES` (30) → no signal, whatever the state; otherwise GoGPS's state decides
 (it reported state 2 at 9 km/h, so speed does not override it); speed is used only when a row has no state
-(> 5 km/h moving, > 0 idling, else parked). Inside the yard circle, or in a place marked as a yard (section 6a), the
+(> 5 km/h moving, > 0 idling, else parked).
+
+**A traffic light is not a stop.** What people see (map, lists, counts, *who is where* in Telegram) turns to *To'xtagan* or
+*Salt* only after the truck has stood on the road for `STOP_CONFIRM_MINUTES` (4). Measured on 14 days of our trucks, 7–21 Dec
+2026: 8,587 stops away from the yards and places; 87% were over within 1 minute, 96% within 3, 97% within 4. In a yard a stop shows at
+once, and so does a stop within 100 m of where the truck last stood (creeping in a queue). `poller.live` keeps both:
+`status`, GoGPS's own, for everything that is stored, counted or alerted, and `shown` for people.
+
+Inside the yard circle, or in a place marked as a yard (section 6a), the
 card also says *Hovlida* (in the yard).
 
 ## 6. Analytics (owner)
@@ -587,6 +595,12 @@ whatever our header says. Leaflet and the other tabs' files load after the first
 250 ms per round trip: first opening 3.1 s before, about 1.1 s after; later ones 2.1 s and 1.1 s. A screen opened again draws its
 last answer at once and then asks for news (`keep`/`last` in `parts.js`).
 
+**The first screen** (Bugun) has no list of alerts: a bell with how many are open. After the fleet come how many trucks are in the
+yards now, the reys done so far and how many trucks have worked (a reys or 5 km), then the road and the fuel. Exits and returns
+are not counted here (the owner, 21 Dec 2026: no use to them); the passes are on Darvoza. The site shows the same five;
+on a phone nothing more, on wider screens also who is out (as many as
+reach the end of the card beside it, the rest on a press) and who stands in which yard.
+
 **Looks like Telegram.** No header of our own. The colours are Telegram's (`--tg-theme-*`, `css/tg.css`); status colours
 stay the site's. Telegram's own back button, big bottom button (all alerts seen), dialogs (which maps app, confirm),
 "Settings" in its ⋮ menu (account, full site, unlink), vibration, and the home screen icon, offered once from the third
@@ -618,9 +632,18 @@ borders. The data is OpenStreetMap's, free and without a key; nothing is asked o
   the phone's own font, so there are no font files. The districts' names are in that file: the data has none.
 - **By night** the map steps back: zoomed out only the big roads show, dimly, and they brighten close up. The trucks, the
   yards and the places are what is lit (since 21 Dec 2026: with the same detail as by day, trucks and places got lost in it).
-- **The road just driven:** press a moving or idling truck and a green line behind it shows its last 10 minutes (`Trail` in
-  `public/js/map.js`), so which road it is on shows without zooming in. `GET /api/trails` gives the start, the live stream
-  the rest. No line across 4 minutes or more without a signal, and none until a truck is pressed (since 21 Dec 2026).
+- **The way of a pressed truck** (since 21 Dec 2026): a green line from where it last really stood to where it is, a ring at
+  the start, the whole of it in view, and on its card "TBB Hovli-2'dan 15:37 da chiqqan". For a truck that stands, the way
+  that brought it there. `GET /api/vehicles/:id/way` (`src/way.js`) gives the start, the live stream the rest (`Trail` in
+  `public/js/map.js`). Really stood is 4 minutes or longer in one go, the same rule as the status (section 5): a traffic
+  light is a part of the way. Moving about inside one named place is still one stop. Dotted where there was no signal for 4
+  minutes and 300 m or more. At most 24 hours back; a map group member sees today's only. No line until a truck is pressed.
+  Checked on 5 days of the real fleet (1,186 moments): a way is 13 km and 34 minutes (medians), 4 in 5 start at a named place.
+- **On a phone** (`public/js/calm.js`: the mini app, and the site's live map up to 699 px; since 21 Dec 2026) the map shows
+  what matters at its zoom. A truck is a round mark with its number ("870"). Trucks standing in a yard or at a named place
+  are a count by its name ("TBB Hovli-2 8") until the circle is 80 px or more in radius; trucks on top of each other are one with
+  "+1". A tap on either zooms in until they come apart. A place with no truck is a dot, named from zoom 13. Names cover neither
+  each other nor a truck. In the mini app the search, the status filter and the list are one bar at the bottom.
 - **Size:** MapLibre is 415 KB compressed, once per phone; the mini app fetches it after its first screen. A view is 50-450 KB
   the first time and nothing after.
 - **Without it:** no file, no WebGL 2 on a real graphics chip, or MapLibre not loading: the map shows OpenStreetMap's
@@ -648,9 +671,7 @@ timed out behind them, for minutes after the tile requests had stopped. Three th
   resolver (about 560 ms). The app has no Tailscale names to resolve; if one is ever added, this has to change.
 
 **The look.** `js/art.js` (the site uses it too) draws the trucks (one picture for each kind, coloured by status through `--art`) and number
-plates as SVG and CSS in the page itself, so they cost no request and follow the theme. `parts.js` has the icon patches,
-the figure tiles and the columns by hour (`outByHour` in `/api/today`: the same exits as `tripsOut`). The bar on a
-truck's page is its day from the track; more than 10 minutes without a point is left empty, not counted as driving.
+plates as SVG and CSS in the page itself, so they cost no request and follow the theme. The bar on a truck's page is its day from the track; more than 10 minutes without a point is left empty, not counted as driving.
 
 ## 8. Security
 

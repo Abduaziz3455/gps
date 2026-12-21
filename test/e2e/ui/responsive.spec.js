@@ -85,10 +85,10 @@ for (const [name, width, height] of SCREENS) test.describe(name, () => {
   test(`${name} (${width}x${height}): map labels don't sit on each other`, async ({ page, signIn }) => {
     await page.setViewportSize({ width, height });
     await signIn('owner');
-    await expect(page.locator('.leaflet-marker-pane .vm').first()).toBeVisible();
+    await expect(page.locator('.leaflet-marker-pane .vm:visible').first()).toBeVisible();
     await page.waitForTimeout(500);
     const hits = await page.evaluate(() => {
-      const boxes = [...document.querySelectorAll('.vm-label, .yard-label')].filter((e) => getComputedStyle(e).display !== 'none')
+      const boxes = [...document.querySelectorAll('.vm-label, .yard-label, .spot-label')].filter((e) => getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden' && e.getClientRects().length)
         .map((e) => ({ t: e.textContent.trim(), r: e.getBoundingClientRect() }));
       const out = [];
       for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
@@ -168,10 +168,10 @@ test('the yard can be found at any zoom', async ({ page, signIn }) => {
 test('phone: the yard\'s name is not hidden behind the map buttons', async ({ page, signIn }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn('owner');
-  await expect(page.locator('.yard-label')).toBeVisible();
+  await expect(page.locator('.spot.is-yard .spot-label').first()).toBeVisible();
   await page.waitForTimeout(400);
   const hit = await page.evaluate(() => {
-    const y = document.querySelector('.yard-label').getBoundingClientRect();
+    const y = document.querySelector('.spot.is-yard .spot-label').getBoundingClientRect();
     return [...document.querySelectorAll('.map-tools .btn, .leaflet-control-zoom')].map((e) => e.getBoundingClientRect())
       .some((b) => y.left < b.right && b.left < y.right && y.top < b.bottom && b.top < y.bottom);
   });

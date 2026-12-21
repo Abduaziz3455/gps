@@ -4,6 +4,7 @@ import { get, state } from './api.js';
 import { esc, icon } from './ui.js';
 import { closePanelOf, placePanel } from './places.js';
 import { addBasemap, canDraw } from './basemap.js';
+import { CalmMap, truckNumber } from './calm.js';
 
 // Where our own map (basemap.js) can't be had: OpenStreetMap's ready-made pictures in both themes; the dark theme darkens
 // them with a CSS filter (.map-dark), since the free dark tile services now require API keys.
@@ -229,9 +230,9 @@ function addBackground(map) {
 
 /**
  * Map with a theme-following background and the yard circle. Returns {map, destroy}. editPlaces: false shows places
- * read-only; zoomAt: the corner of the + and − buttons.
+ * read-only; zoomAt: the corner of the + and − buttons; calm: the map for a small screen (calm.js).
  */
-export function createMap(node, { center, zoom = 12, editPlaces = true, zoomAt = 'topleft' } = {}) {
+export function createMap(node, { center, zoom = 12, editPlaces = true, zoomAt = 'topleft', calm = false } = {}) {
   const yard = state.me?.yard;
   const map = L.map(node, { zoomControl: zoomAt === 'topleft', attributionControl: true, preferCanvas: false, maxZoom: MAX_ZOOM })
     .setView(center || (yard ? [yard.lat, yard.lng] : [41.31, 69.28]), zoom);
@@ -239,8 +240,8 @@ export function createMap(node, { center, zoom = 12, editPlaces = true, zoomAt =
   if (zoomAt !== 'topleft') L.control.zoom({ position: zoomAt }).addTo(map);
   const setDark = addBackground(map);
   const themed = () => setDark(isDark());
-  const yardMark = yard ? drawYard(map, yard) : null;
-  const offPlaces = drawPlaces(map, node.parentElement, editPlaces, yardMark);
+  if (calm) map.calm = new CalmMap(map, node.parentElement, editPlaces);
+  const offPlaces = calm ? () => map.calm.destroy() : drawPlaces(map, node.parentElement, editPlaces, yard ? drawYard(map, yard) : null);
   const setZoom = () => node.classList.toggle('map-near', map.getZoom() >= NEAR_ZOOM);
   map.on('zoomend', setZoom);
   setZoom();
@@ -270,13 +271,14 @@ const TYPE_PATHS = {
   other: '<path d="M3 6h11v10H3zM14 9h4l3 3v4h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>',
 };
 
-function markerHtml(v, selected) {
+function markerHtml(v, selected, calm) {
   const svg = TYPE_PATHS[v.type] || TYPE_PATHS.other;
+  const number = calm && truckNumber(v.label);
   return `<div class="vm ${esc(v.status)}${selected ? ' selected' : ''}" title="${esc(v.label)}">
     <div class="vm-pulse"></div>
     <div class="vm-arrow" style="transform:rotate(${Math.round(v.course || 0)}deg)"></div>
-    <div class="vm-body"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${svg}</svg></div>
-    <div class="vm-label">${esc(v.label)}</div></div>`;
+    <div class="vm-body">${number ? `<b>${number}</b>` : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${svg}</svg>`}</div>
+    <div class="vm-label">${esc(v.label)}</div>${calm ? '<span class="vm-more" hidden></span>' : ''}</div>`;
 }
 
 const BODY_R = { moving: 18, idle: 16, stopped: 11, offline: 10 }; // radius of each marker in .vm-body, px
@@ -287,14 +289,20 @@ function circleHits(c, r, box) {
   return dx * dx + dy * dy < r * r;
 }
 
-const TRAIL_MS = 10 * 60e3; // as in src/api.js
-const TRAIL_GAP_MS = 4 * 60e3; // no signal this long: the truck's way in between is not known, so no line
+const GAP_MS = 4 * 60e3; // no signal this long, and this far on: the truck's way in between is not known
+const GAP_M = 300;
 
-/** The road the chosen truck has just driven, as a line behind it while it works: which street it is on shows without zooming in. */
+/**
+ * The way of the chosen truck: from where it last really stood (4 minutes or longer, src/way.js) to where it is, as a line
+ * behind it, with a ring at the start. For a truck that stands, the way that brought it there.
+ * `onWay(first)`: the way is known now; first: for the truck just chosen.
+ */
 class Trail {
-  constructor(map) {
+  constructor(map, onWay) {
     this.map = map;
+    this.onWay = onWay;
     this.id = null;
+    this.from = null; // {t, lat, lng, name}
     this.points = []; // [t, lat, lng], oldest first
     map.createPane('trails'); // over the areas, under the names and the trucks (app.css)
     this.line = L.layerGroup().addTo(map);
@@ -306,23 +314,26 @@ class Trail {
   choose(id) {
     if (id === this.id) return;
     this.id = id;
+    this.from = null;
     this.points = [];
+    this.going = null;
     this.line.clearLayers();
-    this.load();
+    this.load(true);
   }
 
-  async load() {
+  async load(first = false) {
     const id = this.id;
     if (id == null) return;
     this.loadedAt = Date.now();
-    let all;
-    try { all = await get('/api/trails'); } catch { return; } // extra: the map works without it
+    let way;
+    try { way = await get(`/api/vehicles/${id}/way`); } catch { if (!first) return; way = { from: null, points: [] }; } // extra: the map works without it
     if (this.id !== id || !this.map.getPane('trails')?.isConnected) return; // another truck, or left meanwhile
-    const pts = all[id] || [];
-    const newest = pts.at(-1)?.[0] ?? 0;
-    this.points = [...pts, ...this.points.filter((p) => p[0] > newest)];
+    const newest = way.points.at(-1)?.[0] ?? 0;
+    this.from = way.from;
+    this.points = [...way.points, ...this.points.filter((p) => p[0] > newest)];
     const v = state.vehicles.get(id);
     if (this.shown && v) this.show(v);
+    this.onWay?.(first);
   }
 
   /** Where the chosen truck is now; null while it is not on the map. */
@@ -330,33 +341,61 @@ class Trail {
     this.shown = !!v;
     this.line.clearLayers();
     if (!v) return;
-    if (v.status !== 'moving' && v.status !== 'idle') { this.points = []; return; }
-    const t = v.recordTime || Date.now();
-    if (!this.points.length || t > this.points.at(-1)[0]) this.points.push([t, v.lat, v.lng]);
-    this.points = this.points.filter((p) => p[0] >= Date.now() - TRAIL_MS);
-    const parts = [];
-    this.points.forEach((p, i) => {
-      if (!i || p[0] - this.points[i - 1][0] > TRAIL_GAP_MS) parts.push([]);
+    const going = v.status === 'moving';
+    if (this.going != null && going !== this.going) this.load(); // it stands, or set off again: it may come from somewhere else now
+    this.going = going;
+    const now = [v.recordTime || Date.now(), v.lat, v.lng];
+    if (going && now[0] > (this.points.at(-1)?.[0] ?? 0)) this.points.push(now);
+    if (this.points.length < 2) return;
+    const parts = [[]], gaps = [];
+    [...this.points, now].forEach((p, i, all) => {
+      const last = all[i - 1];
+      if (last && p[0] - last[0] > GAP_MS && this.map.distance([last[1], last[2]], [p[1], p[2]]) > GAP_M) {
+        gaps.push([[last[1], last[2]], [p[1], p[2]]]);
+        parts.push([]);
+      }
       parts.at(-1).push([p[1], p[2]]);
     });
-    for (const className of ['trail-edge', 'trail']) L.polyline(parts, { pane: 'trails', className, interactive: false, smoothFactor: 0.5 }).addTo(this.line);
+    const draw = (lines, className) => L.polyline(lines, { pane: 'trails', className, interactive: false, smoothFactor: 0.5 }).addTo(this.line);
+    draw(parts, 'trail-edge');
+    draw(parts, 'trail');
+    if (gaps.length) draw(gaps, 'trail-gap');
+    if (this.from) {
+      L.marker([this.from.lat, this.from.lng], { interactive: false, keyboard: false, zIndexOffset: 900, // over the trucks parked there
+        icon: L.divIcon({ className: '', iconSize: [0, 0], html: '<div class="way-from"></div>' }) }).addTo(this.line);
+    }
+  }
+
+  /** The whole way, for a view of it; empty when there is none. */
+  get all() {
+    const v = state.vehicles.get(this.id);
+    return this.points.length > 1 && v?.lat != null ? [...this.points.map((p) => [p[1], p[2]]), [v.lat, v.lng]] : [];
   }
 }
 
 /**
- * Keeps one marker per vehicle in sync with state.vehicles. `trail`: the chosen one with the road it has just driven.
+ * Keeps one marker per vehicle in sync with state.vehicles. `trail`: the chosen one with the way
+ * it has come (`way`: from where, and all of it); `onWay(first)`: that is known now.
  * `covered`: how much of the map lies under something else, {left, right, bottom} in px; views are made for the rest.
  */
 export class VehicleLayer {
-  constructor(map, { onClick, filter = () => true, trail = false, covered = null } = {}) {
+  constructor(map, { onClick, filter = () => true, trail = false, onWay = null, covered = null } = {}) {
     this.map = map;
     this.onClick = onClick;
     this.filter = filter;
     this.covered = covered;
     this.markers = new Map();
     this.selected = null;
-    this.trail = trail ? new Trail(map) : null;
-    map.on('zoomend', () => this.declutter());
+    this.trail = trail ? new Trail(map, (first) => { this.arrange(); onWay?.(first); }) : null;
+    if (!map.calm) map.on('zoomend', () => this.declutter());
+  }
+
+  /** The chosen truck's way: {from, all}. */
+  get way() { return this.trail; }
+
+  /** What shows where at this zoom: on a small screen the whole map (calm.js), else the plates. */
+  arrange() {
+    if (this.map.calm) this.map.calm.arrange(this); else this.declutter();
   }
 
   sync(ids = null) {
@@ -369,18 +408,22 @@ export class VehicleLayer {
       if (v.id === this.selected) this.trail?.show(v);
       const key = `${v.status}|${Math.round(v.course / 10)}|${v.label}|${v.type}|${this.selected === v.id}`;
       if (!m) {
-        m = L.marker([v.lat, v.lng], { icon: L.divIcon({ className: '', html: markerHtml(v, this.selected === v.id), iconSize: [40, 40], iconAnchor: [20, 20] }), zIndexOffset: markerZ(v, this.selected === v.id), keyboard: false });
-        m.on('click', () => this.onClick?.(v.id));
+        m = L.marker([v.lat, v.lng], { icon: this._icon(v), zIndexOffset: markerZ(v, this.selected === v.id), keyboard: false });
+        m.on('click', () => { if (!this.map.calm?.open(v.id)) this.onClick?.(v.id); });
         m._key = key;
         m.addTo(this.map);
         this.markers.set(v.id, m);
       } else {
         animateTo(m, v.lat, v.lng);
-        if (m._key !== key) { m.setIcon(L.divIcon({ className: '', html: markerHtml(v, this.selected === v.id), iconSize: [40, 40], iconAnchor: [20, 20] })); m._key = key; }
+        if (m._key !== key) { m.setIcon(this._icon(v)); m._key = key; }
         m.setZIndexOffset(markerZ(v, this.selected === v.id));
       }
     }
-    this.declutter();
+    this.arrange();
+  }
+
+  _icon(v) {
+    return L.divIcon({ className: '', html: markerHtml(v, this.selected === v.id, !!this.map.calm), iconSize: [40, 40], iconAnchor: [20, 20] });
   }
 
   /**

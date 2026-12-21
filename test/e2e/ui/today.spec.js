@@ -6,14 +6,14 @@ const { ACCOUNTS } = require('../support/server');
 
 test('it is what opens after the login, for a dispatcher too, and it does not load the map', async ({ page, server }) => {
   const maps = [];
-  page.on('request', (r) => { if (/maplibre|\/api\/(tiles|basemap|trails)/.test(r.url())) maps.push(r.url()); });
+  page.on('request', (r) => { if (/maplibre|\/api\/(tiles|basemap)/.test(r.url())) maps.push(r.url()); });
   await page.goto(server.url);
   await page.fill('[name=username]', ACCOUNTS.dispatcher.username);
   await page.fill('[name=password]', ACCOUNTS.dispatcher.password);
   await page.click('#loginForm button');
   await expect(page.locator('#pageTitle')).toHaveText(/^Bugun, \d+-[a-z]+$/);
   await expect(page.locator('#nav a[aria-current=page]')).toHaveText('Bugun');
-  await expect(page.locator('#tdTiles .tile')).toHaveCount(5);
+  await expect(page.locator('#tdTiles .tile:visible')).toHaveCount(5);
   expect(maps).toEqual([]);
 });
 
@@ -21,15 +21,19 @@ test('the numbers agree: the fleet by status, and everyone is either in a yard o
   await page.route('**/api/stream', (r) => r.abort()); // hold still while counting
   test.info().annotations.push({ type: 'allow-errors' });
   await signIn('dispatcher', 'bugun');
-  await expect(page.locator('#tdTiles .tile')).toHaveCount(5);
+  await expect(page.locator('#tdTiles .tile:visible')).toHaveCount(5);
   const figures = (await page.locator('.figure b').allTextContents()).map(Number);
   expect(figures.reduce((a, b) => a + b, 0)).toBe(FLEET.total);
   await expect(page.locator('.hero-text b')).toHaveText(String(figures[0]));
-  const today = (await owner.get('/api/today')).data;
-  expect((await page.locator('#tdTiles .tile-value').allTextContents()).slice(0, 2)).toEqual([String(today.tripsOut), String(today.tripsIn)]);
+  await expect(page.locator('#tdTiles .tile-sub')).toHaveText(['Hozir hovlida', 'Bugungi reys', 'Mashina ishladi', 'Yurgan masofa', "Yoqilg'i sarfi"]);
+  const inYards = String((await owner.get('/api/yard')).data.fleet);
+  await expect(page.locator('#tdTiles .tile-value').first()).toHaveText(inYards);
+  await expect(page.locator('#tdYardN'), 'the card and the tile say the same').toHaveText(inYards === '0' ? '' : inYards);
   const plates = [...await page.locator('#tdAway .plate').allTextContents(), ...await page.locator('.yard-truck .plate').allTextContents()];
   expect(new Set(plates).size, 'nobody twice').toBe(plates.length);
-  expect(plates.length).toBeGreaterThanOrEqual(FLEET.total);
+  // A truck with no signal, last seen in a yard: nobody knows, so it is in neither list.
+  const unknown = (await owner.get('/api/vehicles')).data.filter((v) => v.status === 'offline' && v.yard).length;
+  expect(plates.length).toBeGreaterThanOrEqual(FLEET.total - unknown);
 });
 
 test('a status opens those trucks; a truck opens its own page', async ({ page, signIn }) => {
@@ -54,4 +58,28 @@ test('an open alert is there with its own words, and one tap marks it seen', asy
   await row.locator('[data-ack]').click();
   await expect(row).toHaveCount(0);
   expect((await owner.get('/api/alerts?state=open&limit=500')).data.some((a) => a.id === id)).toBe(false);
+});
+
+test('the trucks outside: as many as fit beside the yards, all of them on a press', async ({ page, signIn }) => {
+  await page.route('**/api/stream', (r) => r.abort());
+  test.info().annotations.push({ type: 'allow-errors' });
+  await page.route(/\/api\/vehicles$/, async (r) => { // everyone on the road
+    const res = await r.fetch();
+    await r.fulfill({ response: res, json: (await res.json()).map((v) => ({ ...v, yard: null, inYard: false, status: 'moving', speed: 40 })) });
+  });
+  await signIn('dispatcher', 'bugun');
+  const rows = page.locator('#tdAway .truck-row');
+  const more = page.locator('#tdMore');
+  await expect(more).toHaveText(/^Yana \d+ ta/);
+  const all = Number(await page.locator('#tdAwayN').textContent());
+  const shown = await rows.filter({ visible: true }).count();
+  expect(shown).toBeGreaterThanOrEqual(4);
+  await expect(more).toHaveText(`Yana ${all - shown} ta`);
+  const bottoms = await page.locator('.today-where > .card').evaluateAll((cards) => cards.map((c) => Math.round(c.getBoundingClientRect().bottom)));
+  expect(bottoms[0], 'both cards end on one line').toBe(bottoms[1]);
+  await more.click();
+  await expect(rows.filter({ visible: true })).toHaveCount(all);
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await more.click();
+  await expect(rows.filter({ visible: true })).toHaveCount(shown);
 });
