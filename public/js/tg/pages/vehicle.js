@@ -4,7 +4,7 @@ import { get, qs, state } from '../../api.js';
 import { html, icon, setHtml, num, hm, dur, today, addDays, debounce, toastError } from '../../ui.js';
 import { createMap, VehicleLayer } from '../../map.js';
 import { loadLeaflet } from '../leaflet.js';
-import { eventRow, truckHead, seg, wireSeg, timeRange, figures, patch, empty, keep, last } from '../parts.js';
+import { eventRow, shortAddress, truckHead, seg, wireSeg, timeRange, figures, patch, empty, keep, last } from '../parts.js';
 import * as tg from '../telegram.js';
 
 const DAY = 864e5, GAP = 10 * 60e3;
@@ -104,7 +104,7 @@ export default {
       fitted = day;
 
       const tripRow = (t) => {
-        const to = t.destination ? t.destination.name || t.destination.address || '' : '';
+        const to = t.destination ? t.destination.name || shortAddress(t.destination.address || '') || 'Nomsiz joy' : '';
         return html`<div class="tg-trip">${patch('pin', t.state === 'open' ? 'blue' : 'green')}
           <span class="tg-row-main"><span>${to || html`<span class="muted">${t.near ? 'zavod yonida' : 'manzil aniqlanmadi'}</span>`}</span>
             <span class="small muted">${t.startT ? hm(t.startT) : '?'}–${t.endT ? hm(t.endT) : t.state === 'open' ? html`<span class="pill info">yo'lda</span>` : '?'}${[t.km != null && `${num(t.km, 1)} km`, t.durationS && dur(t.durationS), t.fuelUsed != null && `${num(t.fuelUsed)} L`].filter(Boolean).map((x) => ` · ${x}`)}</span></span>

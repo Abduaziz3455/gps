@@ -129,7 +129,7 @@ test('blocked while the app is open: back to the login form within seconds', asy
 });
 
 test.describe('navigation', () => {
-  const MENU = ['Bugun', 'Xarita', 'Darvoza', 'Transport', 'Hisobot'];
+  const MENU = ['Bugun', 'Xarita', 'Reyslar', 'Transport', 'Hisobot'];
   const navLabels = (page) => page.locator('#nav a span:not(.i):not(.badge)');
   const reportTabs = (page) => page.locator('#main .tabs a');
 
@@ -143,7 +143,7 @@ test.describe('navigation', () => {
     await expect(navLabels(page)).toHaveText(MENU);
     await page.click('#nav a[data-path=hisobot]');
     await expect(page).toHaveURL(/#\/hisobot/);
-    await expect(reportTabs(page)).toHaveText(['Mashinalar', 'Reyslar', 'Joylar']);
+    await expect(reportTabs(page)).toHaveText(['Mashinalar', 'Joylar']);
   });
 
   test('owner: Hisobot opens on the overview; the tabs walk through the section', async ({ page, signIn }) => {
@@ -151,8 +151,8 @@ test.describe('navigation', () => {
     await page.click('#nav a[data-path=hisobot]');
     await expect(page).toHaveURL(/#\/tahlil/);
     await expect(page.locator('#anKpis .tile').first()).toBeVisible();
-    await expect(reportTabs(page)).toHaveText(['Umumiy', 'Mashinalar', 'Reyslar', 'Joylar']);
-    for (const [label, path, ready] of [['Mashinalar', 'hisobot', '#repTable table'], ['Reyslar', 'reyslar', '#trTable'], ['Joylar', 'joylar', '#plTable'], ['Umumiy', 'tahlil', '#anKpis .tile']]) {
+    await expect(reportTabs(page)).toHaveText(['Umumiy', 'Mashinalar', 'Joylar']);
+    for (const [label, path, ready] of [['Mashinalar', 'hisobot', '#repTable table'], ['Joylar', 'joylar', '#plTable'], ['Umumiy', 'tahlil', '#anKpis .tile']]) {
       await reportTabs(page).filter({ hasText: label }).click();
       await expect(page).toHaveURL(new RegExp(`#/${path}`));
       await expect(page.locator(ready).first()).toBeVisible();
@@ -163,7 +163,19 @@ test.describe('navigation', () => {
     }
   });
 
-  for (const [path, title, ready] of [['ogohlantirish', 'Ogohlantirishlar', '#alKinds .chip'], ['sozlamalar', 'Sozlamalar', '#setPanel h3'], ['tahlil', 'Hisobotlar', '#anKpis .tile'], ['joylar', 'Hisobotlar', '#plTable'], ['hisobot', 'Hisobotlar', '#repTable table']]) {
+  test('Darvoza is a tab of Reyslar, for both roles; its old address keeps working', async ({ page, signIn }) => {
+    await signIn('dispatcher');
+    await page.click('#nav a[data-path=reyslar]');
+    await expect(page.locator('#trTable')).toBeVisible();
+    await expect(reportTabs(page)).toHaveText(['Reyslar', 'Darvoza']);
+    await reportTabs(page).filter({ hasText: 'Darvoza' }).click();
+    await expect(page).toHaveURL(/#\/darvoza/);
+    await expect(page.locator('#feed')).toBeVisible();
+    await expect(page.locator('#nav a[aria-current=page]')).toHaveText('Reyslar');
+    await expect(page.locator('#main .tabs a[aria-current=page]')).toHaveText('Darvoza');
+  });
+
+  for (const [path, title, ready] of [['darvoza', 'Reyslar', '#feed'], ['ogohlantirish', 'Ogohlantirishlar', '#alKinds .chip'], ['sozlamalar', 'Sozlamalar', '#setPanel h3'], ['tahlil', 'Hisobotlar', '#anKpis .tile'], ['joylar', 'Hisobotlar', '#plTable'], ['hisobot', 'Hisobotlar', '#repTable table']]) {
     test(`an old address still works: #/${path}`, async ({ page, signIn }) => {
       await signIn('owner', path);
       await expect(page.locator('#pageTitle')).toHaveText(title);
@@ -188,7 +200,7 @@ test.describe('navigation', () => {
     expect(calls).toEqual([]);
   });
 
-  for (const [path, title, url = path] of [['xarita', 'Jonli xarita'], ['darvoza', 'Darvoza va hovli'], ['transport', 'Transport'], ['hisobot', 'Hisobotlar', 'tahlil']]) {
+  for (const [path, title, url = path] of [['xarita', 'Jonli xarita'], ['reyslar', 'Reyslar'], ['transport', 'Transport'], ['hisobot', 'Hisobotlar', 'tahlil']]) {
     test(`clicking ${path}: right heading, tab title and highlighted link`, async ({ page, signIn }) => {
       await signIn('owner', path === 'xarita' ? 'hisobot' : 'xarita');
       await page.click(`#nav a[data-path=${path}]`);
@@ -208,16 +220,16 @@ test.describe('navigation', () => {
 
   test('browser back and forward walk through pages', async ({ page, signIn }) => {
     await signIn('owner', 'xarita');
-    await page.click('#nav a[data-path=darvoza]');
-    await expect(page.locator('#pageTitle')).toHaveText('Darvoza va hovli');
+    await page.click('#nav a[data-path=reyslar]');
+    await expect(page.locator('#pageTitle')).toHaveText('Reyslar');
     await page.click('#nav a[data-path=hisobot]');
     await expect(page.locator('#pageTitle')).toHaveText('Hisobotlar');
     await page.goBack();
-    await expect(page.locator('#pageTitle')).toHaveText('Darvoza va hovli');
+    await expect(page.locator('#pageTitle')).toHaveText('Reyslar');
     await page.goBack();
     await expect(page.locator('#pageTitle')).toHaveText('Jonli xarita');
     await page.goForward();
-    await expect(page.locator('#pageTitle')).toHaveText('Darvoza va hovli');
+    await expect(page.locator('#pageTitle')).toHaveText('Reyslar');
   });
 
   test('going around all pages quickly: no error from pages being torn down', async ({ page, signIn }) => {
@@ -357,7 +369,7 @@ test('switching page while the last one still loads: the page you asked for stay
   await page.waitForTimeout(2500); // the slow page has finished by now
   await expect(page.locator('#gChips .chip').first()).toBeVisible();
   await expect(page.locator('.live')).toHaveCount(0);
-  await expect(page.locator('#pageTitle')).toHaveText('Darvoza va hovli');
+  await expect(page.locator('#pageTitle')).toHaveText('Reyslar');
 });
 
 test.describe('stored text is shown as text, never run', () => {

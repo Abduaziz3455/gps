@@ -121,7 +121,9 @@ recordings at once. Each event's state is in `gate_events.top_view`, so a restar
 | `src/cameras/*` | NVR client (digest auth), plate rules, in/out tracker (ports of the notifier) |
 | `src/gate.js` | Camera pipeline: captures → decisions → gate events → GPS resolution → photos → notifications |
 | `src/analytics.js` | Daily per-vehicle totals (rollups) and every analytics query |
-| `src/places.js` | Named places on the map and the visits (reys) to them (section 6a) |
+| `src/places.js` | Named places on the map and the visits to them (section 6a) |
+| `src/reys.js` | What counts as a reys, for every page and report (section 6b) |
+| `src/stopfinder.js` | Stops out of position samples |
 | `src/trips.js` | The trip record: passes into trips, km, stops, destination (section 6b) |
 | `src/platelinks.js` | The owner's decisions about plates no vehicle has, with the evidence for them (section 6c) |
 | `src/rules.js` | Alert rules (section 7) |
@@ -168,22 +170,22 @@ first start. Analytics pages read only from SQLite, so they are instant and don'
 
 Two roles. The owner sees everything the dispatcher sees.
 
-The menu has five items: Bugun, Xarita, Darvoza, Transport and Hisobot. Umumiy (`#/tahlil`), Mashinalar (`#/hisobot`),
-Reyslar and Joylar are tabs of Hisobot. Alerts open from the bell at the top, which shows the open count, and settings
+The menu has five items: Bugun, Xarita, Reyslar, Transport and Hisobot. Darvoza (`#/darvoza`) is a tab of Reyslar: both
+are the trip record. Umumiy (`#/tahlil`), Mashinalar (`#/hisobot`) and Joylar are tabs of Hisobot. Alerts open from the bell at the top, which shows the open count, and settings
 from the user menu. Each page keeps its own address, and what is chosen on it (day, filter, truck) is in the address too.
 
 | Page | Dispatcher | Owner | What it shows |
 |---|:-:|:-:|---|
 | **Bugun** (the first page) | ✓ | ✓ | How the day goes: the fleet by status, what needs attention, trucks in the yards, reys, trucks at work, km and fuel so far, who is out, who stands in which yard |
 | **Xarita** (live map) | ✓ | ✓ | All vehicles live, over the map a list of those at work and those in the yards, with status filters; a truck's card (speed, where, since when, signal age, today's reys / km); follow mode; today's track; the road the pressed truck just drove; the yards on the map |
-| **Darvoza** (gate & yard) | ✓ | ✓ | A day's exits and returns at both yards, from GPS (`/api/passes`), with the photo when a camera saw it; vehicles that aren't ours and plates not read, from the cameras; who is inside now and for how long; filters; photo viewer; correcting a wrong truck |
+| **Reyslar** | ✓ | ✓ | A row per reys and the trucks on their way (section 6b); those to a place with no name with its street and a button to name it; filters by truck and place, where trucks went most, CSV, print |
+| **Reyslar > Darvoza** (gate & yard) | ✓ | ✓ | A day's exits and returns at both yards, from GPS (`/api/passes`), with the photo when a camera saw it; vehicles that aren't ours and plates not read, from the cameras; who is inside now and for how long; filters; photo viewer; correcting a wrong truck |
 | **Ogohlantirishlar** (alerts) | ✓ | ✓ | Rule hits (section 7) by kind: a truck with several is one line that opens. One, a truck's, a kind's or all are marked as seen |
 | **Transport** | ✓ | ✓ | Every vehicle as a card with its picture, status, place and today's figures; status filters |
 | **A truck's page** (`#/transport/<id>`) | ✓ | ✓ | One day of one truck: the day as a coloured strip, the track with stops, the day in words (yards, road, stops, gate, fuel); reys or km over 14 days, L/100 km, days worked, places; the owner marks a stop as a place here |
 | **Hisobot > Umumiy** | — | ✓ | At a glance: reys, km, fuel and utilization against the period before, day by day, what needs attention (fuel drains, over-norm fuel, idle vehicles, outside vehicles), the ten trucks that worked most |
 | **Hisobot > Mashinalar** | ✓ | ✓ | Any range, a row per vehicle, totals, CSV, print |
-| **Hisobot > Reyslar** | ✓ | ✓ | A row per trip (section 6b), filters by truck and place, where trucks went most, CSV, print |
-| **Hisobot > Joylar** (places) | ✓ | ✓ | Reys to each named place for any range, which vehicles went, how long they stayed. The owner renames, resizes and deletes, and names suggested spots |
+| **Hisobot > Joylar** (places) | ✓ | ✓ | Visits to each named place for any range, which vehicles went, how long they stayed. The owner renames, resizes and deletes, and names suggested spots |
 | **Sozlamalar** (settings) | own notifications | ✓ | Users (create, reset password, disable, role), vehicles (type, plate), alert thresholds, yard, system health |
 
 ### How the pages look
@@ -232,7 +234,7 @@ Per day, per vehicle and for the fleet; ranges: today, yesterday, 7 / 30 days, t
 
 | Metric | Source | Why it matters |
 |---|---|---|
-| Reys = visits to named places (section 6a) | GPS positions | the plant's output: deliveries made |
+| Reys = trips from a yard to a site, named or not (section 6b) | GPS positions and the trip record | the plant's output: deliveries made |
 | Km driven, engine hours | GPS `mileageAndMotohours` | work done; maintenance planning |
 | Utilization | vehicles with ≥ 1 reys or ≥ 5 km / vehicles with signal | idle fleet = unused capital |
 | Idling share | `idlingTime / motohours` | fuel burned standing still |
@@ -264,25 +266,16 @@ opens that place instead.
 
 | Rule | Why |
 |---|---|
-| A visit (reys) is one stay in the circle with **≥ 5 min standing** | The same rule as the stop marks on the map. Driving through or a traffic light doesn't count |
+| A visit is one stay in the circle with **≥ 5 min standing** | The same rule as the stop marks on the map. Driving through or a traffic light doesn't count |
 | Inside again within 20 min: the same visit | GPS drift at the edge of the circle, a truck shuffling on site |
 | A longer gap: a new visit if the vehicle reported from elsewhere meanwhile; the same visit if it reported nothing | A quiet tracker is not a trip |
 | A visit belongs to the day it began | A stay over midnight is one trip |
 
-This counts arrivals at a place, from GPS, and **it is the reys count everywhere**: the Tahlil and Hisobot pages, the
-truck page, Bugun, the live map, the mini app and the Telegram reports (section 7b), leaving out places the
-owner marks "Reys hisoblanmaydi". Until 9 Dec 2026 the site counted max(exits, entries) from the gate cameras; they were
-down for weeks after the move to the home server (0 reys from 26 Nov while GPS had 20-40 a day), and the owner asked for
-the Telegram report's count on the site too. The cameras' exits and entries stay in `daily_stats` (`trips_out`,
-`trips_in`): a truck with no tracker has nothing else. Leaving and coming back (today's exits and returns on the Darvoza
-page and the mini app, a truck's first exit, turnaround) come from the trip record (section 6b), which sees both yards:
-the gate cameras saw no fleet pass at all on 8-10 Dec 2026 while the trip record had 19-44 trips a day. Trips that never
-got away from the plant or went from one yard to the other (`near`) are left out, as on the Reyslar tab. Reys are counted from `place_visits` when a page asks, not stored by
-the rollup: naming or resizing a place rebuilds its past visits, and past days are rolled up only once. So a place named
-today counts as reys at once on every page, back to the oldest stored position (positions are kept; real data: 36 days
-in 0.2 s), and a report asked for afterwards has it too (a daily report already sent stays as sent). A truck with no
-tracker (section 6c) still counts by the cameras, having nothing else. When the refresh finds a visit begun or gone, it
-sends `stats`, so open maps load today's reys again.
+This counts arrivals at a place, from GPS. The Joylar page shows them as visits; what makes a reys of a trip is in section
+6b. Until 9 Dec 2026 the site counted reys as max(exits, entries) from the gate cameras; they were down for weeks after the
+move to the home server. Then, until 25 Dec, a reys was a visit to a named place. The cameras' exits and entries stay in
+`daily_stats` (`trips_out`, `trips_in`): a truck with no tracker (section 6c) has nothing else and counts by them. When the
+refresh finds a visit begun or gone, it sends `stats`, so open maps load today's reys again.
 
 `place_visits` is worked out from `positions` by bounding box, one day of samples at a time, giving way to other
 requests in between. A new or resized place gets its whole history once; every 5 min the last 24 h are worked out again,
@@ -369,9 +362,25 @@ trips at once. Many trackers give only "Ташкент" as the address, so namin
 
 **Fuel** is asked once per finished trip, only for a truck whose sensor reported that day (14 of 60 vehicle-days when written).
 
-**The count differs from "Reys" on the other pages on purpose.** Since 9 Dec 2026 that one is visits to named places (section 6a): a dump truck going back and forth
-between the quarry and a site makes many reys and no trip from the yard (7 Dec 2026: 22 reys, 8 trips). The page says so. Before, it was max(exits, entries) from the
-cameras alone: on the real month 747 trips against 694, within 15% on 21 of the 22 days the cameras recorded much, and 33 trips against 0 on 4 Nov 2026. Of the 747, 493 have both ends; the rest are mostly history from before the poller, when an unread exit left no trace.
+**What a reys is** (`src/reys.js`, the owner's rule of 25 Dec 2026): **a trip out of a yard on which the truck stood at a site,
+named or not.** It is the one count everywhere: Bugun, the map, the truck page, Reyslar, Hisobot, the mini app and the Telegram
+reports (section 7b).
+
+| Rule | Why |
+|---|---|
+| Named: a visit to a place that counts (5 min standing, section 6a) | The owner said it is a site |
+| Not named: a stop of **15 min or more** elsewhere | 95% of real visits to named places stood 13 min or more, 90% 16; shorter stops are the road's |
+| Only to a place marked "Reys hisoblanmaydi", by the yard, yard to yard, or no stop: none | The methane station is no work |
+| Two sites on one trip: one reys, to where it stood longest | 1592 visits, 4 Nov - 24 Dec 2026: 65 were a second one on the same trip, mostly loading at one and unloading at the other |
+| It belongs to the day the truck left | As the trip record |
+| Still out, or GoGPS has not answered yet: stops are read from the positions | Today's count would lag by up to 15 min |
+
+Before, a reys was a visit to a named place, so work at a new site was missing until somebody named it: on 24 Dec 2026 the pages
+said 4 where 12 trips had gone to sites. Over 11-24 Dec it is 497 instead of 470, 45 of them to places with no name. It is worked
+out when a page asks and never stored (14 days in 20 ms, 53 days in 78), so naming a place, resizing it or changing its kind
+changes past days at once; a daily report already sent stays as sent. Only trips with a known point count: before 3 Nov 2026
+there are no positions. Reyslar lists the reys and the trucks on their way; "Reys emas" adds the trips that are none
+(`/api/trips?all=1`).
 
 **Which yard.** Since 21 Dec 2026 a trip also says which yard it left and which it reached (`start_yard`, `end_yard`: `main`, or `p<id>` of a place marked as
 a yard). `passes(day)` turns the trips into the Darvoza list: each exit with how long the truck had stood, each return with how long it was away, its km and
@@ -528,10 +537,10 @@ the recording playable in 2-minute steps. An exit whose truck hasn't moved 50 m 
 has goes out right away. Later than 6 min, the alert says it is late. After an outage, events up to `CAMERA_CATCHUP_HOURS` (6) old are still alerted, marked late.
 
 **Reports: km and fuel come from `daily_stats`**, the same numbers as the Hisobot page: `/bugun` refreshes today's first, `/oy`
-takes a second instead of minutes. **Their reys are visits to named places** (section 6a), not gate exits: after the move
+takes a second instead of minutes. **Their reys are the site's** (section 6b), not gate exits: after the move
 to the home server the NVR was unreachable for days and the cameras counted 0 trips while GPS had 81 place visits (2 Dec
 2026). A place can be marked **"Reys hisoblanmaydi"** in its form (`places.counts_trip` = 0): the second yard and the
-methane station were 62 of those 81 visits. Their visits are not counted, and not shown in the report either (the owner
+methane station were 62 of those 81 visits. Trips only there are not counted, and not shown in the report either (the owner
 asked, 9 Dec 2026).
 
 The report is kept short (the owner found a long one hard to read): a line of totals ("22 ta reys · 19 mashinadan 10
@@ -550,8 +559,8 @@ every truck is accounted for. With no reys at all the table is left out. Those G
 which keeps every record since 28 Oct 2026) go on their own "📵 Signal yo'q" line with the day they went silent: a dead
 tracker is not a parked truck. Before the first position, or on a day with none at all (the app down), they stay
 "Yurmadi". Fuel used is left out: 4 of 19 trucks have a sensor, and a truck idling at the yard showed 22 L "used" (7 Dec).
-Then stops of 5+ min elsewhere as "Nomsiz joylar", outside 500 m of the yard (its street, where trucks queue) and named
-places, counted in spots 300 m across (on 2 Dec mixers stood all over 350 × 200 m of one site). Vehicles link to the mini app, places to the site's
+Reys to places with no name are the last place column, "Nomsiz joy", and a line under the table with a link to the
+Reyslar page showing them alone, each with its street and a button to name it. Vehicles link to the mini app, places to the site's
 Joylar page for the report's days. The camera-vs-GPS warning goes to the admins as its own message, not into the report.
 
 Reports are sent as **rich messages** (Bot API 10.1, `sendRichMessage`: headings, tables, lists). Each is also written as
@@ -565,9 +574,9 @@ The daily report goes twice (`REPORT_TIME=07:00,20:00`, since 9 Dec 2026, the ow
 | 07:00 | **the day before, whole**, 00:00 to 00:00 (at 22:00 it missed the mixers' late deliveries: 2 reys after it on 7 Dec 2026) | the day's stored totals, rolled up after midnight |
 | 20:00 | **that day, 00:00 to 20:00**, "· 20:00 holatiga", also when sent later (the app was down at 20:00) | GoGPS, asked for those hours as the report is made (the stored totals go on growing); its stored km so far if GoGPS fails |
 
-A time before noon is the day before; after noon, the day to that time. Reys are visits begun in the period, unnamed
-stops too, and "Signal yo'q" means nothing heard in it. A truck that reached a site just before 20:00 and hasn't stood
-there 5 minutes yet is no visit at 20:00: it is in the next morning's report. The morning report is sent only until
+A time before noon is the day before; after noon, the day to that time. Reys are of trucks that left in the period
+and had reached a site by its end, and "Signal yo'q" means nothing heard in it. A truck that reached a site just before 20:00 and hasn't stood
+there 5 minutes yet (15 where there is no name) is no reys at 20:00: it is in the next morning's report. The morning report is sent only until
 noon, so an app started in the evening doesn't send a day the group already has; `/kecha` gives it any time. The
 month's report goes on the 1st with the morning one, whole, and the camera check for the admins with it too (once a
 day). Gate alerts are unchanged: photos with an HTML caption.

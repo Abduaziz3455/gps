@@ -4,6 +4,7 @@ import { get, post, state } from '../api.js';
 import { $, html, raw, setHtml, icon, num, when, today, dayLabel, debounce, toastError } from '../ui.js';
 import { art, patch, plate } from '../art.js';
 import { whereText } from '../places.js';
+import { latin } from '../latin.js';
 import { yardBoxes } from '../yard.js';
 import { SHORT, doneToday, speedText, statusCounts, statusText, byStatus, redraw } from '../fleet.js';
 
@@ -41,10 +42,10 @@ function fleet() {
 
 const alertRow = (a) => html`<div class="mini-alert ${a.severity}">
   ${patch(ALERT_ICON[a.type] || 'info', TONE[a.severity])}
-  <a class="mini-alert-main" href="#/ogohlantirish?id=${a.id}"><b>${a.title}</b><span>${a.body}</span></a>
+  <a class="mini-alert-main" href="#/ogohlantirish?id=${a.id}"><b>${a.title}</b><span>${latin(a.body)}</span></a>
   <span class="mini-alert-side"><time>${when(a.t)}</time><button class="round-btn" type="button" data-ack="${a.id}" title="Ko'rildi" aria-label="Ko'rildi: ${a.title}">${icon('check')}</button></span></div>`;
 
-const tile = (href, name, tone, label, value, unit = '') => html`<a class="tile" href="${href}">${patch(name, tone)}<span><b class="tile-value">${value}${unit ? html`<small>${unit}</small>` : ''}</b><span class="tile-sub">${label}</span></span></a>`;
+const tile = (href, name, tone, label, value, unit = '', note = '') => html`<a class="tile" href="${href}">${patch(name, tone)}<span><b class="tile-value">${value}${unit ? html`<small>${unit}</small>` : ''}</b><span class="tile-sub">${label}</span>${note ? html`<span class="tile-note">${note}</span>` : ''}</span></a>`;
 
 const truckRow = (v, side) => html`<a class="truck-row" href="#/transport/${v.id}">${art(v.type, v.status)}
   <span class="truck-row-main">${plate(v.label)}<span>${whereText(v) || "Joy noma'lum"}</span></span><span class="truck-row-side">${side}</span></a>`;
@@ -84,10 +85,10 @@ export default {
 
     const drawTiles = () => {
       if (!day) return;
-      const { trips, worked } = doneToday();
+      const { trips, unnamed, worked } = doneToday();
       redraw(at('tdTiles'), html`
         ${tile('#/darvoza', 'home', 'violet', 'Hozir hovlida', yard ? num(yard.fleet) : '—')}
-        ${tile('#/reyslar', 'pin', 'green', 'Bugungi reys', num(trips))}
+        ${tile(unnamed ? '#/reyslar?nomsiz=1' : '#/reyslar', 'pin', 'green', 'Bugungi reys', num(trips), '', unnamed ? `${unnamed} tasi nomsiz joyga` : '')}
         ${tile('#/transport', 'truck', 'blue', 'Mashina ishladi', num(worked))}
         ${tile('#/hisobot', 'route', 'blue', 'Yurgan masofa', num(day.km ?? 0), 'km')}
         ${tile('#/hisobot', 'fuel', 'amber', day.fuelTrucks ? `Yoqilg'i, ${day.fuelTrucks} ta mashina` : "Yoqilg'i sarfi", day.fuel == null ? '—' : num(day.fuel), day.fuel == null ? '' : 'L')}`);

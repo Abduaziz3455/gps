@@ -20,6 +20,7 @@
 const bus = require('./bus');
 const T = require('./time');
 const { vehicleLabel, vehicleType, prettyPlate, normalizeFuelEvent } = require('./gps/normalize');
+const { reysIn } = require('./reys');
 
 const COUNTED = "('confirmed','unconfirmed','history')"; // real passes (vetoed maneuvers and pending excluded)
 const TURNAROUND_MAX_MS = 12 * 3600e3;
@@ -50,12 +51,11 @@ const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
 const hours = (s) => (s == null ? null : r1(s / 3600));
 
 /**
- * `d`: daily_stats for [from, to] with each vehicle-day's GPS reys, for a query to start with. A day with reys but no
+ * `d`: daily_stats for [from, to] with each vehicle-day's reys (src/reys.js, handed in as JSON), for a query to start with. A day with reys but no
  * row there yet (a rollup still to come) is in it all the same, so the totals are always the Telegram report's. A truck
  * with no tracker (`camera_only`, section 6c of docs/ARCHITECTURE.md) has nothing but the cameras: max(exits, entries).
  */
-const DAYS = `WITH r AS (SELECT x.vehicle_id, date((x.enter_t + ?) / 1000, 'unixepoch') day, COUNT(*) reys FROM place_visits x
-    JOIN places p ON p.id = x.place_id AND p.counts_trip = 1 WHERE x.enter_t >= ? AND x.enter_t < ? GROUP BY 1, 2),
+const DAYS = `WITH r AS (SELECT value ->> '$[0]' vehicle_id, value ->> '$[1]' day, COUNT(*) reys FROM json_each(?) GROUP BY 1, 2),
   d AS (SELECT COALESCE(s.day, r.day) day, COALESCE(s.vehicle_id, r.vehicle_id) vehicle_id, COALESCE(s.km, 0) km,
     CASE WHEN s.always_on THEN NULL ELSE COALESCE(s.engine_s, 0) END engine_s,
     CASE WHEN s.always_on THEN NULL ELSE COALESCE(s.idle_s, 0) END idle_s, ${fromSensor('s.fuel_used')} fuel_used, COALESCE(s.refuel_l, 0) refuel_l,
@@ -322,10 +322,13 @@ class Analytics {
 
   /** The parameters of DAYS. */
   _days(from, to) {
-    return [this.cfg.tzOffsetMin * 60e3, T.dayStart(from), T.dayStart(to) + T.DAY, T.today(), from, to];
+    return [JSON.stringify(this.reysList(from, to).map((x) => [x.vehicleId, x.day])), T.today(), from, to];
   }
 
-  /** GPS reys of each vehicle over [from, to]: vehicle id -> count. */
+  /** Every reys of [from, to], with where it went (src/reys.js). */
+  reysList(from, to) { return reysIn(this.h, { from, to, yard: this.cfg.yard }); }
+
+  /** Reys of each vehicle over [from, to]: vehicle id -> count. */
   reys(from, to) {
     return new Map(this.h.all(`${DAYS} SELECT vehicle_id, SUM(reys) n FROM d GROUP BY vehicle_id`, ...this._days(from, to)).map((r) => [r.vehicle_id, r.n]));
   }

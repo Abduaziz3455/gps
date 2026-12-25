@@ -68,6 +68,7 @@ test('the trucks outside: as many as fit beside the yards, all of them on a pres
   await signIn('dispatcher', 'bugun');
   const rows = page.locator('#tdAway .truck-row');
   const more = page.locator('#tdMore');
+  await expect(page.locator('#tdYards .yard-truck').first()).toBeVisible(); // those in the yards leave the list when they are known
   await expect(more).toHaveText(/^Yana \d+ ta/);
   const all = Number(await page.locator('#tdAwayN').textContent());
   const shown = await rows.filter({ visible: true }).count();

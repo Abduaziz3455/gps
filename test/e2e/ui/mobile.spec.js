@@ -8,7 +8,7 @@ test('owner: the tab bar reaches the main sections', async ({ page, signIn }) =>
   await expect(page.locator('#tabbar')).toBeVisible();
   await expect(page.locator('.sidebar')).toBeHidden();
   await expect(page.locator('#tabbar a')).toHaveCount(5);
-  for (const [path, title] of [['darvoza', 'Darvoza va hovli'], ['transport', 'Transport'], ['hisobot', 'Hisobotlar'], ['xarita', 'Jonli xarita']]) {
+  for (const [path, title] of [['reyslar', 'Reyslar'], ['transport', 'Transport'], ['hisobot', 'Hisobotlar'], ['xarita', 'Jonli xarita']]) {
     await page.locator(`#tabbar a[data-path=${path}]`).tap();
     await expect(page.locator('#pageTitle')).toHaveText(title);
     await expect(page.locator(`#tabbar a[data-path=${path}]`)).toHaveAttribute('aria-current', 'page');
@@ -143,8 +143,8 @@ for (const [what, hash, prepare] of [
 test('map: the card leaves the tab bar usable', async ({ page, signIn }) => {
   await signIn('dispatcher', `xarita?v=${FLEET.fuel}`);
   await expect(page.locator('#drawer h2')).toBeVisible();
-  await page.locator('#tabbar a[data-path=darvoza]').tap();
-  await expect(page.locator('#pageTitle')).toHaveText('Darvoza va hovli');
+  await page.locator('#tabbar a[data-path=reyslar]').tap();
+  await expect(page.locator('#pageTitle')).toHaveText('Reyslar');
 });
 
 test('gate: tap an event; the detail opens and closes', async ({ page, signIn, server }) => {

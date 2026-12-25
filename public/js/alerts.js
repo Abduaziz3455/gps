@@ -3,6 +3,7 @@
 import { state } from './api.js';
 import { hm, dur, num, today, dayOf, addDays, dayLabel } from './ui.js';
 import { shortAddress } from './places.js';
+import { latin } from './latin.js';
 
 /** Icon, colour, name and why, in the order they matter. Speed is no longer raised; old ones stay readable. */
 export const KINDS = {
@@ -38,7 +39,7 @@ export const plain = (a) => !a.vehicleId || !KINDS[a.type] || a.type === 'speedi
 export const still = (a) => a.type === 'unknown_stop' && a.data?.since && !a.data.leftAt && !a.ackedAt;
 export const signalBack = (a) => { const v = state.vehicles.get(a.vehicleId); return a.type === 'no_signal' && !a.ackedAt && !!v?.inGps && v.status !== 'offline'; };
 
-export const line = (a) => (plain(a) ? [dayTime(a.t), a.body] : [dayTime(since(a)), where(a)]).filter(Boolean).join(', ');
+export const line = (a) => (plain(a) ? [dayTime(a.t), latin(a.body)] : [dayTime(since(a)), where(a)]).filter(Boolean).join(', ');
 
 /** One kind's alerts by truck, newest first: a list for each truck, and one for each that isn't about a truck. */
 export function byTruck(list) {

@@ -37,20 +37,33 @@ function stats(server, day, vehicleId, o = {}) {
 }
 
 /**
- * GPS reys: `n` visits of a vehicle to a place of the test's own, the first at `t`, an hour apart. Written straight to
- * the database, the place stays out of the app's list until places are loaded again, so the app's refresh, which only
- * works on the places it has loaded, never redoes these visits. `done()` takes them away.
+ * A trip out of the yard, straight into the trip record. The app works that record out from the passes and takes away
+ * what it can't find there, so these rows are marked (out_event -1) and kept from it. `done()` takes it away.
  */
-function reys(server, vehicleId, t, n = 1, { countsTrip = 1 } = {}) {
+function trip(server, vehicleId, from, to) {
+  server.run("CREATE TRIGGER IF NOT EXISTS e2e_keep BEFORE DELETE ON trips WHEN OLD.out_event = -1 BEGIN SELECT RAISE(IGNORE); END");
+  const id = Number(server.run('INSERT INTO trips (vehicle_id, day, start_t, end_t, out_event, fuel_checked) VALUES (?, ?, ?, ?, -1, 1)', vehicleId, tashkentDay(from), from, to).lastInsertRowid);
+  return { id, done() { server.run('UPDATE trips SET out_event = NULL WHERE id = ?', id); server.run('DELETE FROM trips WHERE id = ?', id); } };
+}
+
+/**
+ * Reys: `n` trips of a vehicle to a place of the test's own, there first at `t`, an hour apart. Written straight to
+ * the database, the place stays out of the app's list until places are loaded again, so the app's refresh, which only
+ * works on the places it has loaded, never redoes these visits. `back` false: no return seen, so they are in no turnaround. `done()` takes them away.
+ */
+function reys(server, vehicleId, t, n = 1, { countsTrip = 1, back = true } = {}) {
   const now = Date.now();
   const place = Number(server.run('INSERT INTO places (name, lat, lng, radius_m, counts_trip, created_at, updated_at) VALUES (?, 41.6, 69.6, 150, ?, ?, ?)',
     `E2E ${uid()}`, countsTrip, now, now).lastInsertRowid);
+  const trips = [];
   for (let i = 0; i < n; i++) {
+    trips.push(trip(server, vehicleId, t + i * 3600e3 - 30e3, back ? t + i * 3600e3 + 1200e3 : null));
     server.run('INSERT INTO place_visits (place_id, vehicle_id, enter_t, exit_t, stopped_s) VALUES (?, ?, ?, ?, 600)', place, vehicleId, t + i * 3600e3, t + i * 3600e3 + 900e3);
   }
   return {
     place,
     done() {
+      for (const x of trips) x.done();
       server.run('DELETE FROM place_visits WHERE place_id = ?', place);
       server.run('DELETE FROM places WHERE id = ?', place);
     },
@@ -98,4 +111,4 @@ function designAlerts(server) {
   alert(server, { type: 'speeding', severity: 'warning', vehicleId: FLEET.fuel, t: now - 86400e3 * 2, title: 'Tezlik oshirildi: 85 450 KBA', body: 'ko\'rib chiqilgan', ackedAt: now - 86400e3, ackedBy: 1 });
 }
 
-module.exports = { uid, alert, gateEvent, stats, reys, tripTruck, FLEET, tashkentDay, addDays, dayStart, designAlerts };
+module.exports = { uid, alert, gateEvent, stats, trip, reys, tripTruck, FLEET, tashkentDay, addDays, dayStart, designAlerts };

@@ -29,6 +29,7 @@ const bus = require('./bus');
 const T = require('./time');
 const { COUNTED } = require('./analytics');
 const { haversineM, vehicleLabel, vehicleType } = require('./gps/normalize');
+const { reysIn, OPEN_MAX_MS } = require('./reys');
 
 const MERGE_OUT_MS = 12 * 3600e3; // the longest a truck was seen standing after the exit camera, with margin
 const MERGE_IN_MS = 24 * 3600e3; // overnight in the queue
@@ -36,7 +37,6 @@ const JITTER_MS = 10 * 60e3; // out of the circle and back this fast, unseen by 
 const MIN_STOP_S = 5 * 60; // the rule of the stop marks on the map and of place visits
 const MERGE_STOP_KM = 0.3; // GoGPS splits one stop with moves of a few metres (real: 0.001 km, 1 s)
 const LONG_TRIP_MS = 24 * 3600e3;
-const OPEN_MAX_MS = 24 * 3600e3; // out longer than this with no return seen: "not recorded" rather than "on the road"
 const NEAR_YARD_M = 500; // a stop this close is the plant's own street (same as the reports' camera check)
 const YARD_PLACE_MARGIN_M = 100; // a stop this close to a yard place's circle is at that yard
 const PASSING_YARD_MS = 3 * 60e3; // real stays in the main yard took 5 min or more; 672 of 1652 took under 1 (driving through)
@@ -421,7 +421,8 @@ class Trips {
 
   // --- reading -----------------------------------------------------------------------------------
 
-  view(t, v, now = Date.now()) {
+  /** `reys`: what src/reys.js says of this trip, when it is one. */
+  view(t, v, { reys = null, now = Date.now() } = {}) {
     const stops = JSON.parse(t.stops || '[]').map((s) => {
       const place = s.lat != null ? this.places?.at(s.lat, s.lng) : null;
       return { startT: s.s, endT: s.e, seconds: Math.round((s.e - s.s) / 1000), address: s.a, lat: s.lat ?? null, lng: s.lng ?? null, atYard: !!s.y,
@@ -431,28 +432,37 @@ class Trips {
     const longest = (list) => list.reduce((a, b) => (b.seconds > (a?.seconds ?? -1) ? b : a), null);
     // Where it went: a place that is a reys before one that isn't (a mixer delivers, then waits hours at the filling station).
     const main = longest(away.filter((s) => s.place?.countsTrip)) || longest(away.filter((s) => s.place)) || longest(away);
+    const same = !reys || (main && (main.place?.id ?? null) === reys.placeId);
     const state = t.start_t == null ? 'no_exit' : t.end_t != null ? 'done' : now - t.start_t > OPEN_MAX_MS ? 'no_return' : 'open';
     return {
       id: t.id, vehicleId: t.vehicle_id, label: vehicleLabel(v), type: vehicleType(v), gpsName: v.name, day: t.day,
       startT: t.start_t, endT: t.end_t, startSrc: t.start_src, endSrc: t.end_src, state, near: !!t.near, betweenYards: t.near === 2,
+      counts: !!reys || (!!v.cameraOnly && !t.near), // a truck with no tracker: its passes are all there is
       durationS: t.start_t != null && t.end_t != null ? Math.round((t.end_t - t.start_t) / 1000) : null,
       km: r1(t.km), kmSrc: t.km_src, farM: t.far_m, fuelUsed: r1(t.fuel_used), refuelL: r1(t.refuel_l), drainL: r1(t.drain_l),
       outEventId: t.out_event, inEventId: t.in_event, stops,
-      destination: main ? { name: main.place?.name || null, placeId: main.place?.id ?? null, address: main.address, lat: main.lat, lng: main.lng, seconds: main.seconds } : null,
+      destination: !same ? { name: reys.name, placeId: reys.placeId, address: reys.address, lat: reys.lat, lng: reys.lng, seconds: reys.seconds } : main ? { name: main.place?.name || null, placeId: main.place?.id ?? null, address: main.address, lat: main.lat, lng: main.lng, seconds: main.seconds } : null,
     };
   }
 
-  /** Trips for a range of days, newest first, with totals for the same selection. Trucks turned off in Settings stay out. */
-  list({ from, to, vehicle = null, place = null, near = false, limit = 5000 }) {
+  /**
+   * The reys of a range of days (src/reys.js), newest first, and the trucks out now that have not reached a site yet;
+   * totals count the reys alone. `all`: also the trips that are none (by the yard, yard to yard, only to the filling
+   * station, no stop): `others` says how many there are. Trucks turned off in Settings stay out.
+   */
+  list({ from, to, vehicle = null, place = null, all = false, limit = 5000 }) {
     const where = ['t.day BETWEEN ? AND ?', 'v.active = 1'], args = [from, to];
     if (vehicle != null) { where.push('t.vehicle_id = ?'); args.push(vehicle); }
-    const rows = this.h.all(`SELECT t.*, v.name, v.plate, v.display, v.type FROM trips t JOIN vehicles v ON v.id = t.vehicle_id
+    const reys = new Map(reysIn(this.h, { from, to, vehicle, yard: this.cfg.yard }).map((x) => [x.tripId, x]));
+    const rows = this.h.all(`SELECT t.*, v.name, v.plate, v.display, v.type, v.camera_only FROM trips t JOIN vehicles v ON v.id = t.vehicle_id
       WHERE ${where.join(' AND ')} ORDER BY COALESCE(t.start_t, t.end_t) DESC, t.id DESC`, ...args)
-      .map((t) => this.view(t, { name: t.name, plate: t.plate, display: t.display, type: t.type }));
-    const atPlace = place == null ? rows : rows.filter((t) => t.stops.some((s) => s.place?.id === place));
-    const nearCount = atPlace.filter((t) => t.near).length;
-    const shown = near ? atPlace : atPlace.filter((t) => !t.near);
-    return { trips: shown.slice(0, limit), truncated: shown.length > limit, nearCount, totals: this.totals(shown), destinations: this.destinations(shown) };
+      .map((t) => this.view(t, { name: t.name, plate: t.plate, display: t.display, type: t.type, cameraOnly: t.camera_only }, { reys: reys.get(t.id) }));
+    const atPlace = place == null ? rows : rows.filter((t) => t.destination?.placeId === place || t.stops.some((s) => s.place?.id === place));
+    const onRoad = (t) => !t.counts && !t.near && t.state === 'open';
+    const shown = all ? atPlace : atPlace.filter((t) => t.counts || onRoad(t));
+    const counted = atPlace.filter((t) => t.counts);
+    return { trips: shown.slice(0, limit), truncated: shown.length > limit, others: atPlace.filter((t) => !t.counts && !onRoad(t)).length, onRoad: atPlace.filter(onRoad).length,
+      totals: this.totals(counted), destinations: this.destinations(counted) };
   }
 
   /**
@@ -482,6 +492,7 @@ class Trips {
     const fuelled = rows.filter((t) => t.fuelUsed != null);
     return {
       trips: rows.length,
+      unnamed: rows.filter((t) => t.destination && !t.destination.placeId).length,
       vehicles: new Set(rows.map((t) => t.vehicleId)).size,
       complete: whole.length,
       km: r1(rows.reduce((a, t) => a + (t.km || 0), 0)),

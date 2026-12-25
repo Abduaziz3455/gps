@@ -10,6 +10,7 @@ import { redraw, statusText } from '../fleet.js';
 import { dayPicker } from '../daypick.js';
 import { dayParts, dayRuns, reportParts } from '../day.js';
 import { closePanelOf, distanceM, inYard, nameAt, placeAt, placePanel, shortAddress, whereText, yards } from '../places.js';
+import { latin } from '../latin.js';
 import trucks from './trucks.js';
 
 const MIN = 60e3, HOUR = 3600e3;
@@ -160,7 +161,7 @@ export default {
       });
       for (const f of data.events.fuel) items.push({ t: f.t, cls: f.kind === 'refuel' ? 'fuel' : 'bad', title: f.kind === 'refuel' ? `Yoqilg'i quyildi: ${Math.round(f.litres)} L` : `Yoqilg'i to'kildi: ${Math.round(f.litres)} L` });
       const drained = (t) => data.events.fuel.some((f) => f.kind === 'drain' && Math.abs(f.t - t) < HOUR);
-      for (const a of data.events.alerts) if (!(/to'kil/i.test(a.title) && drained(a.t))) items.push({ t: a.t, cls: 'warn', title: a.title.replace(`: ${v0.label}`, ''), sub: a.body });
+      for (const a of data.events.alerts) if (!(/to'kil/i.test(a.title) && drained(a.t))) items.push({ t: a.t, cls: 'warn', title: a.title.replace(`: ${v0.label}`, ''), sub: latin(a.body) });
       for (const g of photos) if (!g.used) items.push({ t: g.t, cls: 'yard', title: `Kamera: ${g.direction === 'in' ? 'kirdi' : 'chiqdi'}`, side: pictureLink(g) });
       for (const g of photos) delete g.used;
       items.sort((a, b) => b.t - a.t);
@@ -248,7 +249,7 @@ export default {
           get(`/api/vehicles/${id}/events?from=${asked}&to=${asked}`),
           get(`/api/vehicles/${id}/days?from=${from14}&to=${asked}`),
           extra(get(`/api/vehicles/${id}/summary?from=${from14}&to=${asked}`)),
-          extra(get(`/api/trips?from=${addDays(asked, -1)}&to=${asked}&vehicle=${id}&near=1`)),
+          extra(get(`/api/trips?from=${addDays(asked, -1)}&to=${asked}&vehicle=${id}&all=1`)),
         ]);
         if (mine !== turn || !main.isConnected) return;
         data = { track, events, days, summary, trips: trips?.trips || [], report: quiet ? data?.report : null };

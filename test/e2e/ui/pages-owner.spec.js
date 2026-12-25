@@ -67,7 +67,7 @@ test.describe('analytics', () => {
 
   test('change against the previous period: percent, right colour for fuel', async ({ page, signIn, server }) => {
     const a = '2020-07-02', b = '2020-07-01';
-    stats(server, a, FLEET.fuel, { km: 200, fuel_used: 100 });
+    stats(server, a, FLEET.fuel, { km: 200, fuel_used: 120 });
     stats(server, b, FLEET.fuel, { km: 100, fuel_used: 50 });
     const v = [reys(server, FLEET.fuel, dayStart(a) + 6 * 3600e3, 10), reys(server, FLEET.fuel, dayStart(b) + 6 * 3600e3, 5)];
     try {
@@ -77,7 +77,9 @@ test.describe('analytics', () => {
       await expect(tiles.nth(0).locator('.trend')).toHaveClass(/good/);
       await expect(tiles.nth(0)).toContainText('oldin 5');
       await expect(tiles.nth(1).locator('.trend'), 'km is neither good nor bad').not.toHaveClass(/good|bad/);
-      await expect(tiles.nth(2).locator('.trend'), 'more fuel is worse').toHaveClass(/bad/);
+      await expect(tiles.nth(2).locator('.trend'), 'more litres per 100 km is worse; more litres for more road is not').toHaveClass(/bad/);
+      await expect(tiles.nth(2).locator('.trend')).toHaveText('+20%');
+      await expect(tiles.nth(2)).toContainText('60.0 L/100 km');
     } finally { for (const x of v) x.done(); }
   });
 

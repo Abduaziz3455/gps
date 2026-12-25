@@ -8,7 +8,7 @@ Design and reasoning: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Deployment: 
 
 ## What it does
 
-The menu has five items: Bugun, Xarita, Darvoza, Transport and Hisobot. Umumiy, Mashinalar, Reyslar and Joylar below are tabs of Hisobot, alerts open from the bell, settings from the user menu. A box at the top of every page finds a truck by part of its plate.
+The menu has five items: Bugun, Xarita, Reyslar, Transport and Hisobot. Darvoza is a tab of Reyslar; Umumiy, Mashinalar and Joylar are tabs of Hisobot; alerts open from the bell, settings from the user menu. A box at the top of every page finds a truck by part of its plate.
 
 | Page | Who | |
 |---|---|---|
@@ -19,8 +19,8 @@ The menu has five items: Bugun, Xarita, Darvoza, Transport and Hisobot. Umumiy, 
 | **Transport** | everyone | Every truck as a card; one truck's day: a strip of the day, track, stops, gate passes, fuel events; last 14 days, with average L/100 km and days worked |
 | **Umumiy** | owner | Four figures against the period before, day by day, what needs attention, the trucks that worked most, CSV, print |
 | **Mashinalar** | everyone | Per-vehicle table for any range, CSV, print |
-| **Reyslar** | everyone | One row per trip: left, came back, km, fuel, where it went, photos of both passes, CSV. Works from cameras and GPS together (docs/ARCHITECTURE.md, 6b). |
-| **Joylar** | everyone / owner | Places named on the map, from a stop on a truck's track or a spot suggested because trucks often stop there (the owner names or ignores it): reys to each, which trucks, how long. Their names replace addresses on the map and in lists |
+| **Reyslar** | everyone | One row per reys (a trip from the yard to a site, named or not): left, came back, km, fuel, where it went, photos of both passes, CSV; the owner names a new site from its row. Works from cameras and GPS together (docs/ARCHITECTURE.md, 6b). |
+| **Joylar** | everyone / owner | Places named on the map, from a stop on a truck's track or a spot suggested because trucks often stop there (the owner names or ignores it): visits to each, which trucks, how long. Their names replace addresses on the map and in lists |
 | **Sozlamalar** | everyone / owner | Push notifications for this device, password; owner: users, vehicles (type, real plate), system health |
 
 System health: the app checks every minute whether our server's internet, GoGPS, the plant's internet, the NVR

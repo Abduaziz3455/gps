@@ -2,18 +2,19 @@
 import { api, get, post, state, connectStream } from './api.js';
 import { $, $$, html, icon, setHtml, toast, hm, hms, when, esc } from './ui.js';
 import { loadPlaces } from './places.js';
+import { latin } from './latin.js';
 import { wireFinder } from './finder.js';
 
-// `nav`: in the sidebar and the phone's bottom bar. `section`: a tab of that page (reportTabs in pages/reports.js).
+// `nav`: in the sidebar and the phone's bottom bar. `section`: a tab of that page (pageTabs in pages/reports.js).
 // The rest have their own way in at the top of the screen: the bell for alerts, the user menu for settings.
 const PAGES = [
   { path: 'bugun', title: 'Bugun', label: 'Bugun', icon: 'home', nav: true, load: () => import('./pages/today.js') }, // also what an address nobody knows opens
   { path: 'xarita', title: 'Jonli xarita', label: 'Xarita', icon: 'map', nav: true, load: () => import('./pages/live.js') },
-  { path: 'darvoza', title: 'Darvoza va hovli', label: 'Darvoza', icon: 'gate', nav: true, load: () => import('./pages/gate.js') },
+  { path: 'reyslar', title: 'Reyslar', label: 'Reyslar', icon: 'route', nav: true, load: () => import('./pages/trips.js') },
+  { path: 'darvoza', title: 'Reyslar', section: 'reyslar', load: () => import('./pages/gate.js') },
   { path: 'ogohlantirish', title: 'Ogohlantirishlar', load: () => import('./pages/alerts.js') },
   { path: 'transport', title: 'Transport', label: 'Transport', icon: 'truck', nav: true, load: () => import('./pages/vehicle.js') },
   { path: 'joylar', title: 'Hisobotlar', section: 'hisobot', load: () => import('./pages/places.js') },
-  { path: 'reyslar', title: 'Hisobotlar', section: 'hisobot', load: () => import('./pages/trips.js') },
   { path: 'tahlil', title: 'Hisobotlar', section: 'hisobot', load: () => import('./pages/analytics.js'), owner: true },
   { path: 'hisobot', title: 'Hisobotlar', label: 'Hisobot', icon: 'report', nav: true, load: () => import('./pages/reports.js') },
   { path: 'sozlamalar', title: 'Sozlamalar', load: () => import('./pages/settings.js') },
@@ -139,7 +140,7 @@ function wireLive() {
   });
   state.on('vehicles', () => loadVehicles().catch(() => {}));
   // Today's trips and km on the map card come with the vehicle list, so reload it when they change.
-  state.on('stats', () => loadVehicles().catch(() => {}));
+  for (const e of ['stats', 'trips']) state.on(e, () => loadVehicles().catch(() => {}));
   // Updates sent while the stream was down (a phone asleep, the network gone) are lost: load the list again when it's back,
   // and every 5 minutes anyway, in case a change got by without telling anyone.
   let streamWasDown = false;
@@ -158,7 +159,7 @@ function wireLive() {
   state.on('alert', (a) => {
     state.unacked++;
     renderBadges();
-    toast({ title: a.title, body: a.body, kind: a.severity === 'critical' ? 'bad' : '', href: '#/ogohlantirish', timeout: a.severity === 'critical' ? 0 : 8000 });
+    toast({ title: a.title, body: latin(a.body), kind: a.severity === 'critical' ? 'bad' : '', href: '#/ogohlantirish', timeout: a.severity === 'critical' ? 0 : 8000 });
   });
   state.on('alert:update', () => refreshAlertsCount());
   state.on('health', (h) => renderHealth(h));

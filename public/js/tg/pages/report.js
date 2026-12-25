@@ -48,7 +48,7 @@ export default {
               ${x.refuelL || x.drainL ? html`<span class="small">${x.refuelL ? html`<span class="muted">quyildi ${num(x.refuelL)} L</span> ` : ''}${x.drainL ? html`<b class="bad-text">to'kildi ${num(x.drainL)} L</b>` : ''}</span>` : ''}</span>
             <span class="tg-row-side"><b>${x.trips || 0}</b> reys<br><span class="small">${num(x.km)} km${x.fuelUsed != null ? ` · ${num(x.fuelUsed)} L` : ''}</span></span>
           </a>`)}</div></section>` : empty('Harakat qayd etilmagan')}
-        <p class="small muted tg-note">GPS bo'yicha. Reys: nomi berilgan joyga borish.</p>`);
+        <p class="small muted tg-note">GPS bo'yicha. Reys: hovlidan chiqib, obyektda to'xtash.</p>`);
     };
     const load = async () => {
       const r = range(period);

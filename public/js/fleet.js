@@ -20,15 +20,16 @@ export function statusCounts() {
   return c;
 }
 
-/** Today so far: reys by GPS, and how many trucks have worked (a reys or 5 km, as in the reports). */
+/** Today so far: reys, how many of them to places with no name yet, and how many trucks have worked (a reys or 5 km, as in the reports). */
 export function doneToday() {
-  let trips = 0, worked = 0;
+  let trips = 0, unnamed = 0, worked = 0;
   for (const v of state.vehicles.values()) {
     if (!v.inGps || !v.today) continue;
     trips += v.today.trips;
+    unnamed += v.today.unnamed || 0;
     if (v.today.trips > 0 || v.today.km >= 5) worked++;
   }
-  return { trips, worked };
+  return { trips, unnamed, worked };
 }
 
 /** Working trucks first, the fastest on top; then by name. */

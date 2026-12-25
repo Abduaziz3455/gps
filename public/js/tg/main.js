@@ -213,7 +213,7 @@ function wireLive() {
   window.addEventListener('offline', renderBanner);
   renderBanner();
   if (viewer) return;
-  state.on('stats', () => loadVehicles().catch(() => {}));
+  for (const e of ['stats', 'trips']) state.on(e, () => loadVehicles().catch(() => {}));
   state.on('alert', () => setUnacked(state.unacked + 1));
   state.on('alert:update', refreshAlerts);
   state.on('health', (h) => { state.health = h; renderBanner(); }); // the server sends it every 30 s

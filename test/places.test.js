@@ -24,13 +24,15 @@ function setup() {
     for (let m = 0; m < minutes; m += 2) put(vid, from + m * MIN, 'stopped', at);
     put(vid, from + minutes * MIN, 'moving', at);
   };
+  /** The trip of the trip record (src/trips.js) on which a stay from `t` was made: left 10 min before, back an hour later. */
+  const left = (vid, t) => h.run('INSERT INTO trips (vehicle_id, day, start_t, end_t) VALUES (?, ?, ?, ?)', vid, T.dayOf(t - 10 * MIN), t - 10 * MIN, t + 60 * MIN);
   const visits = (id) => h.all('SELECT * FROM place_visits WHERE place_id = ? ORDER BY vehicle_id, enter_t', id);
   const add = async (o = {}) => {
     const p = places.create({ name: 'Sergeli', ...SITE, ...o }, { id: 1 });
     await places.queue;
     return p;
   };
-  return { h, places, put, stay, visits, add };
+  return { h, places, put, stay, left, visits, add };
 }
 
 const DAY_AGO = (n, hour = 10) => T.dayStart(T.addDays(T.today(), -n)) + hour * 3600e3;
@@ -412,38 +414,37 @@ test('vehicle summary: the same numbers as the Hisobot table', async () => {
   assert.equal(a.vehicleSummary(999, from, to), null);
 });
 
-test('reys for a report: visits to named places, per vehicle and place, on the day each began; a place can be no reys', async () => {
-  const { h, stay, put, places, add } = setup();
+test('reys for a report: trips to a site, per vehicle and place, on the day each left; a place can be no reys', async () => {
+  const { stay, put, left, places, add } = setup();
   const day = T.addDays(T.today(), -2);
   const t0 = T.dayStart(day) + 8 * 3600e3;
-  const trip = (vid, t, at = SITE) => { stay(vid, t, 20, at); put(vid, t + 40 * MIN, 'moving', FAR); };
+  const trip = (vid, t, at = SITE) => { left(vid, t); stay(vid, t, 20, at); put(vid, t + 40 * MIN, 'moving', FAR); };
   trip(1, t0); trip(1, t0 + 2 * 3600e3); trip(2, t0 + 3600e3);
   trip(3, t0); // not in the fleet any more
   trip(1, t0 + T.DAY); // the next day
   const p = await add();
   const q = places.create({ name: 'Karyer', ...FAR }, { id: 1 });
   await places.queue;
+  left(2, t0 + 5 * 3600e3);
   stay(2, t0 + 5 * 3600e3, 20, FAR);
   put(2, t0 + 6 * 3600e3, 'moving', SITE);
   await places.rebuild(q.id);
   assert.deepEqual(places.tripsByVehicle(day, day).map((r) => [r.vehicle_id, r.name, r.trips]).sort(),
     [[1, 'Sergeli', 2], [2, 'Karyer', 1], [2, 'Sergeli', 1]]);
   assert.equal(places.tripsByVehicle(day, T.addDays(day, 1)).find((r) => r.vehicle_id === 1).trips, 3, 'two days');
-  assert.ok(places.tripsByVehicle(day, day).every((r) => r.counts_trip === 1), 'a reys unless the owner says not');
   assert.equal(places.update(q.id, { countsTrip: false }).countsTrip, false, 'a filling station');
-  assert.deepEqual(places.tripsByVehicle(day, day).filter((r) => r.counts_trip === 0).map((r) => r.name), ['Karyer']);
+  assert.deepEqual(places.tripsByVehicle(day, day).map((r) => [r.vehicle_id, r.name, r.trips]).sort(), [[1, 'Sergeli', 2], [2, 'Sergeli', 1]], 'the trip there is no reys any more, and not one to a nameless place');
   assert.equal(places.update(q.id, { name: 'Zapravka' }).countsTrip, false, 'kept when only the name changes');
   assert.throws(() => places.update(q.id, { countsTrip: 'no' }), /countsTrip/);
   assert.equal(places.create({ name: 'Hovli 2', lat: 41.5, lng: 69.5, countsTrip: false }, { id: 1 }).countsTrip, false);
   assert.equal(p.name, 'Sergeli');
-  void h;
 });
 
-test('the site counts reys as the Telegram report does: GPS visits, not the cameras', async () => {
-  const { h, stay, put, places, add } = setup();
+test('the site counts reys as the Telegram report does: trips to a site by GPS, not the cameras', async () => {
+  const { h, stay, put, left, places, add } = setup();
   const day = T.addDays(T.today(), -3), next = T.addDays(day, 1);
   const t0 = T.dayStart(day) + 8 * 3600e3;
-  const trip = (vid, t, at = SITE) => { stay(vid, t, 20, at); put(vid, t + 40 * MIN, 'moving', FAR); };
+  const trip = (vid, t, at = SITE) => { left(vid, t); stay(vid, t, 20, at); put(vid, t + 40 * MIN, 'moving', FAR); };
   trip(1, t0); trip(1, t0 + 2 * 3600e3); trip(2, t0 + 3600e3);
   trip(1, T.dayStart(next) - 10 * MIN); // began at 23:50: that day's, though it ends after midnight
   trip(2, t0 + T.DAY);
@@ -466,16 +467,19 @@ test('the site counts reys as the Telegram report does: GPS visits, not the came
   assert.equal(a.overview(day, day).current.activeVehicleDays, 2, 'a day with reys is a working day, rolled up or not');
 });
 
-test('a place named today counts its past visits as reys at once, and stops when removed or marked no reys', async () => {
-  const { stay, put, places } = setup();
+test('naming a place changes past days at once: the same reys now have a name, and are none when it is marked no reys', async () => {
+  const { stay, put, left, places } = setup();
   const a = new Analytics({ h: places.h, gps: null, config });
   const days = [T.addDays(T.today(), -20), T.addDays(T.today(), -2)];
   for (const d of days) {
+    left(1, T.dayStart(d) + 9 * 3600e3);
     stay(1, T.dayStart(d) + 9 * 3600e3, 30);
     put(1, T.dayStart(d) + 10 * 3600e3, 'moving', FAR);
   }
   const range = [days[0], T.today()];
-  assert.equal(a.overview(...range).current.trips, 0, 'no name yet: no reys');
+  const names = () => a.reysList(...range).map((x) => x.name);
+  assert.equal(a.overview(...range).current.trips, 2, 'reys, named or not');
+  assert.deepEqual(names(), [null, null]);
   const told = [];
   const hear = (x) => told.push(x.day);
   bus.on('stats', hear);
@@ -483,7 +487,8 @@ test('a place named today counts its past visits as reys at once, and stops when
     const p = places.create({ name: 'Yangi obyekt', ...SITE }, { id: 1 });
     assert.equal(p.countsTrip, true, 'a reys unless the owner says not');
     await places.queue;
-    assert.equal(a.overview(...range).current.trips, 2, 'both past visits, the one 20 days ago too');
+    assert.equal(a.overview(...range).current.trips, 2, 'the same two');
+    assert.deepEqual(names(), ['Yangi obyekt', 'Yangi obyekt'], 'both, the one 20 days ago too');
     assert.deepEqual(a.series(...range).filter((d) => d.trips).map((d) => d.day), days);
     assert.equal(a.byVehicle(...range).find((v) => v.id === 1).trips, 2);
     assert.ok(told.length >= 1, 'open pages hear about it');
@@ -495,43 +500,17 @@ test('a place named today counts its past visits as reys at once, and stops when
     places.update(p.id, { countsTrip: true });
     assert.equal(a.overview(...range).current.trips, 2);
     places.remove(p.id);
-    assert.equal(a.overview(...range).current.trips, 0, 'removed: its visits go with it');
+    assert.equal(a.overview(...range).current.trips, 2, 'removed: reys to a place with no name again');
+    assert.deepEqual(names(), [null, null]);
   } finally { bus.off('stats', hear); }
 });
 
-test('unnamed stops: 5+ min outside the yard street and every named place, begun that day', async () => {
-  const { stay, put, places, add } = setup();
-  const day = T.addDays(T.today(), -2);
-  const t0 = T.dayStart(day) + 8 * 3600e3;
-  const y = config.yard;
-  const SPOT = { lat: 41.35, lng: 69.20 };
-  const NEAR = { lat: SPOT.lat + 0.001, lng: SPOT.lng }; // 110 m away: the same spot
-  const OTHER = { lat: 41.36, lng: 69.35 };
-  const STREET = { lat: y.lat + 0.003, lng: y.lng }; // 330 m from the yard: the queue on the plant's street
-  const leave = (vid, t) => put(vid, t, 'moving', FAR);
-  stay(1, t0, 30, SPOT); leave(1, t0 + 40 * MIN);
-  stay(2, t0 + 3600e3, 30, NEAR); leave(2, t0 + 100 * MIN);
-  stay(1, t0 + 3 * 3600e3, 10, OTHER); leave(1, t0 + 3 * 3600e3 + 20 * MIN);
-  stay(1, t0 + 5 * 3600e3, 2, OTHER); leave(1, t0 + 5 * 3600e3 + 10 * MIN); // a traffic light
-  stay(2, t0 + 4 * 3600e3, 30, STREET); leave(2, t0 + 5 * 3600e3);
-  stay(2, t0 + 6 * 3600e3, 30); leave(2, t0 + 7 * 3600e3); // at the named site
-  // Standing since the evening before: not a stop of this day.
-  stay(1, T.dayStart(day) - 3 * 3600e3, 5 * 60, OTHER); leave(1, T.dayStart(day) + 2 * 3600e3 + 5 * MIN);
-  await add();
-  const u = await places.unnamedStops(day, day);
-  assert.equal(u.stops, 3);
-  assert.equal(u.spots, 2);
-  assert.equal(u.vehicles, 2);
-  assert.deepEqual(u.top.map((s) => [s.stops, s.vehicles]), [[2, 2], [1, 1]]);
-  assert.equal(u.top[0].address, null, 'no GoGPS stops stored');
-});
-
-test('the evening report, 00:00 to 20:00: reys, unnamed stops and the silent check stop at 20:00, km asked of GoGPS for those hours', async () => {
-  const { h, stay, put, places, add } = setup();
+test('the evening report, 00:00 to 20:00: reys, named or not, and the silent check stop at 20:00, km asked of GoGPS for those hours', async () => {
+  const { h, stay, put, left, places, add } = setup();
   const day = T.addDays(T.today(), -2);
   const at = (hh, mm = 0) => T.dayStart(day) + (hh * 60 + mm) * MIN;
   const SPOT = { lat: 41.35, lng: 69.20 };
-  const trip = (vid, t, where = SITE) => { stay(vid, t, 20, where); put(vid, t + 40 * MIN, 'moving', FAR); };
+  const trip = (vid, t, where = SITE) => { left(vid, t); stay(vid, t, 20, where); put(vid, t + 40 * MIN, 'moving', FAR); };
   trip(1, at(9)); trip(1, at(19, 30)); // the second begun at 19:30: before 20:00
   trip(2, at(20, 5)); // begun at 20:05: tomorrow morning's report
   trip(1, at(15), SPOT); trip(2, at(21), SPOT); // unnamed: one before 20:00, one after
@@ -548,11 +527,11 @@ test('the evening report, 00:00 to 20:00: reys, unnamed stops and the silent che
   const reports = new Reports({ h, analytics: a, places, config, log: {} });
   const evening = await reports.data(day, day, { until: at(20) });
   assert.deepEqual(asked, [[at(0), at(20)]], 'GoGPS asked for 00:00 to 20:00');
-  assert.deepEqual(evening.cars.map((c) => [c.id, c.trips, c.km, c.drain]), [[1, 2, 101.6, 0], [2, 0, 0.2, 12]], 'both reys of truck 1, none of truck 2 yet; its drain keeps a row');
-  assert.equal(evening.unnamed.stops, 1, 'the stop at 21:00 is not in it');
+  assert.deepEqual(evening.cars.map((c) => [c.id, c.trips, c.km, c.drain]), [[1, 3, 101.6, 0], [2, 0, 0.2, 12]], 'the three reys of truck 1, none of truck 2 yet; its drain keeps a row');
+  assert.equal(evening.unnamed, 1, 'the one at 21:00 is not in it');
   const whole = await reports.data(day, day);
-  assert.deepEqual(whole.cars.map((c) => [c.id, c.trips, c.km]), [[1, 2, 150], [2, 1, 90]], 'the whole day: 00:00 to 00:00, the stored km');
-  assert.equal(whole.unnamed.stops, 2);
+  assert.deepEqual(whole.cars.map((c) => [c.id, c.trips, c.km]), [[1, 3, 150], [2, 2, 90]], 'the whole day: 00:00 to 00:00, the stored km');
+  assert.equal(whole.unnamed, 2);
   // GoGPS down at 20:00: the report still goes, with the day's km so far.
   gps.mileage = async () => { throw new Error('timeout'); };
   const warned = [];

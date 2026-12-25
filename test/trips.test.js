@@ -155,12 +155,18 @@ function setup({ gpsImpl = null } = {}) {
   const visit = (vid, enter, exit = null, approx = 0) => h.run('INSERT INTO yard_visits (vehicle_id, enter_t, exit_t, approx) VALUES (?, ?, ?, ?)', vid, enter, exit, approx);
   const pos = (vid, t, p, status = 'stopped') => h.run('INSERT OR IGNORE INTO positions (vehicle_id, t, lat, lng, speed, course, status) VALUES (?, ?, ?, ?, 0, 0, ?)', vid, t, p.lat, p.lng, status);
   const seg = (vid, kind, s, e, km, address = null) => h.run('INSERT INTO gps_segments (vehicle_id, start_t, kind, end_t, km, address) VALUES (?, ?, ?, ?, ?, ?)', vid, s, kind, e, km, address);
+  // The reys rule (src/reys.js) reads places and their visits from the database: rows given here go there too.
+  const name = (p, visits = []) => {
+    places.rows.push(p);
+    h.run('INSERT INTO places (id, name, lat, lng, radius_m, counts_trip, yard, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)', p.id, p.name, p.lat, p.lng, p.radius_m ?? 150, p.counts_trip ?? 1, p.yard ?? 0);
+    for (const [vid, t, min] of visits) h.run('INSERT INTO place_visits (place_id, vehicle_id, enter_t, exit_t, stopped_s) VALUES (?, ?, ?, ?, ?)', p.id, vid, t, t + min * MIN, min * 60);
+  };
   const places = { rows: [], at(lat, lng) { return this.rows.find((p) => Math.abs(p.lat - lat) < 0.002 && Math.abs(p.lng - lng) < 0.002) || null; },
     yards() { return this.rows.filter((p) => p.yard); } };
   const trips = new Trips({ h, gps: gpsImpl, places, config: { yard: YARD }, log: {} });
-  return { db, h, trips, places, event, visit, pos, seg };
+  return { db, h, trips, places, name, event, visit, pos, seg };
 }
-const byDay = (s, day = T.dayOf(T0)) => s.trips.list({ from: day, to: day, near: true });
+const byDay = (s, day = T.dayOf(T0)) => s.trips.list({ from: day, to: day, all: true });
 
 test('a delivery end to end: times, km, destination, photos; asked twice it stays the same', async () => {
   const s = setup();
@@ -198,7 +204,7 @@ test('a maneuver and a pending pass are not passes', async () => {
   assert.equal(byDay(s).trips.length, 0);
 });
 
-test('real: standing near the plant, 0.2 km in 2 h: flagged, left out of the count unless asked for', async () => {
+test('real: standing near the plant, 0.2 km in 2 h: no reys, listed only when asked for', async () => {
   const s = setup();
   s.event(1, T0, 'out');
   s.event(1, T0 + 2 * HOUR, 'in');
@@ -209,7 +215,7 @@ test('real: standing near the plant, 0.2 km in 2 h: flagged, left out of the cou
   const day = T.dayOf(T0);
   const hidden = s.trips.list({ from: day, to: day });
   assert.equal(hidden.trips.length, 0);
-  assert.equal(hidden.nearCount, 1);
+  assert.equal(hidden.others, 1);
   assert.equal(hidden.totals.trips, 0);
   const [t] = byDay(s).trips;
   assert.equal(t.near, true);
@@ -290,7 +296,7 @@ test('older history: the plant street is known by its address, learned from stop
   s.seg(1, 'move', old, old + 10 * MIN, 8);
   await s.trips.rebuild(0);
   const day = T.dayOf(old);
-  const [t] = s.trips.list({ from: day, to: day }).trips;
+  const [t] = s.trips.list({ from: day, to: day, all: true }).trips;
   assert.equal(t.stops[0].atYard, true);
   assert.equal(t.destination, null);
 });
@@ -325,7 +331,9 @@ test('naming a place changes past trips at once, and a named stop beats a longer
   s.pos(1, T0 + 41 * MIN, other);
   await s.trips.rebuild(0);
   assert.equal(byDay(s).trips[0].destination.address, 'Long stop');
-  s.places.rows = [{ id: 7, name: 'Sergeli', ...SITE }];
+  assert.equal(byDay(s).totals.unnamed, 1);
+  s.name({ id: 7, name: 'Sergeli', ...SITE, counts_trip: 1 }, [[1, T0 + 10 * MIN, 20]]);
+  assert.equal(byDay(s).totals.unnamed, 0);
   const { trips: [t], destinations } = byDay(s);
   assert.equal(t.destination.name, 'Sergeli');
   assert.equal(destinations[0].name, 'Sergeli');
@@ -340,8 +348,8 @@ test('open, then not recorded: a truck out for over a day stops saying "on the r
   s.event(1, now - HOUR, 'out');
   s.event(2, now - 30 * HOUR, 'out');
   await s.trips.rebuild(0);
-  const a = s.trips.list({ from: T.dayOf(now - HOUR), to: T.dayOf(now - HOUR), vehicle: 1 }).trips[0];
-  const b = s.trips.list({ from: T.dayOf(now - 30 * HOUR), to: T.dayOf(now - 30 * HOUR), vehicle: 2 }).trips[0];
+  const a = s.trips.list({ from: T.dayOf(now - HOUR), to: T.dayOf(now - HOUR), vehicle: 1, all: true }).trips[0];
+  const b = s.trips.list({ from: T.dayOf(now - 30 * HOUR), to: T.dayOf(now - 30 * HOUR), vehicle: 2, all: true }).trips[0];
   assert.equal(a.state, 'open');
   assert.equal(b.state, 'no_return');
 });
@@ -404,7 +412,7 @@ test('fuel: asked once per finished trip, only for a truck with a sensor that da
     return [{ vehicleId: ids[0], periods: [{ fuelConsumption: 7 }, { fuelConsumption: 3.5 }] }];
   } };
   const s = setup({ gpsImpl });
-  for (const v of [1, 2]) { s.event(v, T0, 'out'); s.event(v, T0 + HOUR, 'in'); s.seg(v, 'move', T0, T0 + 30 * MIN, 12); }
+  for (const v of [1, 2]) { s.event(v, T0, 'out'); s.event(v, T0 + HOUR, 'in'); s.seg(v, 'move', T0, T0 + 30 * MIN, 12); s.seg(v, 'stop', T0 + 30 * MIN, T0 + 50 * MIN, null, 'Site'); s.pos(v, T0 + 31 * MIN, SITE); }
   s.event(1, T0 + 2 * HOUR, 'out'); // not finished
   await s.trips.rebuild(0);
   s.h.run("INSERT INTO daily_stats (day, vehicle_id, fuel_used, updated_at) VALUES (?, 1, 40, 0), (?, 2, NULL, 0)", T.dayOf(T0), T.dayOf(T0));
@@ -482,11 +490,14 @@ test('totals and the list of destinations', async () => {
     s.event(v, T0 + off + HOUR, 'in');
     s.seg(v, 'move', T0 + off, T0 + off + 10 * MIN, 10);
     s.seg(v, 'stop', T0 + off + 10 * MIN, T0 + off + 40 * MIN, null, 'Site');
+    s.pos(v, T0 + off + 11 * MIN, SITE);
   }
   s.event(2, T0 + 6 * HOUR, 'out');
   await s.trips.rebuild(0);
   const r = byDay(s);
-  assert.equal(r.totals.trips, 4);
+  assert.equal(r.totals.trips, 3, 'the truck still out has not reached a site yet');
+  assert.equal(r.onRoad, 0, 'out since weeks ago: not on the road');
+  assert.equal(r.totals.unnamed, 3);
   assert.equal(r.totals.complete, 3);
   assert.equal(r.totals.vehicles, 2);
   assert.equal(r.totals.km, 30);
@@ -516,14 +527,12 @@ test('real, since 30 Nov: the fleet works from TBB Hovli-2, a place marked as a 
   s.pos(1, T0 + 6 * HOUR + 5 * MIN, MID, 'moving');
   s.seg(1, 'move', T0 + 6 * HOUR + 5 * MIN, T0 + 6 * HOUR + 10 * MIN, 4.1);
   s.visit(1, T0 + 6 * HOUR + 10 * MIN);
-  s.places.rows = [
-    { id: 7, name: 'Sergeli', ...SITE, counts_trip: 1 },
-    { id: 8, name: 'Zapravka', ...FUEL, counts_trip: 0 },
-  ];
+  s.name({ id: 7, name: 'Sergeli', ...SITE, counts_trip: 1 }, [[1, T0 + 30 * MIN, 60]]);
+  s.name({ id: 8, name: 'Zapravka', ...FUEL, counts_trip: 0 }, [[1, T0 + 100 * MIN, 140]]);
   await s.trips.rebuild(0);
   assert.equal(byDay(s).trips.filter((t) => t.startT != null).length, 0, 'with the main yard only, no trip starts');
 
-  s.places.rows.push({ id: 9, name: 'TBB Hovli-2', ...HOVLI2, radius_m: 150, counts_trip: 0, yard: 1 });
+  s.name({ id: 9, name: 'TBB Hovli-2', ...HOVLI2, radius_m: 150, counts_trip: 0, yard: 1 });
   await s.trips.rebuild(0);
   const all = byDay(s).trips;
   assert.equal(all.length, 2);
@@ -534,7 +543,7 @@ test('real, since 30 Nov: the fleet works from TBB Hovli-2, a place marked as a 
   assert.deepEqual([move.startT, move.endT, move.near, move.betweenYards], [T0 + 6 * HOUR + 5 * MIN, T0 + 6 * HOUR + 10 * MIN, true, true], 'from one yard to the other');
   const day = T.dayOf(T0);
   const shown = s.trips.list({ from: day, to: day });
-  assert.deepEqual([shown.trips.length, shown.nearCount, shown.totals.trips], [1, 1, 1], 'left out of the count unless asked for');
+  assert.deepEqual([shown.trips.length, shown.others, shown.totals.trips], [1, 1, 1], 'left out of the count unless asked for');
 
   // The same as passes through the gates: from which yard, back to which, how long away or standing.
   const passes = s.trips.passes(day);

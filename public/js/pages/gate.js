@@ -1,4 +1,4 @@
-// Darvoza: what went through the gates on a day, at both yards. Our trucks' passes come from GPS, so they are there with
+// Reyslar > Darvoza: what went through the gates on a day, at both yards. Our trucks' passes come from GPS, so they are there with
 // the cameras idle too; a camera's photo is an extra, and so are the vehicles that aren't ours, which only it sees.
 // Beside them: who stands in which yard now, and the last photos. A photo opens what the camera saw, to correct or hide it.
 import { get, patch as send, qs, state } from '../api.js';
@@ -8,7 +8,7 @@ import { shortAddress } from '../places.js';
 import { redraw } from '../fleet.js';
 import { yardBoxes } from '../yard.js';
 import { dayPicker } from '../daypick.js';
-import { replaceQuery } from './reports.js';
+import { pageTabs, replaceQuery } from './reports.js';
 
 const HOW = {
   plate: "Raqam bo'yicha", alias: 'Biriktirilgan haqiqiy raqam', similar: "O'xshash raqam (GPS'dagi nomi farq qiladi)",
@@ -29,8 +29,9 @@ export default {
     let passes = null, shown = PAGE, known = null;
     setHtml(main, html`
       <div class="page">
+        <div class="bar no-print">${pageTabs('darvoza')}<span class="spacer"></span><div id="gDayBox"></div></div>
         <div class="bar"><div class="chips" id="gChips" role="group" aria-label="Turi"></div><span class="spacer"></span>
-          <button class="chip" type="button" id="gMore" aria-expanded="false" aria-controls="gExtra">Yana ${icon('down')}</button><div id="gDayBox"></div></div>
+          <button class="chip" type="button" id="gMore" aria-expanded="false" aria-controls="gExtra">Yana ${icon('down')}</button></div>
         <div class="bar" id="gExtra" hidden><label class="search">${icon('search')}<input type="search" id="gPlate" placeholder="Raqam, begonalar ham" aria-label="Raqam bo'yicha qidirish" autocomplete="off" /></label>
           <label class="check"><input type="checkbox" id="gAll" /> Yashirilganlar ham</label></div>
         <div class="gt">

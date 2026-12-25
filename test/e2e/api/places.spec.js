@@ -2,7 +2,7 @@
 // Places over HTTP: who may do what, inputs, numbers from the simulator's real track.
 const { test, expect } = require('../support/fixtures');
 const { openStream } = require('../support/api');
-const { FLEET, tashkentDay, addDays, dayStart, uid } = require('../support/seed');
+const { FLEET, tashkentDay, addDays, dayStart, uid, trip } = require('../support/seed');
 
 const today = () => tashkentDay();
 const name = () => `Joy ${uid()}`;
@@ -58,7 +58,7 @@ test.describe('places', () => {
     expect(server.get('SELECT COUNT(*) n FROM place_visits WHERE place_id = ?', r.data.id).n).toBe(0);
   });
 
-  test('a newly named site: its past and today\'s visits are reys everywhere at once, and go when it does', async ({ owner, dispatcher, server }) => {
+  test('a newly named site: past and today\'s reys there have its name everywhere at once, and lose it when it goes', async ({ owner, dispatcher, server }) => {
     // A truck of the test's own with fixed positions: the simulator stores positions only from when its server started.
     const id = 950000 + Math.floor(Math.random() * 40000);
     const SITE = { lat: 41.47, lng: 69.47 };
@@ -67,18 +67,21 @@ test.describe('places', () => {
     const withToday = Date.now() - todayStart > 40 * 60e3; // just after midnight there's no room for a stop today yet
     server.run('INSERT INTO vehicles (id, name, active, in_gps, updated_at) VALUES (?, ?, 1, 0, ?)', id, `E2E ${uid()}`, Date.now());
     const pos = (t, status, at = SITE) => server.run("INSERT OR REPLACE INTO positions (vehicle_id, t, lat, lng, speed, course, status) VALUES (?, ?, ?, ?, 0, 0, ?)", id, t, at.lat, at.lng, status);
-    const stop = (t) => { for (let m = 0; m < 20; m += 2) pos(t + m * 60e3, 'stopped'); pos(t + 20 * 60e3, 'moving', { lat: 41.30, lng: 69.30 }); };
+    const trips = [];
+    const stop = (t) => { trips.push(trip(server, id, t - 60e3, t + 30 * 60e3)); for (let m = 0; m < 20; m += 2) pos(t + m * 60e3, 'stopped'); pos(t + 20 * 60e3, 'moving', { lat: 41.30, lng: 69.30 }); };
     stop(dayStart(past) + 9 * 3600e3);
     if (withToday) stop(Math.max(todayStart + 60e3, Date.now() - 2 * 3600e3));
     const n = withToday ? 2 : 1;
     const q = `from=${past}&to=${today()}`;
     const reysOf = async () => (await owner.get(`/api/analytics/vehicles?${q}`)).data.find((v) => v.id === id).trips;
+    const named = async () => (await owner.get(`/api/trips?${q}&vehicle=${id}`)).data.trips.map((t) => t.destination.name);
     const st = openStream(server.url, owner.cookie);
     await st.ready;
     let made = null;
     try {
       const before = (await owner.get(`/api/analytics/overview?${q}`)).data.current.trips;
-      expect(await reysOf(), 'no name yet: no reys').toBe(0);
+      expect(await reysOf(), 'reys, though the place has no name yet').toBe(n);
+      expect(await named()).toEqual(Array(n).fill(null));
       await st.next('hello', { past: true });
       const t0 = Date.now();
       made = (await owner.post('/api/places', { name: name(), ...SITE })).data;
@@ -86,7 +89,8 @@ test.describe('places', () => {
       await expect.poll(async () => (await owner.get('/api/places')).data.find((p) => p.id === made.id).computing, { timeout: 20_000 }).toBe(false);
       await expect.poll(() => st.events.some((e) => e.event === 'stats' && e.at >= t0), { message: 'open maps and pages are told to load their numbers again' }).toBe(true);
       expect(await reysOf()).toBe(n);
-      expect((await owner.get(`/api/analytics/overview?${q}`)).data.current.trips).toBe(before + n);
+      expect(await named()).toEqual(Array(n).fill(made.name));
+      expect((await owner.get(`/api/analytics/overview?${q}`)).data.current.trips).toBe(before);
       expect((await dispatcher.get(`/api/reports/vehicles?from=${past}&to=${past}`)).data.find((v) => v.id === id).trips, 'the Hisobot table, 3 days ago').toBe(1);
       const days = (await dispatcher.get(`/api/vehicles/${id}/days?${q}`)).data;
       expect(days.map((d) => d.trips)).toEqual(days.map((d) => (d.day === past || (withToday && d.day === today()) ? 1 : 0)));
@@ -94,9 +98,11 @@ test.describe('places', () => {
       expect((await owner.get(`/api/vehicles/${id}/places?${q}`)).data.find((p) => p.id === made.id).trips).toBe(n);
       await owner.del(`/api/places/${made.id}`);
       made = null;
-      expect(await reysOf(), 'removed: no reys').toBe(0);
+      expect(await reysOf(), 'removed: the same reys, with no name').toBe(n);
+      expect(await named()).toEqual(Array(n).fill(null));
     } finally {
       st.close();
+      for (const x of trips) x.done();
       if (made) await owner.del(`/api/places/${made.id}`);
       server.run('DELETE FROM positions WHERE vehicle_id = ?', id);
       server.run('DELETE FROM daily_stats WHERE vehicle_id = ?', id);

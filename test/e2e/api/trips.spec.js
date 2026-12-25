@@ -27,7 +27,7 @@ test.describe('trips', () => {
     expect((await owner.get('/api/trips?place=abc')).status).toBe(400);
     const r = await owner.get('/api/trips?from=2020-01-01&to=2020-01-02');
     expect(r.status).toBe(200);
-    expect(r.data).toMatchObject({ trips: [], nearCount: 0, destinations: [], totals: { trips: 0, km: 0, fuelUsed: null, avgDurationS: null } });
+    expect(r.data).toMatchObject({ trips: [], others: 0, onRoad: 0, destinations: [], totals: { trips: 0, km: 0, fuelUsed: null, avgDurationS: null } });
   });
 
   test('a finished trip: times, km, where it went, the gate events; a dispatcher reads it too', async ({ owner, dispatcher, server }) => {
@@ -104,15 +104,15 @@ test.describe('trips', () => {
     }
   });
 
-  test('a truck that stayed by the plant is left out unless asked for', async ({ owner, server }) => {
+  test('a truck that stayed by the plant is no reys, listed only when asked for', async ({ owner, server }) => {
     const y = await owner.get('/api/me');
     const truck = tripTruck(server, { km: 0.4, lat: y.data.yard.lat, lng: y.data.yard.lng, address: 'Yard street' });
     try {
       await owner.patch(`/api/gate-events/${truck.out}`, { hidden: false });
       const q = `from=${truck.day}&to=${truck.day}&vehicle=${truck.id}`;
-      await expect.poll(async () => (await owner.get(`/api/trips?${q}`)).data.nearCount, { timeout: 30_000 }).toBe(1);
+      await expect.poll(async () => (await owner.get(`/api/trips?${q}`)).data.others, { timeout: 30_000 }).toBe(1);
       expect((await owner.get(`/api/trips?${q}`)).data.trips).toHaveLength(0);
-      const all = (await owner.get(`/api/trips?${q}&near=1`)).data;
+      const all = (await owner.get(`/api/trips?${q}&all=1`)).data;
       expect(all.trips[0]).toMatchObject({ near: true, destination: null });
     } finally { truck.done(); }
   });
@@ -143,11 +143,11 @@ test.describe('trips', () => {
     test.setTimeout(150_000);
     const day = tashkentDay();
     const from = addDays(day, -2);
-    await expect.poll(async () => (await owner.get(`/api/trips?from=${from}&to=${day}&near=1`)).data.totals.trips, { timeout: 60_000 }).toBeGreaterThan(0);
+    await expect.poll(async () => (await owner.get(`/api/trips?from=${from}&to=${day}&all=1`)).data.trips.length, { timeout: 60_000 }).toBeGreaterThan(0);
     // The first answer from GoGPS comes a minute after the start; trips are then worked out again with it.
-    await expect.poll(async () => (await owner.get(`/api/trips?from=${from}&to=${day}&near=1`)).data.trips.filter((t) => t.kmSrc === 'gps' && t.km > 0).length, { timeout: 120_000 }).toBeGreaterThan(0);
-    const { trips, totals } = (await owner.get(`/api/trips?from=${from}&to=${day}&near=1`)).data;
-    expect(totals.trips).toBe(trips.length);
+    await expect.poll(async () => (await owner.get(`/api/trips?from=${from}&to=${day}&all=1`)).data.trips.filter((t) => t.kmSrc === 'gps' && t.km > 0).length, { timeout: 120_000 }).toBeGreaterThan(0);
+    const { trips, totals } = (await owner.get(`/api/trips?from=${from}&to=${day}&all=1`)).data;
+    expect(totals.trips, 'the totals count the reys alone').toBe(trips.filter((t) => t.counts).length);
     for (const t of trips.slice(0, 25)) {
       expect(t.startT ?? t.endT).toBeTruthy();
       expect(['done', 'open', 'no_exit', 'no_return']).toContain(t.state);

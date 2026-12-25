@@ -7,7 +7,7 @@ const SCREENS = [
   ['small phone', 320, 568], ['phone', 390, 844], ['phone on its side', 844, 390], ['tablet', 768, 1024],
   ['small notebook', 1024, 768], ['notebook', 1366, 768], ['monitor', 1920, 1080], ['big monitor', 2560, 1440],
 ];
-const PAGES = ['bugun', 'xarita', 'darvoza', 'ogohlantirish', 'transport', 'joylar', 'tahlil', 'hisobot', 'sozlamalar'];
+const PAGES = ['bugun', 'xarita', 'reyslar', 'darvoza', 'ogohlantirish', 'transport', 'joylar', 'tahlil', 'hisobot', 'sozlamalar'];
 
 /** Runs in the page. Returns what's wrong with the layout, in words. */
 function layoutProblems(root = '#app') {
@@ -119,9 +119,9 @@ test('notebook: the sidebar shrinks to icons, and keeps their names for hover an
   await signIn('owner');
   await page.setViewportSize({ width: 1100, height: 760 });
   await expect.poll(() => page.locator('.sidebar').evaluate((e) => e.getBoundingClientRect().width)).toBeLessThan(80);
-  const link = page.locator('#nav a[data-path=darvoza]');
-  await expect(link).toHaveAttribute('title', 'Darvoza');
-  await expect(link).toHaveAccessibleName(/Darvoza/);
+  const link = page.locator('#nav a[data-path=reyslar]');
+  await expect(link).toHaveAttribute('title', 'Reyslar');
+  await expect(link).toHaveAccessibleName(/Reyslar/);
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect.poll(() => page.locator('.sidebar').evaluate((e) => e.getBoundingClientRect().width)).toBeGreaterThan(200);
 });

@@ -113,14 +113,15 @@ test.describe('analytics, with exact numbers', () => {
     VALUES (?, ?, ?, ?, 'gps', 'gps', ?)`, vehicleId, tashkentDay(t), t, t + minutes * 60e3, near).lastInsertRowid);
   test.beforeEach(({ server }) => {
     server.run('DELETE FROM daily_stats WHERE day IN (?, ?)', DAY, PREV);
-    // The cameras' passes (trips_out, trips_in) are no reys any more: reys are GPS visits to named places.
+    // The cameras' passes (trips_out, trips_in) are no reys any more: reys are trips to a site (src/reys.js).
     stats(server, DAY, FLEET.fuel, { km: 100, engine_s: 36000, idle_s: 3600, fuel_used: 40, refuel_l: 100, drain_l: 10, trips_out: 2, trips_in: 7, turnaround_s: 1800, max_speed: 90, odometer: 5000 });
     stats(server, DAY, FLEET.fuel2, { km: 50, engine_s: 18000, idle_s: 9000, trips_out: 1, trips_in: 1 });
     stats(server, DAY, FLEET.mixer, { km: 2, engine_s: 600, idle_s: 0 });
     stats(server, PREV, FLEET.fuel, { km: 200, engine_s: 3600, trips_out: 2, trips_in: 2 });
     const at = (day, hour) => dayStart(day) + hour * 3600e3;
-    visits = [reys(server, FLEET.fuel, at(DAY, 8), 3), reys(server, FLEET.fuel2, at(DAY, 9), 1), reys(server, FLEET.fuel, at(PREV, 6), 8),
-      reys(server, FLEET.mixer, at(DAY, 12), 2, { countsTrip: 0 })]; // a filling station: no reys
+    const back = false; // the turnaround is of the trips below
+    visits = [reys(server, FLEET.fuel, at(DAY, 8), 3, { back }), reys(server, FLEET.fuel2, at(DAY, 9), 1, { back }), reys(server, FLEET.fuel, at(PREV, 6), 8, { back }),
+      reys(server, FLEET.mixer, at(DAY, 12), 2, { countsTrip: 0, back })]; // a filling station: no reys
     // Turnaround comes from the trip record (both yards): 20 and 40 min; a move from one yard to the other doesn't count.
     trips = [trip(server, FLEET.fuel, at(DAY, 8), 20), trip(server, FLEET.fuel, at(DAY, 10), 40), trip(server, FLEET.fuel, at(DAY, 13), 90, 2)];
   });
@@ -135,7 +136,7 @@ test.describe('analytics, with exact numbers', () => {
     expect(data.previousRange).toEqual({ from: PREV, to: PREV });
     const c = data.current;
     expect(c.km).toBe(152);
-    expect(c.trips, 'GPS visits to places that count: 3 + 1').toBe(4);
+    expect(c.trips, 'trips to places that count: 3 + 1').toBe(4);
     expect(c.tripsIn, "the cameras' entries, apart").toBe(8);
     expect(c.engineHours).toBe(15.2);
     expect(c.idleShare).toBe(Math.round((12600 / 54600) * 100));
@@ -193,12 +194,11 @@ test.describe('analytics, with exact numbers', () => {
     const v = reys(server, FLEET.fuel2, dayStart(y) + 10 * 3600e3, 2);
     try {
       const row = server.get('SELECT SUM(km) km FROM daily_stats WHERE day = ?', y);
-      const visits = server.get(`SELECT COUNT(*) n FROM place_visits x JOIN places p ON p.id = x.place_id AND p.counts_trip = 1
-        JOIN vehicles v ON v.id = x.vehicle_id AND v.active = 1 WHERE x.enter_t >= ? AND x.enter_t < ?`, dayStart(y), dayStart(y) + 86400e3).n;
+      const list = (await owner.get(`/api/trips?from=${y}&to=${y}`)).data;
       const { data } = await owner.get(`/api/analytics/overview?from=${y}&to=${y}`);
       expect(data.current.km).toBeCloseTo(row.km, 0);
-      expect(visits).toBeGreaterThanOrEqual(2);
-      expect(data.current.trips, "reys: the day's visits to places that count").toBe(visits);
+      expect(list.totals.trips).toBeGreaterThanOrEqual(2);
+      expect(data.current.trips, 'the same reys as on the Reyslar page').toBe(list.totals.trips);
     } finally { v.done(); }
   });
 

@@ -230,8 +230,9 @@ test('link: past passes move, days are recounted, trips appear; a vetoed pass st
   const day = T.dayOf(ts[0]);
   const d = s.h.get('SELECT trips_out, trips_in FROM daily_stats WHERE day = ? AND vehicle_id = 1', day);
   assert.deepEqual({ ...d }, { trips_out: 1, trips_in: 1 });
-  const list = s.trips.list({ from: T.addDays(day, -3), to: day });
+  const list = s.trips.list({ from: T.addDays(day, -3), to: day, all: true });
   assert.equal(list.trips.length, 3);
+  assert.equal(list.totals.trips, 0, 'no positions and no stops then: where they went is not known, so no reys');
   assert.ok(list.trips.every((t) => t.vehicleId === 1));
 });
 

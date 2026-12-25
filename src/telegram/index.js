@@ -45,6 +45,7 @@ class Telegram {
     const links = {
       vehicle: (id) => this.appLink(`v${id}`),
       places: (from, to, placeId = null) => (site ? `${site}/#/joylar?from=${from}&to=${to}${placeId ? `&place=${placeId}` : ''}` : null),
+      unnamed: (from, to) => (site ? `${site}/#/reyslar?from=${from}&to=${to}&nomsiz=1` : null), // each with its street and a button to name it
     };
     this.reports = new Reports({ h, analytics, poller, gate, config, places, links, log });
     // The mini app (docs/telegram-mini-app-plan.md): advertised by the bot only once it is set up in BotFather.

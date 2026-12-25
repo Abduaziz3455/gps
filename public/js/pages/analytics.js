@@ -11,7 +11,7 @@ import { PRESETS, rangeControl, rangeFromQuery, rangeText, replaceQuery, reportB
 const KPIS = [
   { k: 'trips', label: 'Reys', icon: 'pin', tone: 'violet', good: 1 },
   { k: 'km', label: 'Yurgan masofa', unit: 'km', icon: 'route', tone: 'blue', good: 0 },
-  { k: 'fuelUsed', label: "Yoqilg'i sarfi", unit: 'L', icon: 'fuel', tone: 'amber', good: -1 },
+  { k: 'fuelUsed', label: "Yoqilg'i sarfi", unit: 'L', icon: 'fuel', tone: 'amber', good: -1, per: 'fuelPer100' }, // fewer litres on fewer km is no saving: judged per 100 km
   { k: 'utilization', label: 'Mashinalar bandligi', unit: '%', icon: 'truck', tone: 'green', pp: true, good: 1 },
 ];
 const METRICS = { trips: ['Reys', 'reys', 'reys'], km: ['Km', 'km', 'km'], fuel: ["Yoqilg'i", 'L', "litr yoqilg'i"] };
@@ -24,10 +24,10 @@ function trend(cur, prev, { pp, good }) {
 }
 
 function tile(def, cur, prev, days) {
-  const v = cur[def.k], was = prev[def.k];
+  const v = cur[def.k], was = prev[def.k], per = def.per && cur[def.per] != null;
   return html`<div class="tile" title="${was == null ? null : `Oldingi ${days} kun: ${num(was)} ${def.unit || ''}`}">${patch(def.icon, def.tone)}
-    <span><b class="tile-value">${v == null ? '—' : num(v)}${v != null && def.unit ? html`<small>${def.unit}</small>` : ''}</b><span class="tile-sub">${def.k === 'fuelUsed' && cur.fuelTrucks ? `Yoqilg'i, ${cur.fuelTrucks} ta mashina` : def.label}</span>${was == null ? '' : html`<span class="tile-sub tile-was">oldin ${num(was)}</span>`}</span>
-    ${trend(v, was, def)}</div>`;
+    <span><b class="tile-value">${v == null ? '—' : num(v)}${v != null && def.unit ? html`<small>${def.unit}</small>` : ''}</b><span class="tile-sub">${def.k === 'fuelUsed' && cur.fuelTrucks ? `Yoqilg'i, ${cur.fuelTrucks} ta mashina` : def.label}</span>${per ? html`<span class="tile-sub tile-was" title="${prev[def.per] == null ? null : `Oldin ${num(prev[def.per], 1)} L/100 km`}">${num(cur[def.per], 1)} L/100 km</span>` : was == null ? '' : html`<span class="tile-sub tile-was">oldin ${num(was)}</span>`}</span>
+    ${def.per ? trend(cur[def.per], prev[def.per], def) : trend(v, was, def)}</div>`;
 }
 
 const some = (list, n = 3) => `${list.slice(0, n).map((v) => v.label).join(', ')}${list.length > n ? ` va yana ${list.length - n} ta` : ''}`;

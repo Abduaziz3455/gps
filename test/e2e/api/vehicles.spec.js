@@ -241,7 +241,7 @@ test.describe('track, days, events, stops', () => {
     expect([...data.map((d) => d.day)].sort()).toEqual(data.map((d) => d.day));
   });
 
-  test("days: reys are GPS visits to named places, the camera's passes apart", async ({ dispatcher, server }) => {
+  test("days: reys are trips to a site, the camera's passes apart", async ({ dispatcher, server }) => {
     const day = addDays(tashkentDay(), -3);
     const before = (await dispatcher.get(`/api/vehicles/${V}/days?from=${day}&to=${day}`)).data[0];
     const v = reys(server, V, dayStart(day) + 9 * 3600e3, 2);

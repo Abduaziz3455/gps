@@ -24,12 +24,14 @@ async function server({ telegramToken = null, telegram = null, poller = null } =
   const day = T.today();
   h.run(`INSERT INTO daily_stats (day, vehicle_id, km, engine_s, idle_s, trips_out, trips_in, updated_at) VALUES
     (?, 1, 100, 36000, 3600, 2, 3, 0), (?, 2, 50, 18000, 9000, 1, 1, 0)`, day, day);
-  // Reys are GPS visits to named places, not the camera's passes above: 3 + 1, and the filling station is no reys.
+  // Reys are trips from the yard to a site (src/reys.js), not the camera's passes above: 3 + 1; the ones only to the
+  // filling station are none.
   h.run(`INSERT INTO places (id, name, lat, lng, radius_m, counts_trip, created_at, updated_at) VALUES
     (1, 'Karyer', 41.3, 69.3, 150, 1, 0, 0), (2, 'Zapravka', 41.2, 69.2, 150, 0, 0, 0)`);
-  const at = (hh) => T.dayStart(day) + hh * 3600e3;
+  const now = Date.now(), at = (hh) => T.dayStart(day) + ((now - T.dayStart(day)) * hh) / 24; // within the day so far, whatever the hour
   for (const [place, vid, hh] of [[1, 1, 8], [1, 1, 10], [1, 1, 12], [1, 2, 9], [2, 1, 14], [2, 2, 15]]) {
-    h.run('INSERT INTO place_visits (place_id, vehicle_id, enter_t, exit_t, stopped_s) VALUES (?, ?, ?, ?, 600)', place, vid, at(hh), at(hh) + 900e3);
+    h.run('INSERT INTO place_visits (place_id, vehicle_id, enter_t, exit_t, stopped_s) VALUES (?, ?, ?, ?, 600)', place, vid, Math.round(at(hh)), Math.round(at(hh + 0.5)));
+    h.run('INSERT INTO trips (vehicle_id, day, start_t, end_t) VALUES (?, ?, ?, ?)', vid, day, Math.round(at(hh - 0.5)), Math.round(at(hh + 1)));
   }
   const ctx = { h, db, config: cfg, auth, gps: null, nvr: null, poller, gate: null, telegram, log: { error() {} } };
   ctx.analytics = new Analytics({ h, gps: null, config });
@@ -74,7 +76,7 @@ test('auth, roles, CSRF and analytics', async (t) => {
   const ov = await call('/api/analytics/overview', { cookie: owner });
   assert.equal(ov.status, 200);
   assert.equal(ov.data.current.km, 150);
-  assert.equal(ov.data.current.trips, 4, 'reys = GPS visits to places that count: 3 + 1');
+  assert.equal(ov.data.current.trips, 4, 'reys = trips to places that count: 3 + 1');
   assert.equal(ov.data.current.idleShare, Math.round((12600 / 54000) * 100));
   const rep = await call(`/api/reports/vehicles?from=${T.today()}&to=${T.today()}`, { cookie: disp });
   assert.equal(rep.status, 200, 'reports are for both roles');

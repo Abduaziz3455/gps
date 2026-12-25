@@ -1,6 +1,7 @@
 // Places: named areas on the map. Which place a point is in, and the panel that marks or edits one.
 /* global L */
 import { del, get, patch, post, state } from './api.js';
+import { latin } from './latin.js';
 import { $, confirmDialog, debounce, el, html, icon, toast, toastError, when } from './ui.js';
 
 export const RADIUS = { min: 50, max: 2000, def: 150 };
@@ -46,10 +47,11 @@ export function nameAt(lat, lng) {
   return placeAt(lat, lng)?.name || null;
 }
 
-/** A GPS address without the city and country every one of them ends with (as the bot's reports do). */
-export function shortAddress(a = '') {
-  for (const tail of [', Ташкент, Узбекистан', ', Узбекистан', ', Ташкент']) if (a.endsWith(tail) && a.length > tail.length) return a.slice(0, -tail.length);
-  return a;
+/** A GPS address in Latin letters, without the city and country every one of them ends with (as the bot's reports do). */
+export function shortAddress(address) {
+  const a = address || ''; // not every stop has one
+  for (const tail of [', Ташкент, Узбекистан', ', Узбекистан', ', Ташкент']) if (a.endsWith(tail) && a.length > tail.length) return latin(a.slice(0, -tail.length));
+  return latin(a);
 }
 
 /** Where a truck is, in the words people use. */

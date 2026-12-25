@@ -2,9 +2,10 @@
 /**
  * Places: areas the owner names on the map, starting from a point where a truck stopped ("Karyer", "Sergeli obyekti").
  *
- * A visit (reys) is one stay inside the circle with at least 5 min standing, the same rule as the stop marks on the
+ * A visit is one stay inside the circle with at least 5 min standing, the same rule as the stop marks on the
  * map, so driving through or waiting at a traffic light doesn't count. Visits are worked out from the stored position
- * samples in the background and kept in `place_visits`, so pages only read a small table.
+ * samples in the background and kept in `place_visits`, so pages only read a small table. What makes a reys of a trip is
+ * in src/reys.js.
  *
  * Suggestions: spots where several trucks keep stopping are found the same way and listed for the owner on the Joylar
  * page, who names one (it becomes a place) or ignores it. They are not drawn on the maps. An ignored spot comes back if
@@ -17,24 +18,22 @@ const bus = require('./bus');
 const T = require('./time');
 const { httpError } = require('./auth');
 const { haversineM, vehicleLabel, vehicleType } = require('./gps/normalize');
+const { StopFinder, MIN_STOP_MS, MERGE_GAP_MS, CLUSTER_M } = require('./stopfinder');
+const { reysIn } = require('./reys');
 
 // Thresholds checked against the real fleet on 4 Nov 2026 (1.5 days, 20 trucks); see docs/ARCHITECTURE.md, section 6a.
 const RADIUS = { min: 50, max: 2000, def: 150 }; // visit counts hardly change from 100 to 300 m; 75 m starts to miscount
 const NAME_MAX = 60;
-const MIN_STOP_MS = 5 * 60e3; // real stops fall into under 3 min (traffic) or 5+ min, with few in between
-const MERGE_GAP_MS = 20 * 60e3; // drift or a short shuffle is not a new visit; real trucks never came back within 20-90 min
 const REFRESH_EVERY_MS = 5 * 60e3;
 const REFRESH_WINDOW_MS = T.DAY; // records can arrive late, so the last day is always worked out again
 const M_PER_DEG = 111320;
 const NEAR_YARD_M = 500; // the plant's own street, where trucks queue (as in trips and the reports' camera check)
 const KNOWN_MARGIN_M = 100; // a truck this close to a place's circle is at that place (waiting at its gate)
-const UNNAMED_LOOKBACK_MS = 12 * 3600e3; // a truck standing since the evening before: that stop is not today's
-const UNNAMED_SPOT_M = 300; // one site: real mixers stood all over 350 x 200 m at one site on 2 Dec 2026
 const COMMON = {
   days: 30, // how far back to look
   everyMs: 3600e3,
   firstAfterMs: 5e3,
-  clusterM: 150, // visits this close to each other are one spot; at 100 m the busiest real site fell apart
+  clusterM: CLUSTER_M,
   minVisits: 3, minVehicles: 2, // one truck parked at its driver's home isn't a common place; one big pour is a real site
   yardMarginM: 100, placeMarginM: 50, hiddenM: 200,
   max: 20, // busiest first: naming or ignoring one brings the next
@@ -99,50 +98,6 @@ function findCommon(visits, dayOf = T.dayOf) {
     .filter((c) => c.n >= COMMON.minVisits && c.vehicles.size >= COMMON.minVehicles)
     .sort((x, y) => y.n - x.n)
     .map((c) => ({ lat: Math.round(c.lat * 1e6) / 1e6, lng: Math.round(c.lng * 1e6) / 1e6, visits: c.n, vehicles: c.vehicles.size, days: c.days.size }));
-}
-
-/**
- * Stops from position samples fed in time order: runs of standing samples, with pieces close in time and place added up
- * into one, because real trucks flicker to "moving" while they stand (166 pieces were 49 visits). `onStop` hears each
- * stop of 5+ min standing in all, as {vehicle_id, lat, lng, t} with the place and time where it began.
- */
-class StopFinder {
-  constructor(onStop) {
-    this.onStop = onStop;
-    this.runs = new Map(); // vehicle -> standing samples since its last move
-    this.open = new Map(); // vehicle -> the stop those runs add up to so far
-  }
-
-  _flush(vid) {
-    const v = this.open.get(vid);
-    if (v && v.stoppedMs >= MIN_STOP_MS) this.onStop({ vehicle_id: vid, lat: v.lat, lng: v.lng, t: v.start });
-    this.open.delete(vid);
-  }
-
-  _end(vid, r) {
-    const v = this.open.get(vid);
-    if (v && r.start - v.last <= MERGE_GAP_MS && haversineM(r.lat, r.lng, v.lat, v.lng) <= COMMON.clusterM) {
-      v.last = r.last;
-      v.stoppedMs += r.last - r.start;
-      return;
-    }
-    this._flush(vid);
-    this.open.set(vid, { start: r.start, last: r.last, lat: r.lat, lng: r.lng, stoppedMs: r.last - r.start });
-  }
-
-  add(p) {
-    const r = this.runs.get(p.vehicle_id);
-    if (p.status === 'moving') {
-      if (r) { r.last = p.t; this._end(p.vehicle_id, r); this.runs.delete(p.vehicle_id); }
-    } else if (r) r.last = p.t;
-    else this.runs.set(p.vehicle_id, { start: p.t, last: p.t, lat: p.lat, lng: p.lng });
-  }
-
-  finish() {
-    for (const [vid, r] of this.runs) this._end(vid, r);
-    this.runs.clear();
-    for (const vid of [...this.open.keys()]) this._flush(vid);
-  }
 }
 
 const yieldNow = () => new Promise((r) => { setImmediate(r); });
@@ -310,7 +265,7 @@ class Places {
         await yieldNow();
       }
       stops.finish();
-      const found = findCommon(visits);
+      const found = findCommon(visits).map((c) => ({ ...c, address: this._addressOf(visits.filter((v) => haversineM(v.lat, v.lng, c.lat, c.lng) <= COMMON.clusterM).reverse()) }));
       if (this.stopped) return;
       const released = this._releaseIgnored(visits, now);
       const changed = released || JSON.stringify(found) !== JSON.stringify(this.commonAll);
@@ -508,52 +463,20 @@ class Places {
   }
 
   /**
-   * Reys by GPS: visits to named places in [from, to] (days), one row per vehicle and place. Counted from the positions,
-   * so it doesn't depend on the gate cameras. A visit belongs to the day it began. counts_trip 0: the owner marked the
-   * place as no reys (the second yard, a filling station), listed apart in the reports. `until` (ms): visits begun
-   * before then only (the evening report: 00:00 to 20:00).
+   * Reys (src/reys.js) of trucks in the fleet that left the yard in [from, to] (days): one row per vehicle and place it
+   * went to, the busiest first. place_id null: places with no name yet. `until` (ms): only what had happened by then
+   * (the evening report: 00:00 to 20:00).
    */
   tripsByVehicle(from, to, { until = null } = {}) {
-    return this.h.all(`SELECT x.vehicle_id, p.id place_id, p.name, p.counts_trip, COUNT(*) trips FROM place_visits x JOIN places p ON p.id = x.place_id
-      JOIN vehicles v ON v.id = x.vehicle_id AND v.active = 1 WHERE x.enter_t >= ? AND x.enter_t < ?
-      GROUP BY x.vehicle_id, p.id ORDER BY trips DESC, p.name`, T.dayStart(from), until ?? T.dayStart(to) + T.DAY);
-  }
-
-  /**
-   * Stops of 5+ min that began in [from, to] (days) outside the yard's street and every named place: where trucks stood
-   * that has no name yet. The same rule as the suggestions. Stops within 300 m of each other are one spot; `top` are the
-   * busiest spots, with GoGPS's address of a stop there when it has one. `until` (ms): stops begun before then only.
-   */
-  async unnamedStops(from, to, { top = 3, until = null } = {}) {
-    const a = T.dayStart(from), b = until ?? T.dayStart(to) + T.DAY;
-    const y = this.cfg.yard;
     const active = new Set(this.h.all('SELECT id FROM vehicles WHERE active = 1').map((r) => r.id));
-    const found = [];
-    const stops = new StopFinder((s) => {
-      if (s.t < a || s.t >= b || !active.has(s.vehicle_id)) return;
-      if (haversineM(s.lat, s.lng, y.lat, y.lng) <= NEAR_YARD_M) return;
-      if (this.rows.some((p) => haversineM(s.lat, s.lng, p.lat, p.lng) <= p.radius_m + COMMON.placeMarginM)) return;
-      found.push(s);
-    });
-    // From earlier, so a stop that began before `from` is known as such and not counted as a new one.
-    for (let t = a - UNNAMED_LOOKBACK_MS; t < b; t += T.DAY) {
-      for (const p of this.h.all('SELECT vehicle_id, t, lat, lng, status FROM positions INDEXED BY positions_t WHERE t >= ? AND t < ? ORDER BY t', t, Math.min(t + T.DAY, b))) stops.add(p);
-      await yieldNow();
+    const rows = new Map();
+    for (const x of reysIn(this.h, { from, to, until, yard: this.cfg.yard })) {
+      if (!active.has(x.vehicleId)) continue;
+      const k = `${x.vehicleId}:${x.placeId}`;
+      if (!rows.has(k)) rows.set(k, { vehicle_id: x.vehicleId, place_id: x.placeId, name: x.name, trips: 0 });
+      rows.get(k).trips++;
     }
-    stops.finish();
-    const spots = [];
-    for (const s of found) {
-      let spot = spots.find((c) => haversineM(s.lat, s.lng, c.lat, c.lng) <= UNNAMED_SPOT_M);
-      if (!spot) spots.push(spot = { lat: s.lat, lng: s.lng, list: [] });
-      spot.lat = (spot.lat * spot.list.length + s.lat) / (spot.list.length + 1);
-      spot.lng = (spot.lng * spot.list.length + s.lng) / (spot.list.length + 1);
-      spot.list.push(s);
-    }
-    const busiest = spots.sort((x, y) => y.list.length - x.list.length).slice(0, top).map((c) => ({
-      lat: Math.round(c.lat * 1e5) / 1e5, lng: Math.round(c.lng * 1e5) / 1e5, stops: c.list.length,
-      vehicles: new Set(c.list.map((s) => s.vehicle_id)).size, address: this._addressOf(c.list),
-    }));
-    return { stops: found.length, vehicles: new Set(found.map((s) => s.vehicle_id)).size, spots: spots.length, top: busiest };
+    return [...rows.values()].sort((a, b) => b.trips - a.trips || String(a.name).localeCompare(String(b.name)));
   }
 
   /** GoGPS's address of one of these stops, from its stored stop segments; null when it has none yet. */

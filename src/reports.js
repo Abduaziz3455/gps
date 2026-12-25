@@ -6,19 +6,20 @@
  * The daily and monthly reports are short on purpose (the owner found a long one hard to read): one line of totals,
  * then one table with a truck per row (its reys, then a column per place: no name written twice), km, fuel drained and
  * the driver's first name and the truck's kind, and the place totals. How many of each kind of truck drove goes under the totals; under the table the
- * trucks that didn't drive, the ones GPS heard nothing from, and how often trucks stood at places with no name. Places
+ * trucks that didn't drive, the ones GPS heard nothing from, and how many reys went to places with no name. Places
  * that are no reys (second yard, filling station) are left out altogether: the owner asked (9 Dec 2026). Each is written twice: as a
  * Telegram rich message (Bot API 10.1) and as an ordinary HTML message, which goes out when Telegram refuses the rich
  * one.
  *
  * km and fuel are the same daily_stats the Hisobot page shows, so answering doesn't load GoGPS (a month used to take
- * minutes). A reys is a visit to a place the owner named, from the GPS positions (src/places.js): the gate cameras were
+ * minutes). A reys is a trip to a site, by GPS (src/reys.js), the same on the site: the gate cameras were
  * down for days at a time, and a truck's work is where it went, not how often it passed the gate.
  */
 const T = require('./time');
 const { hm, hmOn } = T;
 const { escape } = require('./telegram/format');
 const { vehicleLabel, prettyPlate, haversineM, plateKey } = require('./gps/normalize');
+const { latin } = require('../public/js/latin.js'); // the browser's own: one way of writing a street everywhere
 
 const MONTHS = ['Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'Iyun', 'Iyul', 'Avgust', 'Sentyabr', 'Oktyabr', 'Noyabr', 'Dekabr'];
 const WEEKDAYS = ['dushanba', 'seshanba', 'chorshanba', 'payshanba', 'juma', 'shanba', 'yakshanba'];
@@ -31,8 +32,9 @@ const attr = (s) => escape(s).replace(/"/g, '&quot;');
 const dayName = (day) => `${Number(day.slice(8, 10))}-${MONTHS[Number(day.slice(5, 7)) - 1].toLowerCase()}`;
 const link = (href, inner) => (href ? `<a href="${attr(href)}">${inner}</a>` : inner);
 
-/** Drop the city and country every GPS address ends with. */
-function shortAddress(a) {
+/** A GPS address in Latin letters, without the city and country every one of them ends with. */
+function shortAddress(a) { return latin(cityless(a)); }
+function cityless(a) {
   for (const tail of [', Ташкент, Узбекистан', ', Узбекистан']) {
     if (a.endsWith(tail) && a !== tail.replace(/^, /, '')) return a.slice(0, -tail.length);
   }
@@ -82,8 +84,7 @@ const stillText = (r) => (r.still.length ? `Yurmadi: ${r.still.map((c) => link(c
 const silentText = (r) => (r.silent.length
   ? `📵 Signal yo'q: ${r.silent.map((c) => `${link(c.href, escape(c.label))}${c.since ? ` (${dayName(c.since)}dan beri)` : ''}`).join(', ')}` : null);
 
-const unnamedText = (r) => (r.unnamed?.stops
-  ? `❔ Nomsiz joylarda ${r.unnamed.stops} marta to'xtashdi (${r.unnamed.spots} ta joy)${r.namePlacesHref ? ` · ${link(r.namePlacesHref, 'nom berish')}` : ''}` : null);
+const unnamedText = (r) => (r.unnamed ? `❔ ${r.unnamed} ta reys nomsiz joyga${r.namePlacesHref ? ` · ${link(r.namePlacesHref, 'nom berish')}` : ''}` : null);
 
 /**
  * The report as a rich message: one table, a truck per row and a place per column, so no name is written twice.
@@ -153,24 +154,24 @@ class Reports {
   name(v) { return `<b>${escape(vehicleLabel(v))}</b>`; }
 
   /**
-   * The numbers of a report for [from, to]: every truck that drove, went to a named place or lost fuel, with its reys
+   * The numbers of a report for [from, to]: every truck that drove, went to a site or lost fuel, with its reys
    * per place, km and fuel drained; the rest of the fleet, which stood or sent nothing; the places that count as reys, in
-   * order of their reys (the owner marks those that don't on the Joylar page); the fleet's km; stops at unnamed places.
+   * order of their reys, those with no name together at the end; the fleet's km.
    * `until` (ms): the period ends then, not at the end of `to`: the evening report is the day to 20:00, whenever it is
    * made, so its km are asked of GoGPS for those hours (the day's stored km go on growing).
    */
   async data(from, to, { until = null } = {}) {
     const byPlace = new Map(), byCar = new Map();
     for (const r of this.places?.tripsByVehicle(from, to, { until }) || []) {
-      const p = byPlace.get(r.place_id) || { id: r.place_id, name: r.name, counts: r.counts_trip !== 0, trips: 0 };
+      const p = byPlace.get(r.place_id) || { id: r.place_id, name: r.name ?? 'Nomsiz joy', trips: 0 };
       p.trips += r.trips;
       byPlace.set(r.place_id, p);
-      if (!p.counts) continue;
       if (!byCar.has(r.vehicle_id)) byCar.set(r.vehicle_id, new Map());
       byCar.get(r.vehicle_id).set(r.place_id, r.trips);
     }
-    const all = [...byPlace.values()].sort((a, b) => b.trips - a.trips || a.name.localeCompare(b.name))
-      .map((p) => ({ ...p, href: this.links.places?.(from, to, p.id) ?? null }));
+    const nameless = (p) => p.id == null;
+    const places = [...byPlace.values()].sort((a, b) => nameless(a) - nameless(b) || b.trips - a.trips || a.name.localeCompare(b.name))
+      .map((p) => ({ ...p, href: (nameless(p) ? this.links.unnamed?.(from, to) : this.links.places?.(from, to, p.id)) ?? null }));
     let stats = new Map(this.h.all(`SELECT v.*, SUM(d.km) km, SUM(d.drain_l) drain_l
       FROM daily_stats d JOIN vehicles v ON v.id = d.vehicle_id AND v.active = 1 WHERE d.day BETWEEN ? AND ? GROUP BY v.id`, from, to).map((v) => [v.id, v]));
     if (until != null) {
@@ -187,9 +188,9 @@ class Reports {
     const cars = [], still = [];
     for (const id of new Set([...fleet.keys(), ...stats.keys(), ...byCar.keys()])) {
       const v = stats.get(id) || fleet.get(id) || this.h.get('SELECT * FROM vehicles WHERE id = ?', id);
-      const places = byCar.get(id) || new Map();
+      const went = byCar.get(id) || new Map();
       const c = { id, label: vehicleLabel(v), href: this.links.vehicle?.(id) ?? null, km: v.km || 0, drain: v.drain_l || 0,
-        byPlace: places, trips: [...places.values()].reduce((a, x) => a + x, 0),
+        byPlace: went, trips: [...went.values()].reduce((a, x) => a + x, 0),
         type: v.type, driver: v.driver || null };
       // A row is for a truck that made reys; the rest go on the Yurmadi line, km or not (the owner asked, 9 Dec 2026). A
       // fuel drain keeps its row all the same: the warning would be lost.
@@ -210,12 +211,8 @@ class Reports {
       still.splice(still.indexOf(c), 1);
     }
     for (const list of [still, silent]) list.sort((a, b) => a.label.localeCompare(b.label));
-    let unnamed = null;
-    try {
-      if (this.places) unnamed = await this.places.unnamedStops(from, to, { top: 0, until });
-    } catch (e) { this.log.warn?.(`unnamed stops for the report: ${e.message}`); }
     const sum = (k) => cars.reduce((a, c) => a + (c[k] || 0), 0);
-    return { cars, still, silent, places: all.filter((p) => p.counts), unnamed, namePlacesHref: this.links.places?.(from, to) ?? null,
+    return { cars, still, silent, places, unnamed: byPlace.get(null)?.trips || 0, namePlacesHref: this.links.unnamed?.(from, to) ?? null,
       trips: sum('trips'), km: sum('km'), drain: sum('drain') };
   }
 

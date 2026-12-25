@@ -11,18 +11,22 @@ const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const REPORT_TABS = [
   { path: 'tahlil', label: 'Umumiy', owner: true },
   { path: 'hisobot', label: 'Mashinalar' },
-  { path: 'reyslar', label: 'Reyslar' },
   { path: 'joylar', label: 'Joylar' },
 ];
+const TRIP_TABS = [
+  { path: 'reyslar', label: 'Reyslar' },
+  { path: 'darvoza', label: 'Darvoza' },
+];
 
-/** Tahlil, Hisobot, Reyslar and Joylar are one section of the menu; each stays its own page with its own address. */
-function reportTabs(active) {
-  return html`<nav class="tabs no-print" aria-label="Hisobot bo'limlari">${REPORT_TABS.filter((t) => !t.owner || state.isOwner)
+/** The tabs of the section `active` is in: Hisobot, or Reyslar with the gate. Each tab stays its own page with its own address. */
+export function pageTabs(active) {
+  const trips = TRIP_TABS.some((t) => t.path === active);
+  return html`<nav class="tabs no-print" aria-label="${trips ? "Reyslar bo'limlari" : "Hisobot bo'limlari"}">${(trips ? TRIP_TABS : REPORT_TABS).filter((t) => !t.owner || state.isOwner)
     .map((t) => html`<a href="#/${t.path}" aria-current="${t.path === active ? 'page' : 'false'}">${t.label}</a>`)}</nav>`;
 }
 
 /** The top of each tab: where you are in the section, the days it covers, CSV and print. `ids`: of the dates, CSV, print. */
-export const reportBar = (active, [range, csv, print]) => html`<div class="bar no-print">${reportTabs(active)}<span class="spacer"></span><div class="rp-tools"><details class="range" id="${range}"></details>
+export const reportBar = (active, [range, csv, print]) => html`<div class="bar no-print">${pageTabs(active)}<span class="spacer"></span><div class="rp-tools"><details class="range" id="${range}"></details>
   <button class="icon-btn boxed" type="button" id="${csv}" title="Jadval fayli (CSV)" aria-label="Jadval fayli (CSV)">${icon('download')}</button>${print ? html`<button class="icon-btn boxed" type="button" id="${print}" title="Chop etish" aria-label="Chop etish">${icon('print')}</button>` : ''}</div></div>`;
 
 /** A truck in a table: its picture and plate. */
@@ -118,7 +122,7 @@ const NO_ENGINE = "Noma'lum: bu mashinaning GPS qurilmasi motorni doim yoniq deb
 
 export const VCOLS = [
   { key: 'label', label: 'Mashina', text: true },
-  { key: 'trips', label: 'Reys', d: 0, title: "Nomi berilgan joylarga borishlar (GPS)" },
+  { key: 'trips', label: 'Reys', d: 0, title: "Hovlidan chiqib, obyektda to'xtagan reyslar (GPS)" },
   { key: 'km', label: 'Km', d: 1 },
   { key: 'engineHours', label: 'Motosoat', d: 1, unknown: NO_ENGINE },
   { key: 'idleShare', label: 'Salt %', d: 0 },

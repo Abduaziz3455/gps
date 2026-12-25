@@ -296,6 +296,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-2); 
 .tile-value { font-size: 27px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; white-space: nowrap; }
 .tile-value small { font-size: 14px; font-weight: 600; color: var(--text-3); margin-left: 3px; }
 .tile-sub { font-size: 13px; color: var(--text-3); overflow-wrap: anywhere; }
+.tile-note { display: block; font-size: 13px; font-weight: 600; color: var(--warn); }
+.spot-street { display: block; }
+.tr-name { margin-left: 8px; }
 button.tile { text-align: left; cursor: pointer; font: inherit; color: inherit; }
 button.tile[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--accent-2); }
 

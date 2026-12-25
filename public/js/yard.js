@@ -20,7 +20,7 @@ export function yardBoxes(yard) {
   const groups = [{ name: yard.main, list: [...yard.inside.filter((x) => x.fleet), ...yard.gpsOnly] }, ...yard.others,
     ...(outside.length ? [{ name: 'Begona mashinalar', list: outside }] : [])];
   return {
-    count: yard.fleet + outside.length,
+    count: yard.fleet, // ours, as on Bugun; those that aren't have a box and a count of their own
     markup: html`${groups.map((g) => html`<div class="yard-box"><h3>${icon('home')} ${g.name} <span class="count">${g.list.length || ''}</span></h3>
       ${g.list.length ? html`<div class="yard-trucks">${[...g.list].sort((a, b) => (a.since || 0) - (b.since || 0)).map(row)}</div>` : html`<p class="muted">Bo'sh</p>`}</div>`)}`,
   };

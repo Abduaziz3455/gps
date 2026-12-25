@@ -30,14 +30,14 @@ export default {
 
     const draw = () => {
       const { today: t, events } = last('home');
-      const { trips, worked } = doneToday();
+      const { trips, unnamed, worked } = doneToday();
       setHtml(host, html`
         ${fleet()}
         <section class="tg-section">
           <div class="tg-h-row"><h2 class="tg-h">Bugun</h2><a href="#/hisobot">Hisobot</a></div>
           <div class="tg-tiles">
             ${tile('#/darvoza?tab=hovli', 'home', 'violet', t.insideOutside ? `Hovlida, +${t.insideOutside} begona` : 'Hozir hovlida', t.insideFleet ?? '—')}
-            ${tile('#/hisobot', 'pin', 'green', 'Bugungi reys', trips)}
+            ${tile('#/hisobot', 'pin', 'green', unnamed ? `Reys, ${unnamed} tasi nomsiz joyga` : 'Bugungi reys', trips)}
             ${tile('#/hisobot', 'truck', 'blue', 'Mashina ishladi', worked)}
           </div>
           <div class="tg-tiles">
