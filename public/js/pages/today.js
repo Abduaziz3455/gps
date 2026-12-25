@@ -77,6 +77,7 @@ export default {
       const home = inYards();
       const away = live().filter((v) => !home.has(v.id)).sort(byStatus); // with those in the yards: the whole fleet
       at('tdAwayN').textContent = away.length || '';
+      main.querySelector('.today-where').classList.toggle('few', away.length <= FEW); // beside a full yard they would leave a hole
       redraw(at('tdAway'), away.length ? html`${away.map((v) => truckRow(v, v.status === 'moving' && v.speed >= 1 ? html`<b>${num(v.speed)}</b> km/soat`
         : html`<span class="status ${v.status}">${statusText(v)}</span>`))}` : html`<div class="empty">Hamma mashina hovlida</div>`);
       fit();

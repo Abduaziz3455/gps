@@ -750,7 +750,10 @@ table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .today-top { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(330px, 1fr); gap: 20px; }
 .today-where.open { align-items: start; }
 .today-where > .card { display: flex; flex-direction: column; }
-.today-where .truck-list { flex: 1; align-content: space-between; } /* both cards end on one line */
+.today-where .truck-list { flex: 1; align-content: start; } /* both cards end on one line */
+.today-where.few { grid-template-columns: minmax(0, 1fr); } /* a few trucks out: side by side in a card of their own, the yards under them */
+.today-where.few .truck-list { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); column-gap: 20px; }
+.today-where.few .yard-trucks { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
 .today-where .more { flex: none; }
 .today-where .more[aria-expanded="true"] svg { transform: rotate(180deg); }
 

@@ -82,3 +82,29 @@ test('the trucks outside: as many as fit beside the yards, all of them on a pres
   await more.click();
   await expect(rows.filter({ visible: true })).toHaveCount(shown);
 });
+
+test('two trucks outside: side by side over the yards, no hole between them', async ({ page, signIn }) => {
+  await page.route('**/api/stream', (r) => r.abort());
+  test.info().annotations.push({ type: 'allow-errors' });
+  let home = [];
+  const vehicles = async (r) => {
+    const res = await r.fetch(), all = await res.json();
+    home = all.slice(2);
+    await r.fulfill({ response: res, json: all.map((v, i) => ({ ...v, yard: null, inYard: i >= 2, status: i < 2 ? 'moving' : 'stopped', speed: i < 2 ? 17 : 0 })) });
+  };
+  await page.route(/\/api\/vehicles$/, vehicles);
+  await page.route(/\/api\/yard$/, async (r) => {
+    const res = await r.fetch();
+    await expect.poll(() => home.length).toBeGreaterThan(0);
+    const list = home.map((v) => ({ vehicleId: v.id, label: v.label, type: v.type, fleet: true, since: Date.now() - 3600e3 }));
+    await r.fulfill({ response: res, json: { ...(await res.json()), fleet: list.length, inside: [], gpsOnly: list, others: [] } });
+  });
+  await signIn('dispatcher', 'bugun');
+  const rows = page.locator('#tdAway .truck-row');
+  await expect(rows).toHaveCount(2);
+  const [a, b] = await rows.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()));
+  expect(a.top).toBe(b.top);
+  const [away, yards] = await page.locator('.today-where > .card').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()));
+  expect(away.bottom - a.bottom, 'the card ends under them').toBeLessThan(30);
+  expect(yards.top).toBeGreaterThan(away.bottom);
+});

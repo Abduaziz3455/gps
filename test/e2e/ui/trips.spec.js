@@ -35,7 +35,7 @@ test('a row opens the details, photos of both passes and the stop; it leads to t
   try {
     await ready(owner, truck);
     await signIn('owner', `reyslar?from=${truck.day}&to=${truck.day}&vehicle=${truck.id}`);
-    await page.locator('#trRows tbody tr').first().click();
+    await page.locator('#trRows tbody tr .cell-truck').first().click(); // not the middle of the row: "Nomlash" can be there
     const modal = page.locator('.modal');
     await expect(modal).toBeVisible();
     await expect(modal).toContainText('Chiqish kamerasi');
