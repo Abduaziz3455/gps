@@ -20,16 +20,25 @@ export function statusCounts() {
   return c;
 }
 
-/** Today so far: reys, how many of them to places with no name yet, and how many trucks have worked (a reys or 5 km, as in the reports). */
+/** Today so far: reys, and how many trucks have worked (a reys or 5 km, as in the reports). */
 export function doneToday() {
-  let trips = 0, unnamed = 0, worked = 0;
+  let trips = 0, worked = 0;
   for (const v of state.vehicles.values()) {
     if (!v.inGps || !v.today) continue;
     trips += v.today.trips;
-    unnamed += v.today.unnamed || 0;
     if (v.today.trips > 0 || v.today.km >= 5) worked++;
   }
-  return { trips, unnamed, worked };
+  return { trips, worked };
+}
+
+/** Today's reys against the usual number by this hour; nothing while none are usual yet (early morning, a new system). */
+export const usualText = (day) => (day?.usualTrips ? `odatda shu paytda ${day.usualTrips}` : '');
+
+/** Today's sites for a small list: the `n` busiest, and how many reys went to the rest. */
+export function topSites(sites, n) {
+  if (sites.length <= n) return { top: sites, more: 0, rest: 0 };
+  const rest = sites.slice(n - 1);
+  return { top: sites.slice(0, n - 1), more: rest.length, rest: rest.reduce((a, s) => a + s.trips, 0) };
 }
 
 /** Working trucks first, the fastest on top; then by name. */

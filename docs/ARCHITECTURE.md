@@ -176,12 +176,12 @@ from the user menu. Each page keeps its own address, and what is chosen on it (d
 
 | Page | Dispatcher | Owner | What it shows |
 |---|:-:|:-:|---|
-| **Bugun** (the first page) | ✓ | ✓ | How the day goes: the fleet by status, what needs attention, trucks in the yards, reys, trucks at work, km and idle hours so far, who is out, who stands in which yard |
+| **Bugun** (the first page) | ✓ | ✓ | How the day goes: the fleet by status, what needs attention, trucks in the yards, reys (against the usual by this hour), trucks at work, km and idle hours so far, where the reys went, who is out, who stands in which yard |
 | **Xarita** (live map) | ✓ | ✓ | All vehicles live, over the map a list of those at work and those in the yards, with status filters; a truck's card (speed, where, since when, signal age, today's reys / km); follow mode; today's track; the road the pressed truck just drove; the yards on the map |
 | **Reyslar** | ✓ | ✓ | A row per reys and the trucks on their way (section 6b); those to a place with no name with its street and a button to name it; filters by truck and place, where trucks went most, CSV, print |
 | **Reyslar > Darvoza** (gate & yard) | ✓ | ✓ | A day's exits and returns at both yards, from GPS (`/api/passes`), with the photo when a camera saw it; vehicles that aren't ours and plates not read, from the cameras; who is inside now and for how long; filters; photo viewer; correcting a wrong truck |
 | **Ogohlantirishlar** (alerts) | ✓ | ✓ | Rule hits (section 7): on top "Hozir muhim", then by kind; a truck with several is one line that opens. One, a truck's, a kind's or all are marked as seen |
-| **Transport** | ✓ | ✓ | Every vehicle as a card with its picture, status, place and today's figures; status filters |
+| **Transport** | ✓ | ✓ | Every vehicle as a card with its picture, status, driver, place and today's figures; status filters |
 | **A truck's page** (`#/transport/<id>`) | ✓ | ✓ | One day of one truck: the day as a coloured strip, the track with stops, the day in words (yards, road, stops, gate, fuel); reys or km over 14 days, L/100 km, days worked, places; the owner marks a stop as a place here |
 | **Hisobot > Umumiy** | — | ✓ | At a glance: reys, km, fuel and utilization against the period before, day by day, what needs attention (fuel drains, over-norm fuel, idle vehicles, outside vehicles), the ten trucks that worked most |
 | **Hisobot > Mashinalar** | ✓ | ✓ | Any range, a row per vehicle, totals, CSV, print. Six columns; "Yana ustunlar" shows the other six (`?sort=<column>` opens it sorted) |
@@ -256,6 +256,11 @@ day's bar opens that day in Mashinalar), an attention list and the ten trucks th
 (engine hours, idling, turnaround, refuels, max speed) is in the Mashinalar table. Bugun has the idle hours and their share
 of the engine hours (`today()`, the same rules) in place of the fuel: 36–67% of the engines' time a day in Dec 2026, known
 for almost every truck, while the fuel is known for 3 to 5 of them.
+
+"Odatda shu paytda 8" under today's reys (`usualByNow`) is the middle of the last 14 days' reys **by this time of day**, days
+without any left out; against whole days the morning would always look bad (33 by midnight, 6 by noon, 15 by 15:00, 25 Dec
+2026). Not by weekday: four Sundays had 34, 9, 16 and 53. Nothing is said while the usual is 0 or fewer than 5 days had
+reys. "Bugun qayerga" (`sitesToday`) counts the same reys by site, the nameless ones together.
 
 The truck page's L/100 km and utilization come from the same query as the Mashinalar row (`byVehicle`), over the 14
 days ending on the chosen day. A single day's utilization would only ever be 0 or 100%.
@@ -623,8 +628,8 @@ last answer at once and then asks for news (`keep`/`last` in `parts.js`).
 
 **The first screen** (Bugun) has no list of alerts: a bell with how many are open. Behind it they are as on the site, by
 kind and in it by truck (`public/js/alerts.js`, shared): a truck with several is one row, "3 marta". After the fleet come how many trucks are in the
-yards now, the reys done so far and how many trucks have worked (a reys or 5 km), then the road and the idle hours. Exits and returns
-are not counted here (the owner, 21 Dec 2026: no use to them); the passes are on Darvoza. The site shows the same five;
+yards now, the reys done so far and how many trucks have worked (a reys or 5 km), then the road and the idle hours, and the day's five busiest sites. Exits and returns
+are not counted here (the owner, 21 Dec 2026: no use to them); the passes are on Darvoza. The site shows the same five and six sites;
 on a phone nothing more, on wider screens also who is out (as many as
 reach the end of the card beside it, the rest on a press) and who stands in which yard.
 

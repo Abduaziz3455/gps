@@ -93,6 +93,7 @@ export default {
           <button class="icon-btn tk-close" id="dClose" aria-label="Yopish">${icon('close')}</button>
           <div class="tk-pic ${v.status}">${art(v.type, v.status)}</div>
           <div class="tk-id"><h2>${plate(v.label, 'large')}</h2><span class="status ${v.status}">${statusText(v)}</span></div>
+          ${v.driver ? html`<p class="tk-where tk-driver" title="Haydovchi">${icon('user')}<span>${v.driver}</span></p>` : ''}
           <p class="tk-where" title="${v.address || ''}">${icon('pin')}<span>${whereText(v) || "Joy noma'lum"}${quiet ? html`<small>Oxirgi signal: ${when(v.recordTime)}</small>` : ''}</span></p>
           ${layer.way.from ? html`<p class="tk-where tk-from">${icon('route')}<span>${cameFrom(layer.way.from)}</span></p>` : ''}
           <div class="tk-nums"><span><b>${v.today.trips}</b>reys</span><span><b>${num(v.today.km)}</b>km</span>${fuel ? html`<span><b>${num(fuel[0])}</b>${fuel[1]}</span>` : ''}</div>

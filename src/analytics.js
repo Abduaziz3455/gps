@@ -20,7 +20,7 @@
 const bus = require('./bus');
 const T = require('./time');
 const { vehicleLabel, vehicleType, prettyPlate, normalizeFuelEvent } = require('./gps/normalize');
-const { reysIn } = require('./reys');
+const { reysIn, MIN_UNNAMED_MS } = require('./reys');
 
 const COUNTED = "('confirmed','unconfirmed','history')"; // real passes (vetoed maneuvers and pending excluded)
 const TURNAROUND_MAX_MS = 12 * 3600e3;
@@ -46,6 +46,14 @@ const ALWAYS_ON_S = 23 * 3600;
  * fleet's L/100 km from 76 down to 52.
  */
 const fromSensor = (column) => `CASE WHEN fuel_used = 0 AND km >= 20 THEN NULL ELSE ${column} END`;
+
+/**
+ * "Usual" on Bugun: the middle of the last 14 days' reys by this time of day. The middle, not the average: between 27 Nov
+ * and 24 Dec 2026 a day had 5 to 96. Not by weekday: those days show no pattern (Sundays 34, 9, 16 and 53).
+ */
+const USUAL_DAYS = 14;
+const USUAL_MIN_DAYS = 5; // fewer with any reys: nothing is usual yet
+const MIN_NAMED_MS = 5 * 60e3; // a visit is known after standing this long (src/places.js)
 
 const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
 const hours = (s) => (s == null ? null : r1(s / 3600));
@@ -434,6 +442,37 @@ class Analytics {
     });
   }
 
+  /** How many reys there usually are by this time of day, or null. Counted when they would have shown on the page. */
+  usualByNow(now = Date.now()) {
+    const slot = Math.floor(now / 300e3);
+    if (this._usual?.slot === slot) return this._usual.n;
+    const day = T.today(now), into = now - T.dayStart(day);
+    const days = new Map(T.daysBetween(T.addDays(day, -USUAL_DAYS), T.addDays(day, -1)).map((d) => [d, { all: 0, byNow: 0 }]));
+    for (const x of this.reysList(T.addDays(day, -USUAL_DAYS), T.addDays(day, -1))) {
+      const d = days.get(x.day);
+      d.all++;
+      if (x.t + (x.placeId == null ? MIN_UNNAMED_MS : MIN_NAMED_MS) - T.dayStart(x.day) <= into) d.byNow++;
+    }
+    const worked = [...days.values()].filter((d) => d.all).map((d) => d.byNow).sort((a, b) => a - b); // days the plant stood are no measure
+    const mid = worked.length >> 1;
+    const n = worked.length < USUAL_MIN_DAYS ? null : Math.round(worked.length % 2 ? worked[mid] : (worked[mid - 1] + worked[mid]) / 2);
+    this._usual = { slot, n };
+    return n;
+  }
+
+  /** Today's reys by where they went, most first: [{placeId, name, trips}]; placeId null: every place with no name, together. */
+  sitesToday(day = T.today()) {
+    const fleet = new Set(this.h.all('SELECT id FROM vehicles WHERE active = 1 AND in_gps = 1').map((v) => v.id)); // whose reys the page counts
+    const by = new Map();
+    for (const x of this.reysList(day, day)) {
+      if (!fleet.has(x.vehicleId)) continue;
+      const s = by.get(x.placeId) || { placeId: x.placeId, name: x.name, trips: 0 };
+      s.trips++;
+      by.set(x.placeId, s);
+    }
+    return [...by.values()].sort((a, b) => b.trips - a.trips || (a.name || '').localeCompare(b.name || ''));
+  }
+
   /**
    * Today's numbers for the dispatcher header. The fleet's exits and returns are the trip record's (both yards, GPS;
    * worked out every 15 min and after each camera pass); outside vehicles are only seen by the cameras.
@@ -451,7 +490,8 @@ class Analytics {
     const e = this.h.get(`${DAYS} SELECT SUM(engine_s) engine_s, SUM(idle_s) idle_s FROM d JOIN vehicles v ON v.id = d.vehicle_id AND v.active = 1`, '[]', day, day, day);
     const unacked = this.h.get('SELECT COUNT(*) n FROM alerts WHERE acked_at IS NULL AND t >= ?', Date.now() - 7 * T.DAY).n;
     return { day, tripsOut: tr.out_fleet || 0, tripsIn: tr.in_fleet || 0, outsideIn: g.in_outside || 0, gateTotal: g.total || 0, km: r1(s.km), fuel: r1(s.fuel), fuelTrucks: s.fuel_trucks,
-      idleHours: e.engine_s ? hours(e.idle_s) : null, idleShare: e.engine_s ? Math.round((e.idle_s / e.engine_s) * 100) : null, unackedAlerts: unacked };
+      idleHours: e.engine_s ? hours(e.idle_s) : null, idleShare: e.engine_s ? Math.round((e.idle_s / e.engine_s) * 100) : null, unackedAlerts: unacked,
+      usualTrips: this.usualByNow(), sites: this.sitesToday(day) };
   }
 }
 

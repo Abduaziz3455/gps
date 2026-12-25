@@ -65,15 +65,13 @@ function buildApi(ctx) {
     const day = T.today();
     const stats = new Map(h.all(`SELECT vehicle_id, km, ${fromSensor('fuel_used')} fuel, ${fromSensor('fuel_end')} level FROM daily_stats WHERE day = ?`, day).map((s) => [s.vehicle_id, s]));
     const reys = analytics.reys(day, day); // as on the Hisobot pages and in the Telegram reports
-    const unnamed = new Map(); // of them, to places with no name yet
-    for (const x of analytics.reysList(day, day)) if (x.placeId == null) unnamed.set(x.vehicleId, (unnamed.get(x.vehicleId) || 0) + 1);
     const lastGate = new Map(h.all(`SELECT g.* FROM gate_events g JOIN (SELECT vehicle_id, MAX(t) t FROM gate_events
       WHERE vehicle_id IS NOT NULL AND status != 'vetoed' GROUP BY vehicle_id) x ON x.vehicle_id = g.vehicle_id AND x.t = g.t`).map((g) => [g.vehicle_id, g]));
     return vehicleRows().filter((v) => v.active).map((v) => {
       const s = stats.get(v.id), g = lastGate.get(v.id);
       return {
         ...liveView(v, poller?.live.get(v.id)), driver: v.driver || '',
-        today: { km: s ? Math.round(s.km * 10) / 10 : 0, trips: reys.get(v.id) || 0, unnamed: unnamed.get(v.id) || 0, fuel: s?.fuel ?? null, fuelLevel: s?.level ?? null },
+        today: { km: s ? Math.round(s.km * 10) / 10 : 0, trips: reys.get(v.id) || 0, fuel: s?.fuel ?? null, fuelLevel: s?.level ?? null },
         lastGate: g ? { id: g.id, t: g.t, direction: g.direction } : null,
       };
     });

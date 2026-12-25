@@ -53,6 +53,7 @@ export function truckHead(v, side = '') {
   return html`<div class="tg-truck"><span class="tg-pic big">${art(v.type, v.status)}</span>
       <div class="tg-row-main">${plate(v.label)}<span class="small"><span class="status ${v.status}">${STATUS[v.status] || v.status}</span>${v.status === 'moving' && v.speed >= 1 ? ` · ${speedText(v)}` : ''}${old && !v.cameraOnly ? html` <span class="muted">· signal ${ago(v.recordTime)}</span>` : ''}</span></div>
       ${side}</div>
+    ${v.driver ? html`<div class="tg-where">${icon('user')}<span>${v.driver}</span></div>` : ''}
     <div class="tg-where">${icon('pin')}<span>${whereText(v) || (v.cameraOnly ? "GPS trekeri yo'q" : "Joy noma'lum")}</span></div>
     ${v.gpsName && v.gpsName !== v.label ? html`<div class="small muted">GPS'da: ${v.gpsName}</div>` : ''}`;
 }

@@ -125,6 +125,35 @@ test('the big number opens the trucks that are moving; the idle hours open the r
   await expect(page).toHaveURL(/#\/transport\?holat=moving/);
 });
 
+test('today against the usual by this hour, and where the reys went; a site opens its reys', async ({ page, signIn, server }) => {
+  const site = (i, trips) => ({ placeId: 900 + i, name: `Obyekt ${i}`, trips });
+  let sites = [site(1, 9), { placeId: null, name: null, trips: 4 }, site(2, 3), site(3, 2), site(4, 2), site(5, 1), site(6, 1), site(7, 1)], usualTrips = 15;
+  await page.route('**/api/today', async (r) => { const res = await r.fetch(); await r.fulfill({ response: res, json: { ...await res.json(), usualTrips, sites } }); });
+  await signIn('dispatcher', 'bugun');
+  await expect(page.locator('#tdTiles .tile', { hasText: 'Bugungi reys' })).toContainText('odatda shu paytda 15');
+  const cells = page.locator('#tdSites .site');
+  await expect(cells).toHaveText(['Obyekt 19', 'Nomsiz joylar4', 'Obyekt 23', 'Obyekt 32', 'Obyekt 42', 'Yana 3 ta joy3']);
+  await expect(cells.nth(0)).toHaveAttribute('href', '#/reyslar?place=901');
+  await cells.nth(1).click();
+  await expect(page).toHaveURL(/#\/reyslar\?nomsiz=1/);
+  [sites, usualTrips] = [[], null]; // early morning
+  await page.goBack();
+  await expect(page.locator('#tdTiles .tile').first()).toBeVisible();
+  await expect(page.locator('#tdSites')).toBeHidden();
+  await expect(page.locator('#tdTiles .tile-note')).toHaveCount(0);
+});
+
+test('the driver is on the truck\'s card and on the map\'s; a truck without one has no empty line', async ({ page, signIn, server }) => {
+  server.run("UPDATE vehicles SET driver = 'Valiyev Ali' WHERE id = ?", FLEET.fuel);
+  try {
+    await signIn('dispatcher', 'transport');
+    await expect(page.locator(`.tcard[data-id="${FLEET.fuel}"] .tcard-driver`)).toHaveText('Valiyev Ali');
+    await expect(page.locator(`.tcard[data-id="${FLEET.fuel2}"] .tcard-driver`)).toHaveCount(0);
+    await page.goto(`${server.url}/#/xarita?v=${FLEET.fuel}`);
+    await expect(page.locator('#drawer .tk-driver')).toHaveText('Valiyev Ali');
+  } finally { server.run('UPDATE vehicles SET driver = NULL WHERE id = ?', FLEET.fuel); }
+});
+
 test('what needs someone now comes before newer alerts that can wait', async ({ page, signIn, server, owner }) => {
   await owner.post('/api/alerts/ack-all');
   const t = Date.now();

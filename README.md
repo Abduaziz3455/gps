@@ -12,7 +12,7 @@ The menu has five items: Bugun, Xarita, Reyslar, Transport and Hisobot. Darvoza 
 
 | Page | Who | |
 |---|---|---|
-| **Bugun** | everyone | The first page: the fleet by status, what needs attention, today's reys, km and idle hours, who is out, who stands in which yard |
+| **Bugun** | everyone | The first page: the fleet by status, what needs attention, today's reys against the usual by this hour, km, idle hours, where the reys went, who is out, who stands in which yard |
 | **Xarita** | everyone | Live positions every 10 s, status (moving / idling / parked / no signal), filters, truck card with today's reys and km, follow mode, today's track, the yards on the map |
 | **Darvoza** | everyone | A day's exits and returns at both yards from GPS, with photos when a camera saw them; outside vehicles and unread plates from the cameras; who is in the yards now and for how long; manual corrections |
 | **Ogohlantirishlar** | everyone | Fuel drains, no GPS signal, trucks standing where nothing is named, long stops, NVR/GPS outages: what matters now on top, then by kind; what is over closes itself (a fuel drain never); mark one, a truck's, a kind's or all as seen |

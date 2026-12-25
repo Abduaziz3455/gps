@@ -7,10 +7,11 @@ import { whereText } from '../places.js';
 import { latin } from '../latin.js';
 import { yardBoxes } from '../yard.js';
 import { urgent } from '../alerts.js';
-import { SHORT, doneToday, speedText, statusCounts, statusText, byStatus, redraw } from '../fleet.js';
+import { SHORT, doneToday, speedText, topSites, usualText, statusCounts, statusText, byStatus, redraw } from '../fleet.js';
 
 const ON_BANNER = 5;
 const ALERTS = 3;
+const SITES = 6;
 const FEW = 4; // trucks outside the yards that always show
 const MORE_PX = 56; // the button under them
 const TONE = { critical: 'red', warning: 'amber', info: 'blue' };
@@ -63,6 +64,7 @@ export default {
         <section class="card today-alerts"><div class="card-head"><h2>Ogohlantirishlar</h2><span class="spacer"></span><a href="#/ogohlantirish" id="tdAll">Hammasi</a></div><div id="tdAlerts"></div></section>
       </div>
       <div class="tiles today-tiles" id="tdTiles"></div>
+      <section class="card today-sites" id="tdSites" hidden></section>
       <div class="grid grid-2 today-where">
         <section class="card"><div class="card-head"><h2>Hovlidan tashqarida</h2><span class="count" id="tdAwayN"></span><span class="spacer"></span><a href="#/xarita">Xaritada</a></div><div class="truck-list" id="tdAway"></div><button class="btn btn-ghost more" type="button" id="tdMore" aria-controls="tdAway" hidden></button></section>
         <section class="card"><div class="card-head"><h2>Hovlida</h2><span class="count" id="tdYardN"></span><span class="spacer"></span><a href="#/darvoza">Darvoza</a></div><div id="tdYards"></div></section>
@@ -90,13 +92,23 @@ export default {
 
     const drawTiles = () => {
       if (!day) return;
-      const { trips, unnamed, worked } = doneToday();
+      const { trips, worked } = doneToday();
       redraw(at('tdTiles'), html`
         ${tile('#/darvoza', 'home', 'violet', 'Hozir hovlida', yard ? num(yard.fleet) : '—')}
-        ${tile(unnamed ? '#/reyslar?nomsiz=1' : '#/reyslar', 'pin', 'green', 'Bugungi reys', num(trips), '', unnamed ? `${unnamed} tasi nomsiz joyga` : '')}
+        ${tile('#/reyslar', 'pin', 'green', 'Bugungi reys', num(trips), '', usualText(day))}
         ${tile('#/transport', 'truck', 'blue', 'Mashina ishladi', num(worked))}
         ${tile('#/hisobot', 'route', 'blue', 'Yurgan masofa', num(day.km ?? 0), 'km')}
         ${tile('#/hisobot?sort=idleShare', 'clock', 'amber', ...idle(day))}`);
+    };
+
+    /** Where today's reys went. Each opens those reys. */
+    const drawSites = () => {
+      const { top, more, rest } = topSites(day.sites, SITES), most = day.sites[0]?.trips;
+      const cell = (href, name, n, cls = '') => html`<a class="site ${cls}" href="${href}"><span>${name}</span><b>${n}</b><i style="width:${Math.min(100, Math.round((n / most) * 100))}%"></i></a>`;
+      at('tdSites').hidden = !most;
+      redraw(at('tdSites'), html`<div class="card-head"><h2>Bugun qayerga</h2><span class="spacer"></span><a href="#/joylar?from=${day.day}&to=${day.day}">Joylar</a></div>
+        <div class="sites">${top.map((s) => cell(s.placeId == null ? '#/reyslar?nomsiz=1' : `#/reyslar?place=${s.placeId}`, s.name ?? 'Nomsiz joylar', s.trips, s.placeId == null ? 'nameless' : ''))}
+          ${more ? cell('#/reyslar', `Yana ${more} ta joy`, rest, 'rest') : ''}</div>`);
     };
 
     /** Of the trucks outside, as many as reach the bottom of the yards' card beside them; the button shows the rest. */
@@ -133,6 +145,7 @@ export default {
       if (!main.isConnected) return;
       day = d; yard = y; known = whereabouts();
       drawYards();
+      drawSites();
       drawLive();
     };
 

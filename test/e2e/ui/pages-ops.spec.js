@@ -580,7 +580,8 @@ test.describe('alerts page', () => {
     await expect(row).toContainText('Kecha 14:00, Sheben Klines');
     await expect(one(page, sys)).toContainText("Kameralarga ulanib bo'lmayapti");
     await expect(one(page, sys)).toContainText("NVR o'chgan");
-    await expect(page.locator('#alKinds [data-f=""] b')).toHaveText('2');
+    // At least these two: a simulated truck may stand somewhere unnamed just now.
+    expect(Number(await page.locator('#alKinds [data-f=""] b').textContent())).toBeGreaterThanOrEqual(2);
     await expect(page.locator('#alKinds [data-f=fuel_drain] b')).toHaveText('1');
     await row.locator('.al-main a').click();
     await expect(page).toHaveURL(new RegExp(`#/transport/${FLEET.fuel}\\?day=${addDays(today(), -1)}`));

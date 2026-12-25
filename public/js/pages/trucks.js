@@ -11,6 +11,7 @@ const card = (v) => html`<a class="tcard ${v.cameraOnly ? 'camera' : v.status}" 
     <span class="tcard-pic">${art(v.type, v.cameraOnly ? 'stopped' : v.status)}</span>
     ${plate(v.label)}
     <span class="tcard-status">${v.cameraOnly ? html`<span class="pill">Faqat kamera</span>` : html`<span class="status ${v.status}">${statusText(v)}</span>`}</span>
+    ${v.driver ? html`<span class="tcard-driver" title="Haydovchi">${v.driver}</span>` : ''}
     <span class="tcard-where">${icon('pin')}<span>${v.cameraOnly ? "GPS trekeri yo'q" : whereText(v) || "Joy noma'lum"}</span></span>
     <span class="tcard-nums"><b>${v.today.trips}</b> reys <b>${num(v.today.km)}</b> km</span></a>`;
 

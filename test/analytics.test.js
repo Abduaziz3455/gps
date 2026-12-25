@@ -171,3 +171,39 @@ test('a vehicle removed from GoGPS does not keep its old days stale for good', a
   assert.ok(!a.staleDays(5).includes(day), 'B is not followed any more: its row does not count');
   assert.equal(h.get('SELECT updated_at u FROM daily_stats WHERE day = ? AND vehicle_id = 2', day).u, during, 'its row stays as it was');
 });
+
+test('usual reys by this time of day: the middle of 14 days, without the days nobody drove; today by site', () => {
+  const setup = () => {
+    const h = helpers(open(':memory:'));
+    h.run("INSERT INTO vehicles (id, name, in_gps, active, updated_at) VALUES (1, 'A', 1, 1, 0), (2, 'GONE', 0, 1, 0)");
+    h.run("INSERT INTO places (id, name, lat, lng, radius_m, counts_trip, created_at, updated_at) VALUES (1, 'Obyekt', 41.31, 69.28, 150, 1, 0, 0), (2, 'Boshqa', 41.5, 69.5, 150, 1, 0, 0)");
+    const a = new Analytics({ h, gps: null, config });
+    /** `n` reys that reach the site from `t` on, one a minute. */
+    const reys = (t, n = 1, place = 1, vehicle = 1) => {
+      for (let i = 0; i < n; i++) {
+        const at = t + i * 60e3;
+        const stops = place ? [] : [{ s: at, e: at + 20 * 60e3, lat: 41.6, lng: 69.1, a: 'x' }];
+        h.run("INSERT INTO trips (vehicle_id, day, start_t, end_t, km_src, near, stops) VALUES (?, ?, ?, ?, 'gps', 0, ?)", vehicle, T.dayOf(at), at - 1000, at + 50e3 + (place ? 0 : 30 * 60e3), JSON.stringify(stops));
+        if (place) h.run('INSERT INTO place_visits (place_id, vehicle_id, enter_t, exit_t, stopped_s) VALUES (?, ?, ?, ?, 600)', place, vehicle, at, at + 40e3);
+      }
+    };
+    return { a, reys };
+  };
+  const day = T.today(), noon = T.dayStart(day) + 12 * 3600e3, on = (n, h) => T.dayStart(T.addDays(day, -n)) + h * 3600e3;
+  const s = setup();
+  [2, 9, 4, 6].forEach((n, i) => s.reys(on(i + 1, 9), n));
+  assert.equal(s.a.usualByNow(noon), null, 'four days: nothing is usual yet');
+  const w = setup();
+  [2, 9, 4, 6, 5].forEach((n, i) => { w.reys(on(i + 1, 9), n); w.reys(on(i + 1, 15), 10); }); // the other nine days: nobody drove
+  w.reys(on(20, 9), 50); // too long ago
+  assert.equal(w.a.usualByNow(noon), 5, 'the middle of 2 4 5 6 9, the afternoon left out');
+  assert.equal(w.a.usualByNow(noon + 4 * 3600e3), 15);
+  assert.equal(w.a.usualByNow(noon + 4 * 3600e3 + 1000), 15, 'worked out once in five minutes');
+  w.a.reysList = () => assert.fail('from memory');
+  assert.equal(w.a.usualByNow(noon + 4 * 3600e3 + 2000), 15);
+
+  const x = setup(), past = Date.now() - 1000 > on(0, 1);
+  if (!past) return; // the first hour of a day: no room for these before now
+  x.reys(on(0, 0.1), 2, 2); x.reys(on(0, 0.2), 3, 1); x.reys(on(0, 0.4), 1, null); x.reys(on(0, 0.3), 1, 1, 2);
+  assert.deepEqual(x.a.today().sites, [{ placeId: 1, name: 'Obyekt', trips: 3 }, { placeId: 2, name: 'Boshqa', trips: 2 }, { placeId: null, name: null, trips: 1 }], 'a truck no longer in GoGPS is not counted, as on the page');
+});

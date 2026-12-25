@@ -4,8 +4,10 @@ import { get, state } from '../../api.js';
 import { html, icon, setHtml, num, today as todayIs, debounce } from '../../ui.js';
 import { eventRow, statusCounts, SHORT_STATUS, patch, keep, last } from '../parts.js';
 import { art } from '../../art.js';
-import { doneToday } from '../../fleet.js';
+import { doneToday, topSites, usualText } from '../../fleet.js';
 import * as tg from '../telegram.js';
+
+const SITES = 5;
 
 const tile = (href, name, tone, label, value, unit = '') => html`<a class="tg-tile" href="${href}">${patch(name, tone)}<b>${value}${unit ? html`<small> ${unit}</small>` : ''}</b><span>${label}</span></a>`;
 
@@ -30,14 +32,15 @@ export default {
 
     const draw = () => {
       const { today: t, events } = last('home');
-      const { trips, unnamed, worked } = doneToday();
+      const { trips, worked } = doneToday();
+      const { top, more, rest } = topSites(t.sites || [], SITES);
       setHtml(host, html`
         ${fleet()}
         <section class="tg-section">
           <div class="tg-h-row"><h2 class="tg-h">Bugun</h2><a href="#/hisobot">Hisobot</a></div>
           <div class="tg-tiles">
             ${tile('#/darvoza?tab=hovli', 'home', 'violet', t.insideOutside ? `Hovlida, +${t.insideOutside} begona` : 'Hozir hovlida', t.insideFleet ?? '—')}
-            ${tile('#/hisobot', 'pin', 'green', unnamed ? `Reys, ${unnamed} tasi nomsiz joyga` : 'Bugungi reys', trips)}
+            ${tile('#/hisobot', 'pin', 'green', usualText(t) ? `Reys, ${usualText(t)}` : 'Bugungi reys', trips)}
             ${tile('#/hisobot', 'truck', 'blue', 'Mashina ishladi', worked)}
           </div>
           <div class="tg-tiles">
@@ -45,6 +48,9 @@ export default {
             ${t.idleHours != null ? tile('#/hisobot', 'clock', 'amber', `Salt ishladi, ${t.idleShare}%`, num(t.idleHours, t.idleHours < 10 ? 1 : 0), 'soat') : ''}
           </div>
         </section>
+        ${top.length ? html`<section class="tg-section" data-sites><h2 class="tg-h">Bugun qayerga</h2>
+          <div class="tg-list">${top.map((s) => html`<div class="tg-line"><span>${s.name ?? 'Nomsiz joylar'}</span><span><b>${s.trips}</b> reys</span></div>`)}
+            ${more ? html`<div class="tg-line"><span>Yana ${more} ta joy</span><span><b>${rest}</b> reys</span></div>` : ''}</div></section>` : ''}
         ${events.length ? html`<section class="tg-section">
           <div class="tg-h-row"><h2 class="tg-h">Darvoza</h2><a href="#/darvoza">Hammasi</a></div>
           <div class="tg-list">${events.map((ev) => eventRow(ev))}</div>
