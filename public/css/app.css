@@ -656,17 +656,26 @@ table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .tp-now > span:not(.pill) { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; }
 .tp-now .status { font-weight: 650; color: var(--text); }
 .tp-now .i { color: var(--text-3); }
-.tp-day { display: flex; align-items: center; gap: 14px 32px; flex-wrap: wrap; }
-.tp-nums, .sum { display: flex; flex-wrap: wrap; gap: 8px 34px; }
-.tp-nums > span, .sum > span { display: inline-flex; align-items: baseline; gap: 6px; color: var(--text-3); }
-.tp-nums b { font-size: 27px; line-height: 1.25; color: var(--text); font-variant-numeric: tabular-nums; }
+/* One day: which, its figures (as the tiles on Bugun), and its hours on a line. */
+.tp-day { padding: 16px 20px 14px; }
+.tp-day-top { display: flex; align-items: center; justify-content: space-between; gap: 16px 28px; flex-wrap: wrap; }
+.tp-day .daypick { background: var(--surface-2); box-shadow: none; }
+.tp-day .daypick-now:hover, .tp-day .daypick-now:focus-within { background: var(--surface); }
+.tp-nums { display: flex; flex-wrap: wrap; gap: 12px 30px; }
+.tp-num { display: flex; align-items: center; gap: 11px; }
+.tp-num > span:last-child { display: grid; }
+.tp-num b { font-size: 22px; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tp-num small { margin-left: 3px; font-size: 14px; font-weight: 600; color: var(--text-3); }
+.tp-num > span:last-child > span { font-size: 13px; color: var(--text-3); white-space: nowrap; }
+.sum { display: flex; flex-wrap: wrap; gap: 8px 34px; }
+.sum > span { display: inline-flex; align-items: baseline; gap: 6px; color: var(--text-3); }
 .sum b { font-size: 20px; color: var(--text); font-variant-numeric: tabular-nums; }
 .rp-sum { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; } .rp-sum .btn { flex: none; } .rp-sum .btn .i { transition: transform .15s; } .rp-sum .btn[aria-expanded="true"] .i { transform: rotate(180deg); }
 .sum b.over { color: var(--bad); }
 .tp .sum:not(:empty) { padding-top: 12px; }
 
 /* the day on one line */
-.tp-strip { padding: 18px 20px 14px; }
+.tp-strip { margin-top: 20px; }
 .strip { position: relative; height: 46px; border-radius: 12px; background: var(--surface-2); }
 .strip i { position: absolute; top: 0; bottom: 0; display: grid; place-items: center; overflow: hidden; font-style: normal; font-size: 13px; font-weight: 650; white-space: nowrap; color: #fff; box-shadow: inset -2px 0 0 var(--surface); }
 .strip i span { max-width: 100%; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; }
@@ -680,6 +689,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .strip-hours span:first-child { transform: none; }
 .strip-hours span:last-child { transform: translateX(-100%); }
 .strip-key { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 6px; font-size: 13px; color: var(--text-2); }
+.strip-key b { margin-left: 3px; font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
 .strip-key .k::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 7px; border-radius: 4px; vertical-align: -1px; }
 
 /* the map and the day in words, side by side */
@@ -910,10 +920,10 @@ a.tile:hover { text-decoration: none; transform: translateY(-2px); }
   .tp-head .btn { grid-column: 1 / -1; }
   .tp-id { gap: 7px; } .tp-plate .plate.large { font-size: 21px; line-height: 31px; }
   .tp-now { gap: 3px 14px; } .tp-now > span:not(.pill) { font-size: 14px; }
-  .tp-day, .tp-day > div { width: 100%; }
+  .tp-day { padding: 12px 14px; } .tp-day-top > div { width: 100%; }
   .daypick { width: 100%; justify-content: space-between; }
-  .tp-nums { justify-content: space-between; gap: 8px 18px; } .tp-nums b { font-size: 23px; } .tp-nums > span { font-size: 14px; }
-  .tp-strip { padding: 14px 14px 12px; } .strip i span { display: none; } .strip-hours span:nth-child(even) { display: none; }
+  .tp-nums { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 12px; } .tp-num { gap: 9px; } .tp-num b { font-size: 20px; }
+  .tp-strip { margin-top: 16px; } .strip i span { display: none; } .strip-hours span:nth-child(even) { display: none; }
   .strip-hours span:last-child { display: inline; } .strip-hours span:nth-last-child(2):nth-child(odd) { display: none; }
   .vmap { min-height: 300px; }
   .day-log { padding-inline: 16px; }

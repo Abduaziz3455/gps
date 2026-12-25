@@ -360,7 +360,7 @@ test.describe('the app on real data', () => {
     await shot(page, 'xarita-drawer');
     await page.locator('#drawer a.btn-primary').click();
     await expect(page.locator('#tpPlate')).toHaveText(v.label);
-    await expect(page.locator('#dayNums')).toContainText('reys');
+    await expect(page.locator('#dayNums')).toContainText('Reys');
     await expect(page.locator('#ch14 svg')).toBeVisible();
     await expect(page.locator('#timeline')).not.toBeEmpty();
     await shot(page, 'transport');

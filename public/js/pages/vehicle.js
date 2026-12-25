@@ -5,7 +5,7 @@ import { get, state } from '../api.js';
 import { $, addDays, dayLabel, dur, esc, hm, html, icon, isDay, num, setHtml, shortDay, toastError, today, when } from '../ui.js';
 import { createMap } from '../map.js';
 import { barChart, responsive } from '../charts.js';
-import { art, plate } from '../art.js';
+import { art, patch, plate } from '../art.js';
 import { redraw, statusText } from '../fleet.js';
 import { dayPicker } from '../daypick.js';
 import { dayParts, dayRuns, reportParts } from '../day.js';
@@ -44,8 +44,8 @@ export default {
     setHtml(main, html`
       <div class="page tp">
         <section class="card tp-head" id="infoCard"></section>
-        <div class="tp-day"><div id="dayBox"></div><div class="tp-nums" id="dayNums"></div></div>
-        <section class="card tp-strip" id="stripCard" hidden></section>
+        <section class="card tp-day"><div class="tp-day-top"><div id="dayBox"></div><div class="tp-nums" id="dayNums"></div></div>
+          <div class="tp-strip" id="stripCard" hidden></div></section>
         <div class="tp-main">
           <section class="card map-card tp-map" id="vmapCard"><div class="vmap" id="vmap"></div></section>
           <section class="card tp-log"><div class="card-head"><h2>Kun davomida</h2></div><div id="timeline"></div></section>
@@ -101,10 +101,13 @@ export default {
 
     function renderNums() {
       const d = data.days.find((x) => x.day === day) || {};
-      const f = (value, unit, title = '') => html`<span title="${title}"><b>${value}</b>${unit}</span>`;
-      setHtml($('#dayNums', main), html`${f(d.trips ?? 0, 'reys', d.firstOut ? `Birinchi chiqish ${hm(d.firstOut)}` : '')}${f(num(d.km, 1), 'km', d.odometer ? `Probeg ${num(d.odometer)} km` : '')}
-        ${d.engineHours ? f(num(d.engineHours, 1), html`soat ishladi${d.idleHours ? `, ${num(d.idleHours, 1)} salt` : ''}`) : ''}${d.fuelUsed != null ? f(num(d.fuelUsed, 1), "L yoqilg'i", d.refuelL ? `Quyildi ${num(d.refuelL)} L` : '') : ''}
-        ${d.maxSpeed ? f(Math.round(d.maxSpeed), 'km/soat eng tez') : ''}`);
+      const f = (name, tone, value, unit, label, title = '') => html`<div class="tp-num" title="${title}">${patch(name, tone)}<span><b>${value}${unit ? html`<small>${unit}</small>` : ''}</b><span>${label}</span></span></div>`;
+      const idle = d.engineHours && d.idleHours ? Math.min(100, Math.round((d.idleHours / d.engineHours) * 100)) : null;
+      setHtml($('#dayNums', main), html`${f('pin', 'green', d.trips ?? 0, '', 'Reys', d.firstOut ? `Birinchi chiqish ${hm(d.firstOut)}` : '')}
+        ${f('route', 'blue', num(d.km, 1), 'km', 'Yurgan masofa', [d.maxSpeed ? `Eng yuqori tezlik ${Math.round(d.maxSpeed)} km/soat` : '', d.odometer ? `Probeg ${num(d.odometer)} km` : ''].filter(Boolean).join(', '))}
+        ${d.engineHours ? f('truck', 'blue', num(d.engineHours, 1), 'soat', 'Motor ishladi') : ''}
+        ${idle != null ? f('clock', 'amber', num(d.idleHours, 1), 'soat', `Salt ishladi, ${idle}%`, "Motor yoniq, mashina joyida turgan vaqt") : ''}
+        ${d.fuelUsed != null ? f('fuel', 'violet', num(d.fuelUsed, 1), 'L', "Yoqilg'i sarfi", d.refuelL ? `Quyildi ${num(d.refuelL)} L` : '') : ''}`);
     }
 
     /** The day on one line. From 6 to 20 o'clock, or as much longer as the truck worked. */
@@ -120,13 +123,14 @@ export default {
       const x = (t) => Math.min(100, Math.max(0, ((h(t) - a) / (b - a)) * 100));
       const seen = ps.filter((p) => p.kind !== 'none' && x(p.end) > x(p.start));
       const name = (p) => (p.kind === 'yard' ? p.name : p.kind === 'stop' ? stopName(p.stop) || "Noma'lum joy" : "Yo'lda");
-      const has = (k) => seen.some((p) => p.kind === k);
+      /** How long in all, the whole day through (the line may begin at 6). */
+      const key = (kind, text) => { const ms = ps.reduce((sum, p) => sum + (p.kind === kind ? p.end - p.start : 0), 0); return ms >= MIN ? html`<span class="k ${kind}" title="Kun boshidan (00:00)">${text} <b>${dur(ms / 1000)}</b></span>` : ''; };
       setHtml(box, html`<div class="strip">${seen.map((p) => {
         const w = x(p.end) - x(p.start);
         return html`<i class="${p.kind}" style="left:${x(p.start).toFixed(2)}%;width:${w.toFixed(2)}%" title="${name(p)}, ${hm(p.start)}–${hm(p.end)} (${dur((p.end - p.start) / 1000)})">${p.kind !== 'go' && w > 6 ? html`<span>${name(p)}</span>` : ''}</i>`;
       })}${day === today() ? html`<em style="left:${x(Date.now()).toFixed(2)}%" title="Hozir ${hm(Date.now())}"></em>` : ''}</div>
         <div class="strip-hours">${Array.from({ length: (b - a) / step + 1 }, (_, i) => a + i * step).map((k) => html`<span style="left:${((k - a) / (b - a)) * 100}%">${String(k).padStart(2, '0')}:00</span>`)}</div>
-        <div class="strip-key">${has('yard') ? html`<span class="k yard">Hovlida</span>` : ''}${has('go') ? html`<span class="k go">Yo'lda</span>` : ''}${has('stop') ? html`<span class="k stop">Manzilda turdi</span>` : ''}</div>`);
+        <div class="strip-key">${key('yard', 'Hovlida')}${key('go', "Yo'lda")}${key('stop', 'Manzilda')}</div>`);
     }
 
     /** What the day was made of, the newest first: stays in the yards, trips with where they went, fuel, alerts. */

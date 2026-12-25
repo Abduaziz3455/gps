@@ -587,7 +587,7 @@ test.describe('truck page: the numbers of 14 days', () => {
   test('the numbers failing to load does not break the page', async ({ page, signIn }) => {
     await page.route('**/api/vehicles/*/summary*', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"x"}' }));
     await signIn('dispatcher', `transport/${FLEET.fuel}`);
-    await expect(page.locator('#dayNums')).toContainText('reys');
+    await expect(page.locator('#dayNums')).toContainText('Reys');
     await expect(page.locator('#ch14 svg')).toBeVisible();
     await expect(page.locator('#avgTiles span')).toHaveCount(0);
   });

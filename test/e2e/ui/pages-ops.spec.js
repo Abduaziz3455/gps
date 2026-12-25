@@ -801,8 +801,10 @@ test.describe('vehicle page', () => {
       WHERE p.t >= ? AND p.t < ? AND p.status = 'moving' GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1`, dayStart(y), dayStart(today()));
     await signIn('dispatcher', `transport/${truck.id}?day=${y}`);
     await expect(page.locator('#vDay')).toHaveValue(y);
-    await expect(page.locator('#dayNums span', { hasText: 'reys' }).locator('b')).toHaveText(/^\d+$/);
+    await expect(page.locator('#dayNums .tp-num', { hasText: 'Reys' }).locator('b')).toHaveText(/^\d+$/);
     await expect(page.locator('#dayNums')).toContainText('km');
+    await expect(page.locator('#dayNums .tp-num', { hasText: /Salt ishladi, \d+%/ }), 'idle hours are a figure of their own').toBeVisible();
+    await expect(page.locator('#stripCard .strip-key .go b'), 'how long it was on the road').toHaveText(/daq|soat/);
     await expect(page.locator('#ch14 svg')).toBeVisible();
     await expect(page.locator('#timeline .day-log li').first()).toBeVisible();
     await expect(page.locator('#stripCard .strip i').first()).toBeVisible();
@@ -841,7 +843,7 @@ test.describe('vehicle page', () => {
     await page.route('**/api/vehicles/*/stops*', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"moves":[],"stops":[]}' }));
     await signIn('dispatcher', `transport/${FLEET.fuel}?day=2019-05-05`);
     await expect(page.locator('#timeline .empty')).toHaveText("5-may: ma'lumot yo'q");
-    await expect(page.locator('#dayNums span').first()).toHaveText('0reys');
+    await expect(page.locator('#dayNums .tp-num').first()).toHaveText('0Reys');
     await expect(page.locator('#stripCard')).toBeHidden();
   });
 
@@ -860,7 +862,7 @@ test.describe('vehicle page', () => {
 
   test('an impossible day in the URL: today, not a broken page', async ({ page, signIn }) => {
     await signIn('dispatcher', `transport/${FLEET.fuel}?day=2026-13-45`);
-    await expect(page.locator('#dayNums')).toContainText('reys');
+    await expect(page.locator('#dayNums')).toContainText('Reys');
     await expect(page.locator('.toast.bad')).toHaveCount(0);
   });
 
@@ -886,7 +888,7 @@ test.describe('vehicle page', () => {
   test('the excavator (no trips, parked away): the page still reads well', async ({ page, signIn }) => {
     await signIn('dispatcher', `transport/${FLEET.parked}`);
     await expect(page.locator('#infoCard')).toContainText('85 117 АА');
-    await expect(page.locator('#dayNums')).toContainText('reys');
+    await expect(page.locator('#dayNums')).toContainText('Reys');
   });
 
   test('a report failing: the page says so', async ({ page, signIn }) => {
