@@ -675,7 +675,7 @@ borders. The data is OpenStreetMap's, free and without a key; nothing is asked o
   what matters at its zoom. A truck is a round mark with its number ("870"). Trucks standing in a yard or at a named place
   are a count by its name ("TBB Hovli-2 8") until the circle is 80 px or more in radius; trucks on top of each other are one with
   "+1". A tap on either zooms in until they come apart. A place with no truck is a dot, named from zoom 13. Names cover neither
-  each other nor a truck. In the mini app the search, the status filter and the list are one bar at the bottom.
+  each other nor a truck or its "+1"; with trucks on every side, the yard's name goes to the nearest free room. In the mini app the search, the status filter and the list are one bar at the bottom.
 - **Size:** MapLibre is 415 KB compressed, once per phone; the mini app fetches it after its first screen. A view is 50-450 KB
   the first time and nothing after.
 - **Without it:** no file, no WebGL 2 on a real graphics chip, or MapLibre not loading: the map shows OpenStreetMap's

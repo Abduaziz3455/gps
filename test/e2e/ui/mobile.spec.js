@@ -73,6 +73,23 @@ test('Bugun on a phone, as in the mini app: the fleet, five numbers, and the bel
   server.run('DELETE FROM alerts WHERE id = ?', id);
 });
 
+/** What the phone's map shows: trucks drawn and counted, names, and what covers a name. */
+const readMap = (page) => page.evaluate(() => {
+  const seen = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+  const box = (e) => { const r = e.getBoundingClientRect(); return { t: e.textContent.trim(), l: r.left, r: r.right, top: r.top, b: r.bottom }; };
+  const hit = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 1.5 && Math.min(a.b, b.b) - Math.max(a.top, b.top) > 1.5;
+  const names = [...document.querySelectorAll('.spot-label')].filter(seen).map(box);
+  const trucks = [...document.querySelectorAll('.vm')].filter(seen);
+  const bodies = trucks.flatMap((e) => [...e.querySelectorAll('.vm-body, .vm-more')].filter(seen).map(box));
+  const count = (sel) => [...document.querySelectorAll(sel)].filter(seen).reduce((n, e) => n + Number(e.textContent), 0);
+  return {
+    trucks: trucks.length + count('.vm-more') + count('.spot-n'),
+    names: names.length,
+    covered: names.flatMap((a, i) => [...names.slice(i + 1), ...bodies].filter((b) => hit(a, b)).map((b) => `${a.t} / ${b.t}`)),
+  };
+});
+const zoomMap = async (page, dir) => { await page.evaluate((d) => document.querySelector(`.leaflet-control-zoom-${d}`).click(), dir); await page.waitForTimeout(500); };
+
 test('map on a phone: every truck is there or counted, nothing covers a name, a tap on a count zooms in', async ({ page, signIn, owner }) => {
   await page.route('**/api/stream', (r) => r.abort()); // hold still while counting
   test.info().annotations.push({ type: 'allow-errors' });
@@ -85,21 +102,8 @@ test('map on a phone: every truck is there or counted, nothing covers a name, a 
     await signIn('owner', 'xarita');
     await expect(page.locator('.leaflet-marker-pane .vm')).toHaveCount(FLEET.total);
     await page.waitForTimeout(600);
-    const read = () => page.evaluate(() => {
-      const seen = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
-      const box = (e) => { const r = e.getBoundingClientRect(); return { t: e.textContent.trim(), l: r.left, r: r.right, top: r.top, b: r.bottom }; };
-      const hit = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 1.5 && Math.min(a.b, b.b) - Math.max(a.top, b.top) > 1.5;
-      const names = [...document.querySelectorAll('.spot-label')].filter(seen).map(box);
-      const trucks = [...document.querySelectorAll('.vm')].filter(seen);
-      const bodies = trucks.map((e) => box(e.querySelector('.vm-body')));
-      const count = (sel) => [...document.querySelectorAll(sel)].filter(seen).reduce((n, e) => n + Number(e.textContent), 0);
-      return {
-        trucks: trucks.length + count('.vm-more') + count('.spot-n'),
-        names: names.length,
-        covered: names.flatMap((a, i) => [...names.slice(i + 1), ...bodies].filter((b) => hit(a, b)).map((b) => `${a.t} / ${b.t}`)),
-      };
-    });
-    const zoom = async (dir) => { await page.evaluate((d) => document.querySelector(`.leaflet-control-zoom-${d}`).click(), dir); await page.waitForTimeout(500); };
+    const read = () => readMap(page);
+    const zoom = (dir) => zoomMap(page, dir);
     await zoom('out');
     const names = [];
     for (let i = 0; i < 6; i++) {
@@ -123,6 +127,32 @@ test('map on a phone: every truck is there or counted, nothing covers a name, a 
     }
   } finally { for (const id of near) await owner.del(`/api/places/${id}`); }
 });
+
+// Trucks packed around the yard on every side: the fixed places near the yard's mark are all taken.
+for (const [what, spread, status] of [['on the roads close by', 0.012, 'moving'], ['further out', 0.03, 'moving'], ['standing around it', 0.02, 'stopped']]) {
+  test(`map on a phone: the yard's name finds room among trucks ${what}`, async ({ page, signIn, owner }) => {
+    await page.route('**/api/stream', (r) => r.abort());
+    test.info().annotations.push({ type: 'allow-errors' });
+    const { yard } = (await owner.get('/api/me')).data;
+    await page.route('**/api/vehicles', async (route) => {
+      const res = await route.fetch();
+      const list = await res.json();
+      // A sunflower: evenly spread over a disc, the middle (the yard itself) left out.
+      const at = (i) => { const r = spread * Math.sqrt((i + 3) / (list.length + 3)), a = i * 2.39996; return { lat: yard.lat + r * Math.sin(a), lng: yard.lng + r * Math.cos(a) * 1.33 }; };
+      await route.fulfill({ response: res, json: list.map((v, i) => ({ ...v, status, ...at(i) })) });
+    });
+    await signIn('owner', 'xarita');
+    await expect(page.locator('.leaflet-marker-pane .vm')).toHaveCount(FLEET.total);
+    await page.waitForTimeout(600);
+    for (let i = 0; i < 3; i++) await zoomMap(page, 'out');
+    for (let i = 0; i < 7; i++) {
+      await expect.poll(async () => (await readMap(page)).covered, { message: `zoom step ${i}` }).toEqual([]);
+      expect((await readMap(page)).trucks, `zoom step ${i}: every truck`).toBe(FLEET.total);
+      await expect(page.locator('.spot.is-yard:not(.no-name) .spot-label').first(), `zoom step ${i}: the yard is named`).toBeInViewport();
+      await zoomMap(page, 'in');
+    }
+  });
+}
 
 for (const [what, hash, prepare] of [
   ['a status filter', 'xarita', async (page) => { await page.locator('.fchip[data-f=offline]').tap(); }],

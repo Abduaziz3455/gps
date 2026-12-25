@@ -4,7 +4,8 @@
 // - Trucks standing in a yard or at a named place are a count by its name, "TBB Hovli-2 5", until the map is zoomed in
 //   so far that there is room for them inside the circle. Those on top of each other anywhere else are one with "+1".
 // - A place with no truck is a dot. Its name comes when zoomed in, where there is room.
-// - Names cover neither each other nor a truck: each goes on its place, else above, below, right or left of it.
+// - Names cover neither each other nor a truck: each goes on its place, else above, below, right or left of it. A yard's,
+//   and one with trucks, is always there: with all of those taken, in the nearest room there is.
 //
 // Worked out again on each zoom and whenever the trucks change (VehicleLayer in map.js calls arrange).
 /* global L */
@@ -19,7 +20,8 @@ const PLATES_ZOOM = 16; // whole plates under the trucks, from here
 const TOP_ZOOM = 18;
 const TRUCK_R = { moving: 18, idle: 16, stopped: 15, offline: 15 };
 const SAME_PX = 28; // trucks closer than this would hide each other's numbers
-const FURTHER_PX = [17, 40, 64]; // a yard's name, or one with trucks, goes this much further out when trucks are in the way
+const REACH_PX = 400; // how far from its place room is looked for, for a name that has to be there
+const STEP_PX = 4;
 const RANK = { moving: 1, idle: 2, stopped: 3, offline: 4 };
 const SIDES = ['above', 'below', 'right', 'left'];
 
@@ -31,6 +33,24 @@ function boxAt([side, m, dx = 0], c, w, h) {
   if (side === 'on') return { l: c.x - w / 2, r: c.x + w / 2, t: c.y - h / 2, b: c.y + h / 2 };
   if (side === 'above' || side === 'below') return { l: c.x - w / 2 + dx, r: c.x + w / 2 + dx, ...(side === 'above' ? { t: c.y - m - h, b: c.y - m } : { t: c.y + m, b: c.y + m + h }) };
   return { t: c.y - h / 2, b: c.y + h / 2, ...(side === 'right' ? { l: c.x + m, r: c.x + m + w } : { l: c.x - m - w, r: c.x - m }) };
+}
+
+/**
+ * The nearest room for a w × h name outside a mark of radius m at point c, as [side, m, dx] for boxAt; null when there is
+ * none. ok(box): nothing is there. A little further out but in line with the mark is better than close by and askew.
+ */
+function nearestRoom(c, m, w, h, ok) {
+  let best = null, least = Infinity;
+  for (let dy = -REACH_PX; dy <= REACH_PX; dy += STEP_PX) {
+    for (let dx = -REACH_PX; dx <= REACH_PX; dx += STEP_PX) {
+      const away = Math.hypot(Math.max(0, Math.abs(dx) - w / 2), Math.max(0, Math.abs(dy) - h / 2));
+      const cost = away + Math.abs(dx) * 0.1;
+      if (away < m || cost >= least) continue;
+      const spot = ['below', dy - h / 2, dx];
+      if (ok(boxAt(spot, c, w, h))) { best = spot; least = cost; }
+    }
+  }
+  return best;
 }
 
 /** "870" of "10 870 HAD": how people call the truck. Null for a name that is not a plate. */
@@ -89,7 +109,7 @@ export class CalmMap {
     const { map } = this;
     const zoom = map.getZoom();
     const at = (x) => map.latLngToLayerPoint([x.lat, x.lng]);
-    if (zoom !== this.zoom) for (const a of this.areas) a.side = null;
+    if (zoom !== this.zoom) for (const a of this.areas) { a.side = null; a.pushed = false; }
     this.zoom = zoom;
     for (const a of this.areas) {
       a.c = at(a);
@@ -127,7 +147,12 @@ export class CalmMap {
     }
 
     // The names. First those that say where trucks are, then the rest.
-    const taken = shown.map((t) => round(t.c, t.r));
+    const taken = shown.flatMap((t) => {
+      const n = (this.groups.get(t.v.id)?.length ?? 1) - 1;
+      if (!n) return [round(t.c, t.r)];
+      const w = 12 + 7 * `+${n}`.length; // its "+N", at the top right (.vm-more)
+      return [round(t.c, t.r), { l: t.c.x + 27 - w, r: t.c.x + 27, t: t.c.y - 25, b: t.c.y - 4 }];
+    });
     /** The whole plate under a truck: always for the chosen one, for the rest close up where there is room. */
     const plate = (t) => {
       const w = t.v.label.length * 6.7 + 12, top = t.r + 3;
@@ -159,10 +184,10 @@ export class CalmMap {
       const [w, h] = (a.sizes[n] ||= [box.offsetWidth, box.offsetHeight]);
       // A name stays where it is, so names don't jump about as trucks pass, unless something is there now or the edge of
       // the screen cuts it: then another place for it, a whole one if there is any.
-      const spots = [...(main && small ? [['on', near]] : []), ...SIDES.map((s) => [s, near]),
-        ...(main ? FURTHER_PX : []).flatMap((d) => [...SIDES.map((s) => [s, near + d]), ...['above', 'below'].flatMap((s) => [-0.4, 0.4].map((k) => [s, near + d, k * w]))])];
-      const free = (s) => { const b = boxAt(s, a.c, w, h); return !taken.some((x) => hit(b, x)) && b; };
-      const whole = (s) => { const b = free(s); return b && inside(b); };
+      const spots = [...(main && small ? [['on', near]] : []), ...SIDES.map((s) => [s, near])];
+      const clear = (b) => !taken.some((x) => hit(b, x));
+      const free = (s) => clear(boxAt(s, a.c, w, h));
+      const whole = (s) => { const b = boxAt(s, a.c, w, h); return inside(b) && clear(b); };
       /** This side, moved along by the edge of the screen as far as the name still belongs to its place. */
       const fitted = ([side, m, along = 0]) => {
         const b = boxAt([side, m, along], a.c, w, h);
@@ -172,9 +197,15 @@ export class CalmMap {
       let named = main || zoom >= NAMES_ZOOM || a.r >= 40;
       if (named) {
         const now = a.side && free(a.side) ? a.side : null;
-        let spot = now && whole(now) ? now : null;
+        const stay = now && whole(now) ? now : null;
+        let spot = a.pushed ? null : stay; // pushed away by trucks: back to its place as soon as they are gone
         if (!spot && seen(a.c)) for (const s of spots) { spot = fitted(s); if (spot) break; }
-        spot ||= now || spots.find(free) || (main ? ['above', near] : null);
+        a.pushed = false;
+        if (!spot && main) {
+          spot = stay || (seen(a.c) && nearestRoom(a.c, near, w, h, (b) => inside(b) && clear(b)));
+          a.pushed = !!spot;
+        }
+        spot ||= now || spots.find(free) || (main && nearestRoom(a.c, near, w, h, clear));
         if (spot) { a.side = spot; const b = boxAt(spot, a.c, w, h); taken.push(b); names.push(b); } else named = false;
       }
       const [side, m, dx = 0] = a.side || ['above', near];
