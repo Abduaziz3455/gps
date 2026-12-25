@@ -23,9 +23,9 @@ test('the numbers agree: the fleet by status, and everyone is either in a yard o
   await signIn('dispatcher', 'bugun');
   await expect(page.locator('#tdTiles .tile:visible')).toHaveCount(5);
   const figures = (await page.locator('.figure b').allTextContents()).map(Number);
-  expect(figures.reduce((a, b) => a + b, 0)).toBe(FLEET.total);
-  await expect(page.locator('.hero-text b')).toHaveText(String(figures[0]));
-  await expect(page.locator('#tdTiles .tile-sub')).toHaveText(['Hozir hovlida', 'Bugungi reys', 'Mashina ishladi', 'Yurgan masofa', /^Yoqilg'i(, \d+ ta mashina| sarfi)$/]);
+  expect(figures.length, 'those moving are the big number, not told twice').toBe(3);
+  expect(figures.reduce((a, b) => a + b, Number(await page.locator('.hero-text b').textContent()))).toBe(FLEET.total);
+  await expect(page.locator('#tdTiles .tile-sub')).toHaveText(['Hozir hovlida', 'Bugungi reys', 'Mashina ishladi', 'Yurgan masofa', /^Salt ishladi(, \d+%)?$/]);
   const inYards = String((await owner.get('/api/yard')).data.fleet);
   await expect(page.locator('#tdTiles .tile-value').first()).toHaveText(inYards);
   await expect(page.locator('#tdYardN'), 'the card and the tile say the same').toHaveText(inYards === '0' ? '' : inYards);
@@ -94,17 +94,46 @@ test('two trucks outside: side by side over the yards, no hole between them', as
   };
   await page.route(/\/api\/vehicles$/, vehicles);
   await page.route(/\/api\/yard$/, async (r) => {
-    const res = await r.fetch();
+    const res = await r.fetch(), yard = await res.json();
     await expect.poll(() => home.length).toBeGreaterThan(0);
     const list = home.map((v) => ({ vehicleId: v.id, label: v.label, type: v.type, fleet: true, since: Date.now() - 3600e3 }));
-    await r.fulfill({ response: res, json: { ...(await res.json()), fleet: list.length, inside: [], gpsOnly: list, others: [] } });
+    await r.fulfill({ response: res, json: { ...yard, fleet: list.length, inside: [], gpsOnly: list, others: [] } });
   });
   await signIn('dispatcher', 'bugun');
   const rows = page.locator('#tdAway .truck-row');
   await expect(rows).toHaveCount(2);
-  const [a, b] = await rows.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()));
-  expect(a.top).toBe(b.top);
-  const [away, yards] = await page.locator('.today-where > .card').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()));
-  expect(away.bottom - a.bottom, 'the card ends under them').toBeLessThan(30);
-  expect(yards.top).toBeGreaterThan(away.bottom);
+  // All in one look, and again until the figures above have come: they push these cards down.
+  const holes = () => page.evaluate(() => {
+    const box = (e) => e.getBoundingClientRect();
+    const [a, b] = [...document.querySelectorAll('#tdAway .truck-row')].map(box), [away, yards] = [...document.querySelectorAll('.today-where > .card')].map(box);
+    return { sideBySide: a.top === b.top, endsUnderThem: away.bottom - a.bottom < 30, yardsBelow: yards.top > away.bottom };
+  });
+  await expect.poll(holes).toEqual({ sideBySide: true, endsUnderThem: true, yardsBelow: true });
+  await page.unrouteAll({ behavior: 'ignoreErrors' }); // a reload of the figures may be under way
+});
+
+test('the big number opens the trucks that are moving; the idle hours open the report by idling', async ({ page, signIn }) => {
+  await page.route('**/api/today', async (r) => { const res = await r.fetch(); await r.fulfill({ response: res, json: { ...await res.json(), idleHours: 23.4, idleShare: 53 } }); });
+  await signIn('dispatcher', 'bugun');
+  const idle = page.locator('#tdTiles .tile', { hasText: 'Salt ishladi' });
+  await expect(idle.locator('.tile-sub')).toHaveText('Salt ishladi, 53%');
+  await expect(idle.locator('.tile-value')).toHaveText('23soat');
+  await idle.click();
+  await expect(page.locator('#repTable th[data-k=idleShare]')).toHaveAttribute('aria-sort', 'descending');
+  await page.goBack();
+  await page.locator('.hero-text').click();
+  await expect(page).toHaveURL(/#\/transport\?holat=moving/);
+});
+
+test('what needs someone now comes before newer alerts that can wait', async ({ page, signIn, server, owner }) => {
+  await owner.post('/api/alerts/ack-all');
+  const t = Date.now();
+  alert(server, { type: 'fuel_drain', severity: 'critical', vehicleId: FLEET.fuel, t: t - 3600e3, title: 'Muhim', body: '-40 L' });
+  for (const i of [1, 2, 3]) alert(server, { type: 'no_signal', vehicleId: FLEET.fuel2, t: t - i * 60e3, title: `Kutadi ${i}` });
+  await signIn('dispatcher', 'bugun');
+  await expect(page.locator('.mini-alert')).toHaveCount(3);
+  const titles = await page.locator('.mini-alert b').allTextContents();
+  expect(titles).toContain('Muhim');
+  expect(titles.slice(titles.indexOf('Muhim') + 1), 'only what can wait comes after it').toEqual(['Kutadi 1', 'Kutadi 2'].slice(0, 2 - titles.indexOf('Muhim')));
+  await owner.post('/api/alerts/ack-all');
 });

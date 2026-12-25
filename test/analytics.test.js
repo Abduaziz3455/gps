@@ -102,6 +102,20 @@ test('a truck that drove and used no fuel at all has a stuck sensor: its fuel is
   assert.deepEqual([c.fuelUsed, c.fuelTrucks, c.fuelPer100], [75, 2, 73.5]);
 });
 
+test('today: idle hours and their share of the engine hours, without trackers that say "always on"', () => {
+  const h = helpers(open(':memory:'));
+  h.run("INSERT INTO vehicles (id, name, in_gps, active, updated_at) VALUES (1, 'A', 1, 1, 0), (2, 'B', 1, 1, 0), (3, 'ON', 1, 1, 0), (4, 'OFF', 1, 0, 0)");
+  const a = new Analytics({ h, gps: null, config });
+  assert.deepEqual([a.today().idleHours, a.today().idleShare], [null, null], 'nothing known yet: not 0');
+  const row = (day, id, engine, idle) => h.run('INSERT INTO daily_stats (day, vehicle_id, km, engine_s, idle_s, updated_at) VALUES (?, ?, 10, ?, ?, 0)', day, id, engine, idle);
+  const today = T.today();
+  row(today, 1, 4 * 3600, 3 * 3600); row(today, 2, 2 * 3600, 0); row(today, 4, 3600, 3600);
+  row(T.addDays(today, -1), 3, 24 * 3600, 20 * 3600); row(today, 3, 9 * 3600, 9 * 3600);
+  assert.deepEqual([a.today().idleHours, a.today().idleShare], [3, 50]);
+  const c = a.overview(today, today).current;
+  assert.deepEqual([c.engineHours, c.idleShare], [6, 50], 'as the report says');
+});
+
 test('a refuel or drain read while still going on gets its final litres from later reads', async (t) => {
   const bus = require('../src/bus');
   const h = helpers(open(':memory:'));

@@ -1,8 +1,8 @@
 // Ogohlantirishlar: as on the site (js/alerts.js), by kind and in it by truck: one truck is one row, however many times it
 // happened ("3 marta" opens them). The check marks a truck's, Telegram's button marks all.
 import { get, post, state } from '../../api.js';
-import { html, setHtml, icon, addDays, dayOf, today, when, debounce, toastError } from '../../ui.js';
-import { KINDS, byKind, byTruck, figure, latest, line, plain, signalBack, since, still } from '../../alerts.js';
+import { html, setHtml, icon, addDays, dayOf, today, debounce, toastError } from '../../ui.js';
+import { KINDS, byKind, byTruck, closed, figure, latest, line, plain, signalBack, since, still, urgent, urgentRows, what } from '../../alerts.js';
 import { art, patch, plate } from '../../art.js';
 import { seg, wireSeg, empty, keep, last, typeOf } from '../parts.js';
 import * as tg from '../telegram.js';
@@ -21,9 +21,9 @@ export default {
       try { await post('/api/alerts/ack-all'); tg.haptic('success'); await load(); } catch (err) { toastError(err); }
     };
 
-    const who = (a) => (a.ackedAt ? html`<span class="small muted">✓ ${a.ackedBy || "ko'rildi"}, ${when(a.ackedAt)}</span>` : '');
+    const who = (a) => (a.ackedAt ? html`<span class="small muted">✓ ${closed(a)}</span>` : '');
     const seen = (ids) => (ids.length ? html`<button class="tg-ack" type="button" data-ack="${ids.join(',')}" aria-label="Ko'rildi">${icon('check')}</button>` : '');
-    const truckRow = (kind, l) => {
+    const truckRow = (kind, l, mixed = false) => { // mixed: under "Hozir muhim", each row says its kind
       const a = l[0], key = `${kind}:${a.vehicleId || a.id}`, many = l.length > 1, on = many && opened.has(key);
       const open = l.filter((x) => !x.ackedAt);
       if (plain(a)) {
@@ -35,8 +35,8 @@ export default {
           <a class="tg-pic" href="${href}" tabindex="-1" aria-hidden="true">${art(typeOf(a.vehicleId), still(a) ? 'idle' : 'stopped')}</a>
           <div class="tg-row-main"><span class="tg-alert-top"><a href="${href}">${plate(a.vehicleLabel || `#${a.vehicleId}`)}</a>
               ${many ? html`<button class="tg-times" type="button" data-open="${key}" aria-expanded="${on}">${l.length} marta ${icon('down')}</button>` : figure(a) ? html`<b>${figure(a)}</b>` : ''}</span>
-            ${still(a) ? html`<span><span class="pill warn">Hali shu yerda</span></span>` : ''}${open.length && signalBack(open[0]) ? html`<span><span class="pill good">Signal qaytgan</span></span>` : ''}
-            <span class="small tg-alert-body">${many ? latest(a) : line(a)}</span>${many ? '' : who(a)}</div>${seen(open.map((x) => x.id))}</div>
+            ${!mixed && still(a) ? html`<span><span class="pill warn">Hali shu yerda</span></span>` : ''}${open.length && signalBack(open[0]) ? html`<span><span class="pill good">Signal qaytgan</span></span>` : ''}
+            <span class="small tg-alert-body">${mixed ? html`<b class="al-what">${what(a)}</b>` : ''}${many ? latest(a) : line(a)}</span>${many ? '' : who(a)}</div>${seen(open.map((x) => x.id))}</div>
         ${on ? html`<div class="tg-times-list">${l.map((x) => html`<div class="small${x.ackedAt ? ' muted' : ''}">${figure(x) ? html`<b>${figure(x)}</b> ` : ''}${line(x)}</div>`)}</div>` : ''}`;
     };
 
@@ -45,7 +45,10 @@ export default {
       if (!list || !host.isConnected) return;
       const many = which === 'open' && list.length > 1;
       const inTelegram = tg.mainButton(many ? ALL : null, ackAll); // Telegram's own big button, under the app
-      setHtml(body, html`${byKind(list).map(([kind, l]) => { const [ic, tone, name] = KINDS[kind]; return html`<section class="tg-section" data-kind="${kind}">
+      const now = which === 'open' ? list.filter(urgent) : [];
+      setHtml(body, html`${now.length ? html`<section class="tg-section" data-kind="urgent"><h2 class="tg-h tg-kind">${patch('alert', 'red')}Hozir muhim</h2>
+            <div class="tg-list">${urgentRows(now).map(([k, r]) => truckRow(k, r, true))}</div></section>` : ''}
+        ${byKind(list.filter((a) => !now.includes(a))).map(([kind, l]) => { const [ic, tone, name] = KINDS[kind]; return html`<section class="tg-section" data-kind="${kind}">
             <h2 class="tg-h tg-kind">${patch(ic, tone)}${name}</h2><div class="tg-list">${byTruck(l).map((r) => truckRow(kind, r))}</div></section>`; })}
         ${list.length ? '' : empty(which === 'open' ? "Yangi ogohlantirish yo'q" : "Ogohlantirish yo'q")}
         ${many && !inTelegram ? html`<button class="btn btn-block tg-big" type="button" data-all>${ALL}</button>` : ''}`);

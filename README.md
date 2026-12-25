@@ -12,10 +12,10 @@ The menu has five items: Bugun, Xarita, Reyslar, Transport and Hisobot. Darvoza 
 
 | Page | Who | |
 |---|---|---|
-| **Bugun** | everyone | The first page: the fleet by status, what needs attention, today's reys, exits, km and fuel, who is out, who stands in which yard, exits hour by hour |
+| **Bugun** | everyone | The first page: the fleet by status, what needs attention, today's reys, km and idle hours, who is out, who stands in which yard |
 | **Xarita** | everyone | Live positions every 10 s, status (moving / idling / parked / no signal), filters, truck card with today's reys and km, follow mode, today's track, the yards on the map |
 | **Darvoza** | everyone | A day's exits and returns at both yards from GPS, with photos when a camera saw them; outside vehicles and unread plates from the cameras; who is in the yards now and for how long; manual corrections |
-| **Ogohlantirishlar** | everyone | Fuel drains, no GPS signal, trucks standing where nothing is named, long stops, NVR/GPS outages, by kind; mark one, a truck's, a kind's or all as seen |
+| **Ogohlantirishlar** | everyone | Fuel drains, no GPS signal, trucks standing where nothing is named, long stops, NVR/GPS outages: what matters now on top, then by kind; what is over closes itself (a fuel drain never); mark one, a truck's, a kind's or all as seen |
 | **Transport** | everyone | Every truck as a card; one truck's day: a strip of the day, track, stops, gate passes, fuel events; last 14 days, with average L/100 km and days worked |
 | **Umumiy** | owner | Four figures against the period before, day by day, what needs attention, the trucks that worked most, CSV, print |
 | **Mashinalar** | everyone | Per-vehicle table for any range, CSV, print |

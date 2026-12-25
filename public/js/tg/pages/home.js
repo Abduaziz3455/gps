@@ -14,13 +14,13 @@ function fleet() {
   const c = statusCounts();
   const total = Object.values(c).reduce((a, n) => a + n, 0);
   return html`<section class="tg-fleet">
-    <a class="tg-hero" href="#/xarita">
+    <a class="tg-hero" href="#/xarita?status=moving">
       <span class="tg-hero-text"><b>${c.moving}</b><span>ta mashina yo'lda</span><small>jami ${total} ta</small></span>
       <span class="tg-road${c.moving ? ' go' : ''}">${art('mixer', 'on-road')}</span>
     </a>
     <a class="tg-bell" href="#/ogohlantirish" aria-label="Ogohlantirishlar${state.unacked ? `: ${state.unacked} ta ochiq` : ''}">${icon('bell')}${state.unacked ? html`<span class="badge">${state.unacked > 99 ? '99+' : state.unacked}</span>` : ''}</a>
     <div class="tg-split" aria-hidden="true">${Object.keys(SHORT_STATUS).map((s) => (c[s] ? html`<i class="${s}" style="flex-grow:${c[s]}"></i>` : ''))}</div>
-    <div class="tg-figures">${Object.entries(SHORT_STATUS).map(([s, name]) => html`<a class="tg-figure${c[s] ? '' : ' none'}" href="#/xarita?status=${s}"><b>${c[s]}</b><span class="status ${s}">${name}</span></a>`)}</div>
+    <div class="tg-figures">${Object.entries(SHORT_STATUS).filter(([s]) => s !== 'moving').map(([s, name]) => html`<a class="tg-figure${c[s] ? '' : ' none'}" href="#/xarita?status=${s}"><b>${c[s]}</b><span class="status ${s}">${name}</span></a>`)}</div>
   </section>`;
 }
 
@@ -42,7 +42,7 @@ export default {
           </div>
           <div class="tg-tiles">
             ${tile('#/hisobot', 'route', 'blue', 'Yurgan masofa', num(t.km ?? 0), 'km')}
-            ${t.fuel != null ? tile('#/hisobot', 'fuel', 'amber', t.fuelTrucks ? `Yoqilg'i, ${t.fuelTrucks} ta mashina` : "Yoqilg'i", num(t.fuel), 'L') : ''}
+            ${t.idleHours != null ? tile('#/hisobot', 'clock', 'amber', `Salt ishladi, ${t.idleShare}%`, num(t.idleHours, t.idleHours < 10 ? 1 : 0), 'soat') : ''}
           </div>
         </section>
         ${events.length ? html`<section class="tg-section">

@@ -660,6 +660,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .tp-nums > span, .sum > span { display: inline-flex; align-items: baseline; gap: 6px; color: var(--text-3); }
 .tp-nums b { font-size: 27px; line-height: 1.25; color: var(--text); font-variant-numeric: tabular-nums; }
 .sum b { font-size: 20px; color: var(--text); font-variant-numeric: tabular-nums; }
+.rp-sum { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; } .rp-sum .btn { flex: none; } .rp-sum .btn .i { transition: transform .15s; } .rp-sum .btn[aria-expanded="true"] .i { transform: rotate(180deg); }
 .sum b.over { color: var(--bad); }
 .tp .sum:not(:empty) { padding-top: 12px; }
 
@@ -780,7 +781,7 @@ a.hero-truck:hover { transform: translateY(-4px); }
 .split { display: flex; gap: 3px; height: 9px; margin: 18px 22px 0; }
 .split i { min-width: 9px; border-radius: 5px; background: var(--st-offline); }
 .split .moving { background: var(--st-moving); } .split .idle { background: var(--st-idle); } .split .stopped { background: var(--st-stopped); }
-.figures { display: grid; grid-template-columns: repeat(4, 1fr); padding: 8px 12px 14px; }
+.figures { display: grid; grid-template-columns: repeat(3, 1fr); padding: 8px 12px 14px; }
 .figure { display: grid; padding: 6px 10px; border-radius: 12px; color: var(--text); }
 .figure:hover { background: var(--surface-2); text-decoration: none; }
 .figure b { font-size: 28px; line-height: 1.2; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -1124,6 +1125,7 @@ details.notice > summary { cursor: pointer; } details.notice[open] > summary { m
   .as-rows td.m-only { display: block; text-align: right; font-size: 14px; color: var(--text-2); } .as-rows td.m-only b { font-size: 16px; } .as-rows td.m-only b:not(.warn-cell) { color: var(--text); } .as-rows td.m-only > span:last-child { display: block; font-size: 13px; color: var(--text-3); }
   .as-rows .cell-truck { gap: 9px; } .as-rows .cell-truck .art { width: 44px; }
   #plTable tbody tr, #trDest tbody tr { grid-template-columns: minmax(0, 1fr) auto; } #plTable td:first-child { width: auto; }
+  .rp-sum .btn { display: none; } /* the list has every column in "Tartib" */
   .sum { gap: 4px 20px; } .sum b { font-size: 18px; }
   #trRows td.m-only { display: contents; text-align: left; } #trRows .tr-times { justify-self: end; display: inline-flex; align-items: center; gap: 6px; font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
   #trRows .tr-dest { grid-column: 1; min-width: 0; font-size: 14px; } #trRows .tr-dest b { font-size: 14px; } #trRows .tr-dest + .muted { justify-self: end; text-align: right; }
@@ -1180,6 +1182,7 @@ details.notice > summary { cursor: pointer; } details.notice[open] > summary { m
 .al-one { grid-template-columns: minmax(0, 1fr) auto; margin: 0; padding: 8px; font-size: 14px; } .al-one:first-child { border-top: 0; } .al-list .round-btn.soft { background: var(--surface); }
 .al-main { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; } .al-main > span:not(:first-child) { font-size: 14px; color: var(--text-3); }
 .al-row .al-main > span:first-child { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; } .al-main a:hover { text-decoration: none; }
+.al-urgent { grid-column: 1 / -1; box-shadow: var(--card), inset 0 3px 0 var(--bad); overflow: hidden; } .al-what { font-weight: 600; color: var(--text-2); margin-right: 6px; }
 .al-times { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 6px 0 10px; border: 0; border-radius: 9px; background: var(--surface-2); color: var(--text); font-weight: 700; cursor: pointer; }
 .al-times .i { width: 17px; height: 17px; color: var(--text-3); transition: transform .15s; } .al-times[aria-expanded="true"] .i { transform: rotate(180deg); }
 .al-who .i { width: 14px; height: 14px; vertical-align: -2px; color: var(--good); }

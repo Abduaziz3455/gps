@@ -1,11 +1,11 @@
 // Ogohlantirishlar: what the rules found, a card for each kind (fuel drained, standing at an unnamed place, no signal,
-// long stop, system), in it a row for each truck however many times it happened. Seen: one, a truck's, a kind's or all.
+// long stop, system), over them what needs someone now ("Hozir muhim"). In a card a row for each truck however many times it happened. Seen: one, a truck's, a kind's or all.
 // ?id=<n> points at one alert (Telegram's messages and push notifications open it this way), ?type= shows one kind.
 import { get, post, state, qs } from '../api.js';
-import { $, $$, html, setHtml, icon, dayOf, when, toast, toastError, confirmDialog, debounce } from '../ui.js';
+import { $, $$, html, setHtml, icon, dayOf, toast, toastError, confirmDialog, debounce } from '../ui.js';
 import { art, patch, plate } from '../art.js';
 import { redraw } from '../fleet.js';
-import { KINDS, byKind, byTruck, figure, kindOf, latest, line, plain, signalBack, since, still } from '../alerts.js';
+import { KINDS, byKind, byTruck, closed, figure, kindOf, latest, line, plain, signalBack, since, still, urgent, urgentRows, what } from '../alerts.js';
 import { replaceQuery } from './reports.js';
 
 const FEW = 8; // trucks a card shows at first
@@ -35,11 +35,11 @@ export default {
         ${a.vehicleId && point && a.type !== 'unknown_stop' ? html`<a class="round-btn soft" href="#/transport/${a.vehicleId}?day=${day}" title="Shu kungi yo'li" aria-label="Shu kungi yo'li">${icon('map')}</a>` : ''}
         ${a.type === 'unknown_stop' && point ? html`<a class="round-btn soft" href="#/joylar?lat=${a.data.lat}&lng=${a.data.lng}" title="${state.isOwner ? 'Joyni nomlash' : "Joyni ko'rish"}" aria-label="${state.isOwner ? 'Joyni nomlash' : "Joyni ko'rish"}">${icon('pin')}</a>` : ''}`;
     };
-    const who = (a) => (a.ackedAt ? html`<span class="al-who">${icon('check')} Ko'rdi: ${a.ackedBy || '—'}, ${when(a.ackedAt)}</span>` : '');
+    const who = (a) => (a.ackedAt ? html`<span class="al-who">${icon('check')} ${closed(a)}</span>` : '');
     const marks = (a) => `${a.ackedAt ? 'acked' : ''} ${a.id === focusId ? 'focus' : ''} ${fresh.has(a.id) ? 'new' : ''}`;
     const oneHtml = (a) => html`<div class="al-one ${marks(a)}" data-id="${a.id}" tabindex="-1"><div class="al-main"><span>${figure(a) ? html`<b>${figure(a)}</b> ` : ''}${line(a)}</span>${who(a)}</div>
       <div class="al-acts">${links(a)}${a.ackedAt ? '' : seen([a.id], "Ko'rildi")}</div></div>`;
-    function truckHtml(kind, l) {
+    function truckHtml(kind, l, mixed = false) { // mixed: a card of several kinds, each row says its own
       const a = l[0], key = `${kind}:${a.vehicleId || a.id}`, many = l.length > 1, open = l.filter((x) => !x.ackedAt);
       const v = state.vehicles.get(a.vehicleId);
       const day = `#/transport/${a.vehicleId}?day=${dayOf(since(a))}`;
@@ -49,7 +49,7 @@ export default {
       const big = many ? html`<button class="al-times" type="button" data-open="${key}" aria-expanded="${on}">${l.length} marta ${icon('down')}</button>` : figure(a) ? html`<b>${figure(a)}</b>` : '';
       return html`<div class="al-row ${many ? (open.length ? '' : 'acked') : marks(a)}" ${many ? '' : html`data-id="${a.id}" tabindex="-1"`}>
           ${a.vehicleId ? html`<a class="al-pic" href="${day}" tabindex="-1" aria-hidden="true">${art(v?.type, still(a) ? 'idle' : 'stopped')}</a>` : html`<span class="al-pic">${icon(a.severity === 'info' ? 'info' : 'alert', a.severity === 'critical' ? 'bad' : 'warn')}</span>`}
-          <div class="al-main"><span>${name}${big}${!many && still(a) ? html`<span class="pill warn">Hali shu yerda</span>` : ''}${back ? html`<span class="pill good">Signal qaytgan</span>` : ''}</span><span>${many ? latest(a) : line(a)}</span>${many ? '' : who(a)}</div>
+          <div class="al-main"><span>${name}${big}${!many && !mixed && still(a) ? html`<span class="pill warn">Hali shu yerda</span>` : ''}${back ? html`<span class="pill good">Signal qaytgan</span>` : ''}</span><span>${mixed && !plain(a) ? html`<b class="al-what">${what(a)}</b> ` : ''}${many ? latest(a) : line(a)}</span>${many ? '' : who(a)}</div>
           <div class="al-acts">${links(a)}${open.length ? seen(open.map((x) => x.id), many && open.length > 1 ? `Ko'rildi: ${open.length} tasi ham` : "Ko'rildi") : ''}</div></div>
         ${on ? html`<div class="al-list">${l.map(oneHtml)}</div>` : ''}`;
     }
@@ -62,13 +62,17 @@ export default {
         ${all ? '' : html`<button class="btn btn-ghost more" type="button" data-long="${kind}">Yana ${rows.length - FEW} ta</button>`}`;
     }
 
+    const urgentHtml = (l) => html`<section class="card al-group al-urgent" data-group="urgent"><header>${patch('alert', 'red')}<div><h2>Hozir muhim</h2><span>Avval shularni ko'ring</span></div></header>
+      ${urgentRows(l).map(([k, r]) => truckHtml(k, r, true))}</section>`;
+
     function draw() {
       const n = (k) => list.filter((a) => kindOf(a) === k).length;
       // In "Barchasi" the numbers would only say how far back the list goes.
       redraw($('#alKinds', main), html`<button class="chip" type="button" data-f="" aria-pressed="${!type}">Hammasi${which === 'open' ? html`<b>${list.length}</b>` : ''}</button>
         ${Object.entries(KINDS).filter(([k]) => (which === 'all' ? k !== 'speeding' : n(k)) || k === type).map(([k, [ic, , name]]) => html`<button class="chip" type="button" data-f="${k}" aria-pressed="${type === k}">${icon(ic)}${name}${which === 'open' ? html`<b>${n(k)}</b>` : ''}</button>`)}`);
       for (const b of $$('#alState button', main)) b.setAttribute('aria-pressed', String(b.dataset.s === which));
-      const kinds = byKind(list).filter(([k]) => !type || k === type);
+      const now = which === 'open' && !type ? list.filter(urgent) : []; // on top, and not again in their kinds below
+      const kinds = byKind(now.length ? list.filter((a) => !now.includes(a)) : list).filter(([k]) => !type || k === type);
       // Two columns of about the same height; on a phone they are one, in the order they matter (`order`).
       const cols = [[], []], high = [0, 0];
       kinds.forEach(([k, l], i) => {
@@ -76,10 +80,10 @@ export default {
         cols[c].push(html`<section class="card al-group" data-group="${k}" style="order:${i}">${kindHtml(k, l)}</section>`);
         high[c] += 1.2 + Math.min(FEW, byTruck(l).length);
       });
-      box.classList.toggle('one', kinds.length === 1);
-      redraw(box, kinds.length ? html`${cols.filter((c) => c.length).map((c) => html`<div class="al-col">${c}</div>`)}`
+      box.classList.toggle('one', kinds.length < 2);
+      redraw(box, kinds.length || now.length ? html`${now.length ? urgentHtml(now) : ''}${cols.filter((c) => c.length).map((c) => html`<div class="al-col">${c}</div>`)}`
         : html`<div class="card al-empty">${patch('check', 'green')}<div><h2>${which === 'open' ? 'Hammasi joyida' : "Ogohlantirishlar yo'q"}</h2><span>${which === 'open' ? "Ko'rilmagan ogohlantirish yo'q" : ''}</span></div></div>`);
-      $('#alAckAll', main).hidden = !!type || kinds.length < 2 || !list.some((a) => !a.ackedAt);
+      $('#alAckAll', main).hidden = !!type || (now.length ? list.length < 2 : kinds.length < 2) || !list.some((a) => !a.ackedAt);
     }
 
     async function load() {

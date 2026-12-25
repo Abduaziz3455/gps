@@ -137,6 +137,23 @@ test('the outage of 12 Dec 2026: one problem, ours, from the last answer of any 
   assert.ok(alarm.acked_at && rec.acked_at);
 });
 
+test('a problem that was over by the time the program started again does not stay open', async () => {
+  const h = helpers(open(':memory:'));
+  const rules = new Rules({ h, config });
+  const health = new Health({ h, config, rules, log: {} });
+  const now = Date.parse('2026-12-20T05:00:00Z');
+  const open1 = (problem) => rules.raise({ key: `system:${problem}:1`, type: 'system', severity: 'critical', t: now - 3600e3, title: 'x', data: { problem, since: 1 } }).id;
+  const gone = open1('nvr_down'), still = open1('own_check');
+  health.addCheck('own', 'Own', () => [{ key: 'own_check', part: 'own', severity: 'critical', title: 'T', text: 't' }]);
+  health.observe = async (t) => ({ ...ok, telegram: true, at: t });
+  const closed = (id) => h.get('SELECT acked_at FROM alerts WHERE id = ?', id).acked_at;
+  for (let m = 0; m < 9; m++) await health.check(now + m * 60e3);
+  assert.equal(closed(gone), null, 'not at once: it may only not be seen yet');
+  await health.check(now + 9 * 60e3);
+  assert.equal(closed(gone), now + 9 * 60e3);
+  assert.equal(closed(still), null, 'still there');
+});
+
 test('our own downtime is reported after a restart', () => {
   const h = helpers(open(':memory:'));
   const rules = new Rules({ h, config });

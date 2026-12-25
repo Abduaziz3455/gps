@@ -7,13 +7,16 @@
  *   long_stop   parked outside the yards longer than LONG_STOP_MINUTES     info    (work hours only; a place marked as a yard is home too;
  *               at a named place only while unknown_stop is on, which tells about the others)
  *   unknown_stop standing 20+ min where nothing is named                    warning (src/unknownstops.js; Telegram too)
+ * What is over closes itself (closeFinished): the signal is back, the truck drove on. The bell and "Yangi" hold only what
+ * still goes on, and every drain until a person has seen it: 240 of 279 such alerts in 21 days were over before anyone
+ * marked them (measured 2026-12-25).
  * There is no speeding alert any more (the owner asked for none, 2026-11-09); old ones stay in the history.
  * System health (NVR, GPS, internet, cameras, our server) is src/health.js; it raises its alerts through raise().
  */
 const bus = require('./bus');
 const T = require('./time');
 const { vehicleLabel, haversineM } = require('./gps/normalize');
-const { UnknownStops } = require('./unknownstops');
+const { UnknownStops, SPOT_M, WATCH_MS } = require('./unknownstops');
 
 const SPOT_WITHIN_MS = 10 * 60e3; // a drain's place: the truck's stored sample this close in time
 const SAME_SPOT_M = 150;
@@ -55,6 +58,7 @@ class Rules {
       id: r.id, type: r.type, severity: r.severity, vehicleId: r.vehicle_id, vehicleLabel: r.vehicle_id ? this.label(r.vehicle_id) : null,
       t: r.t, title: r.title, body: r.body, data: r.data ? JSON.parse(r.data) : null, ackedAt: r.acked_at,
       ackedBy: r.acked_by ? this.h.get('SELECT name FROM users WHERE id = ?', r.acked_by)?.name : r.acked_name || (r.acked_at ? 'Tizim (tiklandi)' : null),
+      auto: !!r.acked_at && !r.acked_by && !r.acked_name, // nobody pressed "Ko'rildi": it was over
     };
   }
 
@@ -118,7 +122,7 @@ class Rules {
     const m = T.minuteOfDay(now);
     const workTime = m >= wa && m < wb;
     for (const p of this.poller?.live.values() || []) {
-      const home = p.inYard || p.yard || this.places?.yardAt(p.lat, p.lng); // since 30 Nov 2026 the fleet stands at TBB Hovli-2
+      const home = this.home(p);
       const silentMs = p.recordTime ? now - p.recordTime : 0;
       if (silentMs > (home ? Math.max(offMs, PARKED_SILENT_MS) : offMs) && active.has(p.id)) {
         this.raise({
@@ -141,7 +145,37 @@ class Rules {
       }
     }
     this.unknownStops.check(now);
+    this.closeFinished(now);
   }
+
+  /** Open alerts whose trouble is over are marked as seen at the moment it ended. A drain never is: the fuel is gone. */
+  closeFinished(now = Date.now()) {
+    let n = 0;
+    for (const a of this.h.all("SELECT * FROM alerts WHERE acked_at IS NULL AND type IN ('no_signal', 'long_stop', 'unknown_stop', 'system')")) {
+      const end = this.endOf(a, now);
+      if (end) n += this.h.run('UPDATE alerts SET acked_at = ? WHERE id = ? AND acked_at IS NULL', end, a.id).changes;
+    }
+    if (n) bus.emit('alert:update', null);
+    return n;
+  }
+
+  /** When an alert's trouble ended, or null while it goes on (or nobody can tell). */
+  endOf(a, now) {
+    const d = a.data ? JSON.parse(a.data) : {};
+    if (a.type === 'system') return d.end || null; // our own downtime is told once it is over; the rest: src/health.js
+    if (a.type === 'unknown_stop' && d.leftAt) return d.leftAt;
+    const p = this.poller?.live.get(a.vehicle_id);
+    if (a.type === 'unknown_stop') return a.t < now - WATCH_MS && p?.lat != null && haversineM(p.lat, p.lng, d.lat, d.lng) > SPOT_M ? now : null; // no longer watched for leaving
+    const from = Number(a.key.split(':')[2]); // the last record, or the last time it moved
+    if (!from) return null;
+    if (a.type === 'no_signal') return p?.recordTime > from ? now : null;
+    const moved = this.h.get("SELECT MIN(t) t FROM positions WHERE vehicle_id = ? AND status = 'moving' AND t > ?", a.vehicle_id, from)?.t;
+    if (moved) return moved;
+    return this.movingAt.get(a.vehicle_id) > from || (p && this.home(p)) ? now : null;
+  }
+
+  /** In one of our yards: the main one, or a place marked as one (since 30 Nov 2026 the fleet stands at TBB Hovli-2). */
+  home(p) { return p.inYard || p.yard || this.places?.yardAt(p.lat, p.lng); }
 
   start() {
     this.started = Date.now();

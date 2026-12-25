@@ -122,7 +122,7 @@ class UnknownStops {
   }
 
   /**
-   * Trucks told about that have left the spot: the alert gets the time they went. Left means out of the spot (300 m,
+   * Trucks told about that have left the spot: the alert gets the time they went, and is closed with it. Left means out of the spot (300 m,
    * as "one spot" above) in two stored samples in a row: a mixer moving 200 m across its site has not left (6 of 161
    * replayed alerts), and one wrong GPS point is not a departure (18 lone jumps in 37 days of the fleet).
    */
@@ -139,7 +139,8 @@ class UnknownStops {
       if (gone.length < 2) continue;
       d.leftAt = gone[0].t;
       // The title too: "turibdi" over a line that says it left reads as two different things on the site's list.
-      this.h.run('UPDATE alerts SET title = ?, data = ?, body = ? WHERE id = ?', `Notanish joyda turdi: ${this.rules.label(a.vehicle_id)}`, JSON.stringify(d), this.body(d, now), a.id);
+      this.h.run('UPDATE alerts SET title = ?, data = ?, body = ?, acked_at = COALESCE(acked_at, ?) WHERE id = ?',
+        `Notanish joyda turdi: ${this.rules.label(a.vehicle_id)}`, JSON.stringify(d), this.body(d, now), d.leftAt, a.id);
       const view = this.rules.view(this.h.get('SELECT * FROM alerts WHERE id = ?', a.id));
       bus.emit('alert:update', view);
       bus.emit('unknown_stop:left', view);
@@ -161,4 +162,4 @@ function km(m) {
   return m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`;
 }
 
-module.exports = { UnknownStops, dur, km, MOVE_M, SPOT_M, SKIP_TYPES };
+module.exports = { UnknownStops, dur, km, MOVE_M, SPOT_M, WATCH_MS, SKIP_TYPES };

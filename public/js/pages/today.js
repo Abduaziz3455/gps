@@ -6,6 +6,7 @@ import { art, patch, plate } from '../art.js';
 import { whereText } from '../places.js';
 import { latin } from '../latin.js';
 import { yardBoxes } from '../yard.js';
+import { urgent } from '../alerts.js';
 import { SHORT, doneToday, speedText, statusCounts, statusText, byStatus, redraw } from '../fleet.js';
 
 const ON_BANNER = 5;
@@ -31,13 +32,13 @@ function fleet() {
   const road = live().filter((v) => v.status === 'moving').sort(byStatus);
   return html`
     <div class="hero">${SCENE}
-      <a class="hero-text" href="#/xarita"><b>${c.moving}</b><span>ta mashina harakatda</span><small>jami ${total} ta</small></a>
+      <a class="hero-text" href="#/transport?holat=moving"><b>${c.moving}</b><span>ta mashina harakatda</span><small>jami ${total} ta</small></a>
       <div class="hero-road ${road.length ? 'go' : ''}">${road.length
         ? road.slice(0, ON_BANNER).map((v) => html`<a class="hero-truck" href="#/transport/${v.id}" title="${v.label}: ${speedText(v)}">${plate(v.label)}${art(v.type, 'on-blue')}</a>`)
         : html`<span class="hero-truck">${art('mixer', 'on-blue')}</span>`}</div>
     </div>
     <div class="split" aria-hidden="true">${Object.keys(SHORT).map((s) => (c[s] ? html`<i class="${s}" style="flex-grow:${c[s]}"></i>` : ''))}</div>
-    <div class="figures">${Object.entries(SHORT).map(([s, name]) => html`<a class="figure${c[s] ? '' : ' none'}" href="#/transport?holat=${s}"><b>${c[s]}</b><span class="status ${s}">${name}</span></a>`)}</div>`;
+    <div class="figures">${Object.entries(SHORT).filter(([s]) => s !== 'moving').map(([s, name]) => html`<a class="figure${c[s] ? '' : ' none'}" href="#/transport?holat=${s}"><b>${c[s]}</b><span class="status ${s}">${name}</span></a>`)}</div>`;
 }
 
 const alertRow = (a) => html`<div class="mini-alert ${a.severity}">
@@ -46,6 +47,9 @@ const alertRow = (a) => html`<div class="mini-alert ${a.severity}">
   <span class="mini-alert-side"><time>${when(a.t)}</time><button class="round-btn" type="button" data-ack="${a.id}" title="Ko'rildi" aria-label="Ko'rildi: ${a.title}">${icon('check')}</button></span></div>`;
 
 const tile = (href, name, tone, label, value, unit = '', note = '') => html`<a class="tile" href="${href}">${patch(name, tone)}<span><b class="tile-value">${value}${unit ? html`<small>${unit}</small>` : ''}</b><span class="tile-sub">${label}</span>${note ? html`<span class="tile-note">${note}</span>` : ''}</span></a>`;
+
+/** Engines running with the truck standing: the hours, and how much of the engines' time that is. */
+const idle = (d) => (d.idleHours == null ? ['Salt ishladi', '—'] : [`Salt ishladi, ${d.idleShare}%`, num(d.idleHours, d.idleHours < 10 ? 1 : 0), 'soat']);
 
 const truckRow = (v, side) => html`<a class="truck-row" href="#/transport/${v.id}">${art(v.type, v.status)}
   <span class="truck-row-main">${plate(v.label)}<span>${whereText(v) || "Joy noma'lum"}</span></span><span class="truck-row-side">${side}</span></a>`;
@@ -92,7 +96,7 @@ export default {
         ${tile(unnamed ? '#/reyslar?nomsiz=1' : '#/reyslar', 'pin', 'green', 'Bugungi reys', num(trips), '', unnamed ? `${unnamed} tasi nomsiz joyga` : '')}
         ${tile('#/transport', 'truck', 'blue', 'Mashina ishladi', num(worked))}
         ${tile('#/hisobot', 'route', 'blue', 'Yurgan masofa', num(day.km ?? 0), 'km')}
-        ${tile('#/hisobot', 'fuel', 'amber', day.fuelTrucks ? `Yoqilg'i, ${day.fuelTrucks} ta mashina` : "Yoqilg'i sarfi", day.fuel == null ? '—' : num(day.fuel), day.fuel == null ? '' : 'L')}`);
+        ${tile('#/hisobot?sort=idleShare', 'clock', 'amber', ...idle(day))}`);
     };
 
     /** Of the trucks outside, as many as reach the bottom of the yards' card beside them; the button shows the rest. */
@@ -118,8 +122,9 @@ export default {
     };
 
     const loadAlerts = async () => {
-      const list = await get(`/api/alerts?state=open&limit=${ALERTS}`);
+      const open = await get('/api/alerts?state=open&limit=100');
       if (!main.isConnected) return;
+      const list = [...open.filter(urgent), ...open.filter((a) => !urgent(a))].slice(0, ALERTS); // as on the page itself
       at('tdAll').textContent = state.unacked > list.length ? `Hammasi (${state.unacked})` : 'Hammasi';
       redraw(at('tdAlerts'), list.length ? html`<div class="mini-alerts">${list.map(alertRow)}</div>` : html`<div class="all-fine">${patch('check', 'green')}<span><b>Hammasi joyida</b>Ochiq ogohlantirish yo'q</span></div>`);
     };

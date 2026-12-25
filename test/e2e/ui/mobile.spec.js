@@ -67,7 +67,7 @@ test('Bugun on a phone, as in the mini app: the fleet, five numbers, and the bel
   const { alert } = require('../support/seed');
   const id = alert(server);
   await signIn('dispatcher', 'bugun');
-  await expect(page.locator('#tdTiles .tile:visible .tile-sub')).toHaveText(['Hozir hovlida', 'Bugungi reys', 'Mashina ishladi', 'Yurgan masofa', /^Yoqilg'i(, \d+ ta mashina| sarfi)$/]);
+  await expect(page.locator('#tdTiles .tile:visible .tile-sub')).toHaveText(['Hozir hovlida', 'Bugungi reys', 'Mashina ishladi', 'Yurgan masofa', /^Salt ishladi(, \d+%)?$/]);
   for (const gone of ['.today-alerts', '.today-where']) await expect(page.locator(gone)).toBeHidden();
   await expect(page.locator('#bellCount')).toBeVisible();
   server.run('DELETE FROM alerts WHERE id = ?', id);

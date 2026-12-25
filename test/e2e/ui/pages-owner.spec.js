@@ -205,9 +205,10 @@ test.describe('reports', () => {
       reys(server, FLEET.fuel2, dayStart(FROM) + 8 * 3600e3, 1)];
   };
   test.afterEach(() => { for (const v of seeded) v.done(); seeded = []; });
-  const open = async (page, signIn, role = 'dispatcher') => {
+  const open = async (page, signIn, role = 'dispatcher', wide = true) => { // wide: with the columns behind "Yana ustunlar"
     await signIn(role, `hisobot?from=${FROM}&to=${TO}`);
     await expect(page.locator('#repTable table')).toBeVisible();
+    if (wide) await page.click('#repMore');
   };
   const cell = (page, id, key) => {
     const idx = ['label', 'trips', 'km', 'engineHours', 'idleShare', 'fuelUsed', 'fuelPer100', 'refuelL', 'drainL', 'maxSpeed', 'turnaroundMin', 'activeDays'].indexOf(key) + 1;
@@ -220,6 +221,30 @@ test.describe('reports', () => {
     await expect(page.locator('#repTable tbody tr')).toHaveCount(FLEET.total);
     await expect(page.locator('#repTable tfoot td').first()).toHaveText(`Jami: ${FLEET.total} ta`);
     await expect(page.locator('#repTitle')).toHaveText('Hisobot: 10-avgust – 11-avgust 2020');
+  });
+
+  test('six columns at first; the button brings the rest and stays pressed; no sorting by a hidden one', async ({ page, signIn, server }) => {
+    seedRange(server);
+    await open(page, signIn, 'dispatcher', false);
+    const heads = page.locator('#repTable th'), more = page.locator('#repMore');
+    await expect(heads).toHaveText(['Mashina', 'Reys', 'Km', 'Salt %', 'L/100 km', "To'kildi L"]);
+    await expect(page.locator('#repTable tfoot td')).toHaveCount(6);
+    await expect(more).toHaveText(/Yana ustunlar/);
+    await more.click();
+    await expect(heads).toHaveCount(12);
+    await expect(more).toHaveAttribute('aria-expanded', 'true');
+    await page.reload();
+    await expect(heads, 'as this browser had it').toHaveCount(12);
+    await page.locator('th[data-k=maxSpeed]').click();
+    await more.click();
+    await expect(heads).toHaveCount(6);
+    await expect(page.locator('th[data-k=trips]')).toHaveAttribute('aria-sort', 'descending');
+  });
+
+  test('a link can say what to sort by; a hidden column then shows', async ({ page, signIn, server }) => {
+    seedRange(server);
+    await signIn('dispatcher', `hisobot?from=${FROM}&to=${TO}&sort=maxSpeed`);
+    await expect(page.locator('th[data-k=maxSpeed]')).toHaveAttribute('aria-sort', 'descending');
   });
 
   test('cells show the exact figures', async ({ page, signIn, server }) => {

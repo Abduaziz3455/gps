@@ -447,8 +447,11 @@ class Analytics {
       FROM (${TRIPS_IN})`, start, start, start, start + T.DAY, start, start + T.DAY);
     const s = this.h.get(`SELECT COALESCE(SUM(km),0) km, SUM(fuel) fuel, COUNT(fuel) fuel_trucks
       FROM (SELECT km, ${fromSensor('fuel_used')} fuel FROM daily_stats WHERE day = ?)`, day);
+    // Idle and engine time by the reports' rules (a tracker that says "always on" is left out); no reys needed for it.
+    const e = this.h.get(`${DAYS} SELECT SUM(engine_s) engine_s, SUM(idle_s) idle_s FROM d JOIN vehicles v ON v.id = d.vehicle_id AND v.active = 1`, '[]', day, day, day);
     const unacked = this.h.get('SELECT COUNT(*) n FROM alerts WHERE acked_at IS NULL AND t >= ?', Date.now() - 7 * T.DAY).n;
-    return { day, tripsOut: tr.out_fleet || 0, tripsIn: tr.in_fleet || 0, outsideIn: g.in_outside || 0, gateTotal: g.total || 0, km: r1(s.km), fuel: r1(s.fuel), fuelTrucks: s.fuel_trucks, unackedAlerts: unacked };
+    return { day, tripsOut: tr.out_fleet || 0, tripsIn: tr.in_fleet || 0, outsideIn: g.in_outside || 0, gateTotal: g.total || 0, km: r1(s.km), fuel: r1(s.fuel), fuelTrucks: s.fuel_trucks,
+      idleHours: e.engine_s ? hours(e.idle_s) : null, idleShare: e.engine_s ? Math.round((e.idle_s / e.engine_s) * 100) : null, unackedAlerts: unacked };
   }
 }
 

@@ -120,19 +120,20 @@ export function rangeControl(host, { presets, value, onChange }) {
 /** Why a truck has no engine hours (src/analytics.js, ALWAYS_ON_S). */
 const NO_ENGINE = "Noma'lum: bu mashinaning GPS qurilmasi motorni doim yoniq deb ko'rsatadi";
 
+/** `more`: behind the "Yana ustunlar" button (on a phone in the "Tartib" list, in the CSV always). */
 export const VCOLS = [
   { key: 'label', label: 'Mashina', text: true },
   { key: 'trips', label: 'Reys', d: 0, title: "Hovlidan chiqib, obyektda to'xtagan reyslar (GPS)" },
   { key: 'km', label: 'Km', d: 1 },
-  { key: 'engineHours', label: 'Motosoat', d: 1, unknown: NO_ENGINE },
-  { key: 'idleShare', label: 'Salt %', d: 0 },
-  { key: 'fuelUsed', label: "Yoqilg'i L", d: 1 },
+  { key: 'engineHours', label: 'Motosoat', d: 1, unknown: NO_ENGINE, more: true },
+  { key: 'idleShare', label: 'Salt %', d: 0, title: "Motor yoqilgan, mashina turgan vaqt: motor vaqtining necha foizi" },
+  { key: 'fuelUsed', label: "Yoqilg'i L", d: 1, more: true },
   { key: 'fuelPer100', label: 'L/100 km', d: 1 },
-  { key: 'refuelL', label: 'Quyildi L', d: 1 },
+  { key: 'refuelL', label: 'Quyildi L', d: 1, more: true },
   { key: 'drainL', label: "To'kildi L", d: 1 },
-  { key: 'maxSpeed', label: 'Max km/s', d: 0, title: 'Eng yuqori tezlik, km/soat' },
-  { key: 'turnaroundMin', label: 'Aylanish daq', d: 0, title: "O'rtacha aylanish vaqti: hovlidan chiqqandan hovliga qaytguncha (ikkala hovli, GPS), daqiqa" },
-  { key: 'activeDays', label: 'Faol kunlar', d: 0, title: "Kamida 1 reys yoki 5 km bo'lgan kunlar" },
+  { key: 'maxSpeed', label: 'Max km/s', d: 0, title: 'Eng yuqori tezlik, km/soat', more: true },
+  { key: 'turnaroundMin', label: 'Aylanish daq', d: 0, title: "O'rtacha aylanish vaqti: hovlidan chiqqandan hovliga qaytguncha (ikkala hovli, GPS), daqiqa", more: true },
+  { key: 'activeDays', label: 'Faol kunlar', d: 0, title: "Kamida 1 reys yoki 5 km bo'lgan kunlar", more: true },
 ];
 
 const overNorm = (r) => r.fuelNorm && r.fuelPer100 != null && r.fuelPer100 > r.fuelNorm * 1.15;
@@ -159,13 +160,21 @@ export function vehicleTotals(rows) {
   };
 }
 
+const WIDE = 'hisobotUstunlar';
+const saved = () => { try { return localStorage.getItem(WIDE); } catch { return null; } };
+
 /**
  * Sortable per-vehicle table inside `host`. Header click sorts (aria-sort), row click opens the vehicle.
+ * `sortBy`: the column to start with; `button`: shows and hides the columns marked `more`, as this browser had it last.
  * Returns { set(rows), rows(), csv(name) }.
  */
-export function vehicleTable(host, { emptyText = "Bu oraliqda ma'lumot yo'q" } = {}) {
+export function vehicleTable(host, { emptyText = "Bu oraliqda ma'lumot yo'q", sortBy, button } = {}) {
   let data = [];
-  let sort = { key: 'trips', dir: 'desc' };
+  const first = VCOLS.find((c) => c.key === sortBy);
+  const by = (key) => ({ key, dir: key === 'label' ? 'asc' : 'desc' });
+  let sort = by(first ? first.key : 'trips');
+  let wide = !button || !!first?.more || saved() === '1';
+  const cols = () => (wide ? VCOLS : VCOLS.filter((c) => !c.more));
 
   const cell = (c, r) => {
     if (c.key === 'label') return html`<td title="${r.gpsName && r.gpsName !== r.label ? `GPS'da: ${r.gpsName}` : null}">${truckCell(r)}</td>`;
@@ -196,9 +205,9 @@ export function vehicleTable(host, { emptyText = "Bu oraliqda ma'lumot yo'q" } =
     const ariaSort = (c) => (c.key === sort.key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none');
     setHtml(host, html`<label class="m-only rp-sort"><span>Tartib</span><select aria-label="Tartib">${VCOLS.map((c) => html`<option value="${c.key}" ${c.key === sort.key ? 'selected' : ''}>${c.label}</option>`)}</select></label>
       <div class="table-wrap"><table class="table vtable as-rows">
-      <thead><tr>${VCOLS.map((c) => html`<th class="sortable${c.text ? '' : ' num'}" data-k="${c.key}" aria-sort="${ariaSort(c)}" tabindex="0" scope="col" title="${c.title || null}">${c.label}</th>`)}</tr></thead>
-      <tbody>${rows.map((r) => html`<tr class="clickable" data-id="${r.id}" tabindex="0">${VCOLS.map((c) => cell(c, r))}${short(r)}</tr>`)}</tbody>
-      <tfoot><tr>${VCOLS.map((c) => {
+      <thead><tr>${cols().map((c) => html`<th class="sortable${c.text ? '' : ' num'}" data-k="${c.key}" aria-sort="${ariaSort(c)}" tabindex="0" scope="col" title="${c.title || null}">${c.label}</th>`)}</tr></thead>
+      <tbody>${rows.map((r) => html`<tr class="clickable" data-id="${r.id}" tabindex="0">${cols().map((c) => cell(c, r))}${short(r)}</tr>`)}</tbody>
+      <tfoot><tr>${cols().map((c) => {
         if (c.key === 'label') return html`<td>Jami: ${rows.length} ta</td>`;
         if (c.key === 'activeDays') return html`<td class="num">${num(t.activeDays)}<span class="muted">/${num(t.days)}</span></td>`;
         return html`<td class="num">${num(t[c.key], c.d)}</td>`;
@@ -208,7 +217,7 @@ export function vehicleTable(host, { emptyText = "Bu oraliqda ma'lumot yo'q" } =
 
   const toggle = (key) => {
     if (sort.key === key) sort.dir = sort.dir === 'asc' ? 'desc' : 'asc';
-    else sort = { key, dir: key === 'label' ? 'asc' : 'desc' };
+    else sort = by(key);
     draw();
     host.querySelector(`th[data-k="${key}"]`)?.focus();
   };
@@ -220,12 +229,22 @@ export function vehicleTable(host, { emptyText = "Bu oraliqda ma'lumot yo'q" } =
     if (tr) open(tr);
     return undefined;
   });
-  host.addEventListener('change', (e) => { if (e.target.closest('.rp-sort')) { sort = { key: e.target.value, dir: e.target.value === 'label' ? 'asc' : 'desc' }; draw(); } });
+  host.addEventListener('change', (e) => { if (e.target.closest('.rp-sort')) { sort = by(e.target.value); draw(); } });
   host.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const th = e.target.closest('th.sortable');
     const tr = e.target.closest('tbody tr[data-id]');
     if (th) { e.preventDefault(); toggle(th.dataset.k); } else if (tr && e.key === 'Enter') open(tr);
+  });
+
+  const name = () => { setHtml(button, html`${wide ? 'Kamroq ustun' : 'Yana ustunlar'} ${icon('down')}`); button.setAttribute('aria-expanded', String(wide)); };
+  if (button) name();
+  button?.addEventListener('click', () => {
+    wide = !wide;
+    try { localStorage.setItem(WIDE, wide ? '1' : ''); } catch { /* no storage: as it opens */ }
+    if (!wide && VCOLS.find((c) => c.key === sort.key).more) sort = by('trips'); // never sorted by what can't be seen
+    name();
+    draw();
   });
 
   return {
@@ -253,13 +272,13 @@ export default {
     setHtml(main, html`<div class="page">
       ${reportBar('hisobot', ['repRange', 'repCsv', 'repPrint'])}
       <div class="print-only"><h2 id="repTitle"></h2><div class="small muted" id="repMade"></div></div>
-      <div class="sum" id="repSum"></div>
+      <div class="rp-sum"><div class="sum" id="repSum"></div><button class="btn btn-sm no-print" type="button" id="repMore" aria-controls="repTable"></button></div>
       <section class="card"><div id="repTable"><div class="empty">Yuklanmoqda…</div></div></section>
       <p class="small muted no-print" style="margin:0">Qizil: yoqilg'i to'kilgan yoki sarfi normadan 15% dan ko'p.</p>
     </div>`);
 
     const tableHost = $('#repTable', main);
-    const table = vehicleTable(tableHost);
+    const table = vehicleTable(tableHost, { sortBy: query.sort, button: $('#repMore', main) });
 
     const load = async () => {
       const my = ++seq;

@@ -55,7 +55,7 @@ test('first time: the site login once; then straight in; unlinked by the owner, 
   await page.click('#linkForm button');
   await expect(page.locator('#app')).toBeVisible();
   await expect(page.locator('#pageTitle')).toHaveText('Bugun');
-  await expect(page.locator('.tg-fleet .tg-figure')).toHaveCount(4);
+  await expect(page.locator('.tg-fleet .tg-figure')).toHaveCount(3);
 
   // Opened again: no form.
   await page.reload();
@@ -199,17 +199,19 @@ test('alerts: a truck with several is one row that opens; its check marks them a
   const other = alert(server, { type: 'system', severity: 'critical', title: "NVR javob bermayapti", body: "NVR o'chgan", key: `e2e-tg-${uid()}` });
   await openApp(page, context, server, { role: 'dispatcher' });
   await page.locator('.tg-bell').click();
-  const drains = page.locator('[data-kind=fuel_drain]');
-  await expect(drains.locator('.tg-h')).toContainText("Yoqilg'i to'kildi");
-  await expect(drains.locator('.tg-alert')).toHaveCount(1);
+  const now = page.locator('[data-kind=urgent]'); // both are serious: under "Hozir muhim"
+  await expect(now.locator('.tg-h')).toHaveText('Hozir muhim');
+  await expect(now.locator('.tg-alert')).toHaveCount(2);
+  const drains = now.locator('.tg-alert', { hasText: '85 450 KBA' });
+  await expect(drains).toContainText("Yoqilg'i to'kildi");
   const times = drains.locator('.tg-times');
   await expect(times).toHaveText(/3 marta/);
   await times.click();
   await expect(times).toHaveAttribute('aria-expanded', 'true');
-  await expect(drains.locator('.tg-times-list > div')).toHaveText([/−18 L.*Karyer/, /−30 L/, /−42 L/]);
+  await expect(now.locator('.tg-times-list > div')).toHaveText([/−18 L.*Karyer/, /−30 L/, /−42 L/]);
   await drains.locator('[data-ack]').click();
   await expect(drains).toHaveCount(0);
-  await expect(page.locator(`[data-kind=system] .tg-alert[data-id="${other}"]`)).toContainText("NVR o'chgan");
+  await expect(now.locator(`.tg-alert[data-id="${other}"]`)).toContainText("NVR o'chgan");
   await expect.poll(async () => (await owner.get('/api/alerts?count=1')).data.count).toBe(1);
 });
 

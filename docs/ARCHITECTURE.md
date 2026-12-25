@@ -176,15 +176,15 @@ from the user menu. Each page keeps its own address, and what is chosen on it (d
 
 | Page | Dispatcher | Owner | What it shows |
 |---|:-:|:-:|---|
-| **Bugun** (the first page) | ✓ | ✓ | How the day goes: the fleet by status, what needs attention, trucks in the yards, reys, trucks at work, km and fuel so far, who is out, who stands in which yard |
+| **Bugun** (the first page) | ✓ | ✓ | How the day goes: the fleet by status, what needs attention, trucks in the yards, reys, trucks at work, km and idle hours so far, who is out, who stands in which yard |
 | **Xarita** (live map) | ✓ | ✓ | All vehicles live, over the map a list of those at work and those in the yards, with status filters; a truck's card (speed, where, since when, signal age, today's reys / km); follow mode; today's track; the road the pressed truck just drove; the yards on the map |
 | **Reyslar** | ✓ | ✓ | A row per reys and the trucks on their way (section 6b); those to a place with no name with its street and a button to name it; filters by truck and place, where trucks went most, CSV, print |
 | **Reyslar > Darvoza** (gate & yard) | ✓ | ✓ | A day's exits and returns at both yards, from GPS (`/api/passes`), with the photo when a camera saw it; vehicles that aren't ours and plates not read, from the cameras; who is inside now and for how long; filters; photo viewer; correcting a wrong truck |
-| **Ogohlantirishlar** (alerts) | ✓ | ✓ | Rule hits (section 7) by kind: a truck with several is one line that opens. One, a truck's, a kind's or all are marked as seen |
+| **Ogohlantirishlar** (alerts) | ✓ | ✓ | Rule hits (section 7): on top "Hozir muhim", then by kind; a truck with several is one line that opens. One, a truck's, a kind's or all are marked as seen |
 | **Transport** | ✓ | ✓ | Every vehicle as a card with its picture, status, place and today's figures; status filters |
 | **A truck's page** (`#/transport/<id>`) | ✓ | ✓ | One day of one truck: the day as a coloured strip, the track with stops, the day in words (yards, road, stops, gate, fuel); reys or km over 14 days, L/100 km, days worked, places; the owner marks a stop as a place here |
 | **Hisobot > Umumiy** | — | ✓ | At a glance: reys, km, fuel and utilization against the period before, day by day, what needs attention (fuel drains, over-norm fuel, idle vehicles, outside vehicles), the ten trucks that worked most |
-| **Hisobot > Mashinalar** | ✓ | ✓ | Any range, a row per vehicle, totals, CSV, print |
+| **Hisobot > Mashinalar** | ✓ | ✓ | Any range, a row per vehicle, totals, CSV, print. Six columns; "Yana ustunlar" shows the other six (`?sort=<column>` opens it sorted) |
 | **Hisobot > Joylar** (places) | ✓ | ✓ | Visits to each named place for any range, which vehicles went, how long they stayed. The owner renames, resizes and deletes, and names suggested spots |
 | **Sozlamalar** (settings) | own notifications | ✓ | Users (create, reset password, disable, role), vehicles (type, plate), alert thresholds, yard, system health |
 
@@ -253,7 +253,9 @@ how many trucks it is ("Yoqilg'i, 4 ta mashina").
 
 The Umumiy tab keeps to the headline: reys, km, fuel and utilization against the previous period, one daily chart (a
 day's bar opens that day in Mashinalar), an attention list and the ten trucks that worked most. Per-vehicle detail
-(engine hours, idling, turnaround, refuels, max speed) is in the Mashinalar table.
+(engine hours, idling, turnaround, refuels, max speed) is in the Mashinalar table. Bugun has the idle hours and their share
+of the engine hours (`today()`, the same rules) in place of the fuel: 36–67% of the engines' time a day in Dec 2026, known
+for almost every truck, while the fuel is known for 3 to 5 of them.
 
 The truck page's L/100 km and utilization come from the same query as the Mashinalar row (`byVehicle`), over the 14
 days ending on the chosen day. A single day's utilization would only ever be 0 or 100%.
@@ -462,6 +464,14 @@ from one truck and often while driving.
 | Standing where nothing is named (section 6d) | 20 min outside the yards and every named place, day and night | yes, and Telegram |
 | System health (section 7a) | a problem lasting ~3 min; recovery with the period | the owner's devices, and the bot's admins in Telegram |
 
+**What is over closes itself** (`closeFinished` in `src/rules.js`, every minute): the signal is back, the truck of a long
+stop drove on or came home, the truck left the unnamed place, our own downtime (told once it is over). Such an alert is
+marked as seen at the moment it ended with nobody's name (`auto` in the API, "Tugadi: 11:38" on the pages) and stays in
+"Barchasi". In 21 days to 25 Dec 2026 all 279 of these alerts ended by themselves, 240 before anyone had marked them, so the
+bell counted what was long over. **A fuel drain never closes itself**: a person has to see it. Messages already sent are not
+changed by this. "Hozir muhim", on top of the open ones: drains, critical faults and trucks still standing where nothing is
+named (`urgent` in `public/js/alerts.js`), the newest first; Bugun's three alerts begin with them too.
+
 Delivery is **Web Push** (VAPID): Chrome / Edge / Firefox on desktop and Android, and iPhone (iOS 16.4+) once
 the site is added to the home screen (manifest + service worker included). Entry and exit notifications carry
 the plate photo (Android/desktop) and open the event on tap. Open tabs get everything live with a toast.
@@ -493,7 +503,7 @@ Our server's own internet is checked first; while it is down nothing else is jud
 sent; the recovery message carries the period). The probe alone isn't trusted: on 12 Dec 2026 a probe host answered
 through a 97-minute outage, and the messages blamed GoGPS and the plant. A problem is reported when it lasts 3 checks (~3 min) and is
 closed with "✅ Tiklandi … Ishlamagan vaqt: 10:02–10:15" after 2 good checks; the closing also marks the outage
-alert as seen. The banner over every page shows active problems; the app itself says when the *viewer's*
+alert as seen. One left open by a restart in the middle of an outage is closed ten rounds after the start, unless the problem is still there. The banner over every page shows active problems; the app itself says when the *viewer's*
 device is offline ("Qurilmangizda internet yo'q") or our server can't be reached ("Dispatcher serveri bilan
 aloqa yo'q"). System messages go only to the bot's admins and the owner's devices (the owner's decision, 12 Dec
 2026), and ignore quiet hours (per-device switch "Tizim holati"). An alarm still waiting to be sent when its problem
@@ -613,7 +623,7 @@ last answer at once and then asks for news (`keep`/`last` in `parts.js`).
 
 **The first screen** (Bugun) has no list of alerts: a bell with how many are open. Behind it they are as on the site, by
 kind and in it by truck (`public/js/alerts.js`, shared): a truck with several is one row, "3 marta". After the fleet come how many trucks are in the
-yards now, the reys done so far and how many trucks have worked (a reys or 5 km), then the road and the fuel. Exits and returns
+yards now, the reys done so far and how many trucks have worked (a reys or 5 km), then the road and the idle hours. Exits and returns
 are not counted here (the owner, 21 Dec 2026: no use to them); the passes are on Darvoza. The site shows the same five;
 on a phone nothing more, on wider screens also who is out (as many as
 reach the end of the card beside it, the rest on a press) and who stands in which yard.

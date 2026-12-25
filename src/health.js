@@ -35,6 +35,7 @@ const T = require('./time');
 const CHECK_MS = Math.max(5, Number(process.env.HEALTH_CHECK_SECONDS) || 60) * 1000;
 const CONFIRM_CHECKS = 3;
 const RECOVER_CHECKS = 2;
+const SETTLED_CHECKS = 10; // after a start: by then every problem that is still there has been seen again
 const ALIVE_EVERY_MS = 30e3;
 const DOWN_AFTER_MS = 3 * 60e3;
 const BACKUP_STAMP = '.backup-ok'; // in the data folder: scripts/backup.sh touches it after each good night (03:30)
@@ -186,6 +187,7 @@ class Health {
     this.log = log;
     this.probe = probe;
     this.active = new Map(); // key -> {problem, since, fails, oks, raised}
+    this.rounds = 0; // since the start, with internet
     this.last = null; // last observations
     this.channelStatusAt = 0;
     this.offline = new Set();
@@ -293,8 +295,23 @@ class Health {
         if (a.raised) this.recover(a.problem, a.since, now - (a.oks - 1) * CHECK_MS);
       }
     }
+    if (!offline) this.closeOrphans(now);
     bus.emit('health');
     return problems;
+  }
+
+  /**
+   * Alerts of a problem that was over by the time this program started again: nobody saw it end (`active` is only in
+   * memory), so they would stay open for good. A problem still there is in `active` after the first rounds.
+   */
+  closeOrphans(now) {
+    if (++this.rounds < SETTLED_CHECKS) return;
+    let n = 0;
+    for (const a of this.h.all("SELECT id, data FROM alerts WHERE type = 'system' AND acked_at IS NULL AND data IS NOT NULL")) {
+      const { problem, end } = JSON.parse(a.data);
+      if (problem && !end && !this.active.has(problem)) n += this.h.run('UPDATE alerts SET acked_at = ? WHERE id = ?', now, a.id).changes;
+    }
+    if (n) bus.emit('alert:update', null);
   }
 
   /** Start of the outage: the component's last success when known, else the first failed check. */

@@ -516,8 +516,8 @@ test.describe('a truck standing where nothing is named ("Notanish joy")', () => 
   test('owner: from the alert to the map and to naming the place; a named place is not offered again', async ({ page, signIn, owner, server }) => {
     const id = stopAlert(server);
     await signIn('owner', 'ogohlantirish');
-    const row = page.locator(`#alList [data-group=unknown_stop] [data-id="${id}"]`);
-    await expect(row).toContainText('Hali shu yerda');
+    const row = page.locator(`#alList [data-group=urgent] [data-id="${id}"]`);
+    await expect(row).toContainText('Notanish joyda turibdi');
     await expect(row.locator('a[title=Xaritada]')).toHaveAttribute('href', `#/xarita?v=${FLEET.mixer}`);
     await row.locator('a[title="Joyni nomlash"]').click();
 
@@ -538,7 +538,8 @@ test.describe('a truck standing where nothing is named ("Notanish joy")', () => 
     expect([made.lat, made.lng]).toEqual([SPOT.lat, SPOT.lng]);
 
     // The same link again: the place is there now, so it is shown, not named twice.
-    await page.goto(`${server.url}/#/ogohlantirish`);
+    // In "Barchasi": the simulated truck is elsewhere, so the server may have closed the alert by now.
+    await page.goto(`${server.url}/#/ogohlantirish?state=all`);
     await page.locator(`#alList [data-id="${id}"] a[title="Joyni nomlash"]`).click();
     await expect(page.locator('#plTable tr.pl-selected')).toContainText(n);
     await expect(page.locator('.place-panel')).toHaveCount(0);

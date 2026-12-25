@@ -572,7 +572,8 @@ test.describe('alerts page', () => {
       data: { litres: 42, lat: 41.3, lng: 69.3, near: { name: 'Sheben Klines', m: 0 } } });
     const sys = alert(server, { type: 'system', severity: 'critical', title: "Kameralarga ulanib bo'lmayapti", body: "NVR o'chgan" });
     await signIn('dispatcher', 'ogohlantirish');
-    await expect(kind(page, 'fuel_drain').locator('h2')).toHaveText("Yoqilg'i to'kildi");
+    await expect(kind(page, 'urgent').locator('h2')).toHaveText('Hozir muhim');
+    await expect(one(page, drain)).toContainText("Yoqilg'i to'kildi");
     const row = one(page, drain);
     await expect(row.locator('.plate')).toHaveText('85 450 KBA');
     await expect(row).toContainText('−42 L');
@@ -594,6 +595,41 @@ test.describe('alerts page', () => {
     await expect(one(page, id)).toContainText("Sergeli ko'chasi");
     await expect(one(page, speed)).toContainText('Tezlik oshirildi: 85 159 YAA');
     await expect(one(page, speed)).toContainText('97 km/soat');
+  });
+
+  test('"Hozir muhim": serious ones and trucks still standing, newest first, not again below; one kind chosen shows its own card', async ({ page, signIn, owner, server }) => {
+    await clean(owner);
+    const t = Date.now();
+    const drain = alert(server, { type: 'fuel_drain', severity: 'critical', vehicleId: FLEET.fuel, t: t - 3 * 3600e3, title: 'x', data: { litres: 42 } });
+    const here = alert(server, { type: 'unknown_stop', vehicleId: FLEET.fuel2, t: t - 3600e3, title: 'x', data: { since: t - 2 * 3600e3, lat: 41.3, lng: 69.3, leftAt: null } });
+    const wait = alert(server, { type: 'no_signal', vehicleId: FLEET.mixer, t, title: 'x' });
+    await signIn('dispatcher', 'ogohlantirish');
+    // Only these three: the simulated trucks may stand somewhere unnamed too.
+    const mine = (of) => of.locator('.al-row').evaluateAll((l, ids) => l.map((x) => Number(x.dataset.id)).filter((id) => ids.includes(id)), [drain, here, wait]);
+    await expect(one(page, here)).toBeVisible();
+    expect(await mine(kind(page, 'urgent'))).toEqual([here, drain]);
+    await expect(one(page, here)).toContainText('Notanish joyda turibdi');
+    await expect(kind(page, 'no_signal').locator(`[data-id="${wait}"]`)).toBeVisible();
+    expect(await mine(page.locator('#alList'))).toEqual([here, drain, wait]);
+    await page.click('#alKinds [data-f=fuel_drain]');
+    await expect(kind(page, 'urgent')).toHaveCount(0);
+    await expect(kind(page, 'fuel_drain').locator('.al-row')).toHaveCount(1);
+    await page.click('#alKinds [data-f=""]');
+    await one(page, drain).locator('[data-ack]').click();
+    await expect(one(page, drain)).toHaveCount(0);
+    expect(await mine(kind(page, 'urgent'))).toEqual([here]);
+    await clean(owner);
+  });
+
+  test('one that ended by itself is not new any more; "Barchasi" says when it ended, not who saw it', async ({ page, signIn, owner, server }) => {
+    await clean(owner);
+    const id = alert(server, { type: 'long_stop', severity: 'info', vehicleId: FLEET.fuel, title: 'x', body: '95 daqiqadan beri turibdi', ackedAt: Date.now() });
+    await signIn('dispatcher', 'ogohlantirish');
+    await expect(page.locator('#alList .card').first()).toBeVisible();
+    await expect(one(page, id)).toHaveCount(0);
+    await page.click('#alState [data-s=all]');
+    await expect(one(page, id)).toContainText(/Tugadi: \d\d:\d\d/);
+    await expect(one(page, id)).not.toContainText("Ko'rdi");
   });
 
   test('nothing new: a calm message', async ({ page, signIn, owner }) => {

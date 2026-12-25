@@ -203,6 +203,7 @@ test('when the truck leaves, the alert says when, once', () => {
     assert.equal(a.data.leftAt, NOON + 47 * MIN, 'the first sample away from the spot');
     assert.match(a.body, /^47 daqiqa turdi \(12:00–12:47\)/);
     assert.match(a.title, /^Notanish joyda turdi: /, 'the title no longer says it is standing');
+    assert.equal(a.acked_at, NOON + 47 * MIN, 'over: nobody has to mark it');
     assert.equal(heard.left[0].data.leftAt, NOON + 47 * MIN);
   } finally {
     bus.off('alert:update', onUpdate); bus.off('unknown_stop:left', onLeft);
