@@ -474,7 +474,7 @@ test.describe('Joylar page', () => {
     await expect(group.locator('.count')).toHaveText(String(other.list.length));
     await expect(page.locator('#inside .yard-box').first(), 'the main yard first').toContainText(y.main);
     await expect(page.locator('#inside .yard-truck', { hasText: row.label })).toHaveCount(1);
-    await expect(page.locator('#insideCount')).toHaveText(String(y.fleet + y.inside.filter((x) => !x.fleet).length));
+    await expect(page.locator('#insideCount'), 'ours, as on Bugun; visitors have a box and a count of their own').toHaveText(String(y.fleet));
   });
 
   test('an ordinary place stays one when its form is saved', async ({ page, signIn, owner }) => {

@@ -273,12 +273,17 @@ test.describe('live map', () => {
   test('Hammasi and Hovli move the map', async ({ page, signIn }) => {
     await signIn('dispatcher');
     await ready(page);
-    const before = await page.locator('.leaflet-map-pane').getAttribute('style');
+    // What is seen, not where the map keeps its layers: a jump over several zooms puts those back at 0.
+    const seen = () => page.evaluate(() => {
+      const map = document.querySelector('#map').getBoundingClientRect(), yard = document.querySelector('#map path.yard-area').getBoundingClientRect();
+      const inside = (e) => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return x > map.left && x < map.right && y > map.top && y < map.bottom; };
+      return { yard: yard.width, yardInView: yard.left < map.right && yard.right > map.left && yard.top < map.bottom && yard.bottom > map.top, trucks: [...document.querySelectorAll('.leaflet-marker-pane .vm')].filter(inside).length };
+    });
+    const before = await seen();
     await page.click('#yardBtn');
-    await expect.poll(() => page.locator('.leaflet-map-pane').getAttribute('style')).not.toBe(before);
+    await expect.poll(async () => { const s = await seen(); return s.yardInView && s.yard > before.yard * 4; }, 'close up on the yard').toBe(true);
     await page.click('#fitBtn');
-    await page.waitForTimeout(400);
-    await expect(page.locator('.leaflet-marker-pane .vm')).toHaveCount(FLEET.total);
+    await expect.poll(async () => (await seen()).trucks, 'every truck in view').toBe(FLEET.total);
   });
 
   test('live: a position update reaches the page without a reload', async ({ page, signIn }) => {
@@ -789,9 +794,12 @@ test.describe('vehicle page', () => {
     await expect(page.locator('#trChips [data-f=""]')).toHaveAttribute('aria-pressed', 'true');
   });
 
-  test('a day: its numbers, the day on a line, the track, 14 days, the day in words', async ({ page, signIn }) => {
+  test('a day: its numbers, the day on a line, the track, 14 days, the day in words', async ({ page, signIn, server }) => {
     const y = addDays(today(), -1);
-    await signIn('dispatcher', `transport/${FLEET.fuel}?day=${y}`);
+    // One that drove yesterday: on some days a simulated truck stays in the yard all day, and there is no road to draw.
+    const truck = server.get(`SELECT p.vehicle_id id, v.name FROM positions p JOIN vehicles v ON v.id = p.vehicle_id AND v.active = 1 AND v.in_gps = 1
+      WHERE p.t >= ? AND p.t < ? AND p.status = 'moving' GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1`, dayStart(y), dayStart(today()));
+    await signIn('dispatcher', `transport/${truck.id}?day=${y}`);
     await expect(page.locator('#vDay')).toHaveValue(y);
     await expect(page.locator('#dayNums span', { hasText: 'reys' }).locator('b')).toHaveText(/^\d+$/);
     await expect(page.locator('#dayNums')).toContainText('km');
@@ -799,7 +807,7 @@ test.describe('vehicle page', () => {
     await expect(page.locator('#timeline .day-log li').first()).toBeVisible();
     await expect(page.locator('#stripCard .strip i').first()).toBeVisible();
     await expect(page.locator('#vmap .leaflet-overlay-pane path.leaflet-interactive').first(), 'the road it drove').toBeVisible();
-    await expect(page.locator('#infoCard')).toContainText('85 450 KBA');
+    await expect(page.locator('#tpPlate')).toHaveText(truck.name);
     await expect(page).toHaveURL(new RegExp(`day=${y}`));
   });
 

@@ -27,6 +27,31 @@ test('on the map the truck opens there', async ({ page, signIn }) => {
   await expect(page.locator('#drawer h2')).toHaveText('85 450 KBA');
 });
 
+test('typed before the trucks have come: it waits for them, and an Enter pressed meanwhile is not lost', async ({ page, context, signIn, server }) => {
+  let go;
+  const held = new Promise((r) => { go = r; });
+  await page.route(/\/api\/vehicles$/, async (r) => { await held; await r.continue(); });
+  await signIn('dispatcher', 'xarita');
+  await box(page).fill('450 k');
+  await expect(page.locator('#findList')).toHaveText('Yuklanmoqda…');
+  await box(page).press('Enter');
+  go();
+  await expect(page).toHaveURL(new RegExp(`#/xarita\\?v=${FLEET.fuel}`));
+  await expect(page.locator('#drawer h2')).toHaveText('85 450 KBA');
+
+  // Without Enter the list just fills in.
+  const other = await context.newPage();
+  let go2;
+  const held2 = new Promise((r) => { go2 = r; });
+  await other.route(/\/api\/vehicles$/, async (r) => { await held2; await r.continue(); });
+  await other.goto(`${server.url}/#/transport`);
+  await box(other).fill('450 k');
+  await expect(other.locator('#findList')).toHaveText('Yuklanmoqda…');
+  go2();
+  await expect(found(other)).toHaveCount(1);
+  await expect(other).toHaveURL(/#\/transport$/);
+});
+
 test('arrows choose, Escape clears, a plate nobody has says so', async ({ page, signIn }) => {
   await signIn('dispatcher', 'bugun');
   await box(page).fill('85');
