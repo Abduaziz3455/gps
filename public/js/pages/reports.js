@@ -2,7 +2,7 @@
 // Also what the section's other tabs share: the bar over them (tabs, dates, CSV, print), the dates, a truck in a table.
 import { get, qs, state } from '../api.js';
 import { $, html, setHtml, icon, num, today, isDay, addDays, dayLabel, shortDay, toastError, downloadCsv, sortRows, when } from '../ui.js';
-import { art, plate } from '../art.js';
+import { art, fig, plate } from '../art.js';
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -272,7 +272,7 @@ export default {
     setHtml(main, html`<div class="page">
       ${reportBar('hisobot', ['repRange', 'repCsv', 'repPrint'])}
       <div class="print-only"><h2 id="repTitle"></h2><div class="small muted" id="repMade"></div></div>
-      <div class="rp-sum"><div class="sum" id="repSum"></div><button class="btn btn-sm no-print" type="button" id="repMore" aria-controls="repTable"></button></div>
+      <section class="card figs-card"><div class="figs" id="repSum"></div><button class="btn btn-sm no-print" type="button" id="repMore" aria-controls="repTable"></button></section>
       <section class="card"><div id="repTable"><div class="empty">Yuklanmoqda…</div></div></section>
       <p class="small muted no-print" style="margin:0">Qizil: yoqilg'i to'kilgan yoki sarfi normadan 15% dan ko'p.</p>
     </div>`);
@@ -289,7 +289,8 @@ export default {
         if (!alive || my !== seq) return;
         table.set(rows);
         const t = vehicleTotals(rows);
-        setHtml($('#repSum', main), html`<span><b>${num(t.trips)}</b>reys</span><span><b>${rows.filter((r) => r.trips || r.km >= 5).length}</b>mashina ishlagan</span><span><b>${num(t.km)}</b>km</span>${t.fuelUsed ? html`<span><b>${num(t.fuelUsed)}</b>L yoqilg'i, ${t.fuelTrucks} ta mashina</span>` : ''}${t.fuelPer100 ? html`<span><b>${num(t.fuelPer100, 1)}</b>L/100 km</span>` : ''}`);
+        setHtml($('#repSum', main), html`${fig('pin', 'green', num(t.trips), '', 'Reys')}${fig('truck', 'blue', rows.filter((r) => r.trips || r.km >= 5).length, '', 'Mashina ishladi')}${fig('route', 'blue', num(t.km), 'km', 'Yurgan masofa')}
+          ${t.fuelUsed ? fig('fuel', 'violet', num(t.fuelUsed), 'L', `Yoqilg'i, ${t.fuelTrucks} mashina`) : ''}${t.fuelPer100 ? fig('fuel', 'violet', num(t.fuelPer100, 1), 'L/100 km', "O'rtacha sarf") : ''}`);
         $('#repMade', main).textContent = `Tuzildi: ${when(Date.now())} · ${rows.length} ta mashina`;
       } catch (e) {
         if (alive && my === seq) toastError(e);

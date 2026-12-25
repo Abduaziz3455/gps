@@ -574,7 +574,7 @@ test.describe('truck page: the numbers of 14 days', () => {
     const y = yesterday(), from = addDays(y, -13);
     const s = (await dispatcher.get(`/api/vehicles/${FLEET.fuel}/summary?from=${from}&to=${y}`)).data;
     await signIn('dispatcher', `transport/${FLEET.fuel}?day=${y}`);
-    await expect(page.locator('#tileUse')).toHaveText(`${s.activeDays}kun ishladi (${s.utilization}%)`);
+    await expect(page.locator('#avgTiles .fig').first()).toHaveText(`${s.activeDays}kunIshladi, ${s.utilization}%`);
     if (s.fuelPer100 != null) await expect(page.locator('#tileFuel100')).toHaveText(new RegExp(`^${s.fuelPer100.toFixed(1)}L/100 km`));
   });
 
@@ -589,6 +589,6 @@ test.describe('truck page: the numbers of 14 days', () => {
     await signIn('dispatcher', `transport/${FLEET.fuel}`);
     await expect(page.locator('#dayNums')).toContainText('Reys');
     await expect(page.locator('#ch14 svg')).toBeVisible();
-    await expect(page.locator('#avgTiles span')).toHaveCount(0);
+    await expect(page.locator('#avgTiles .fig')).toHaveCount(0);
   });
 });

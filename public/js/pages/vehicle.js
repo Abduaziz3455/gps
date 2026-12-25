@@ -5,7 +5,7 @@ import { get, state } from '../api.js';
 import { $, addDays, dayLabel, dur, esc, hm, html, icon, isDay, num, setHtml, shortDay, toastError, today, when } from '../ui.js';
 import { createMap } from '../map.js';
 import { barChart, responsive } from '../charts.js';
-import { art, patch, plate } from '../art.js';
+import { art, fig, plate } from '../art.js';
 import { redraw, statusText } from '../fleet.js';
 import { dayPicker } from '../daypick.js';
 import { dayParts, dayRuns, reportParts } from '../day.js';
@@ -28,8 +28,8 @@ function yardAt(lat, lng, standing) {
 function averages(s) {
   if (!s) return '';
   const over = s.fuelNorm && s.fuelPer100 != null && s.fuelPer100 > s.fuelNorm * 1.15;
-  return html`<span id="tileUse" title="Kamida 1 reys yoki 5 km bo'lgan kunlar"><b>${s.activeDays}</b>kun ishladi (${s.utilization ?? '—'}%)</span>
-    ${s.fuelPer100 != null ? html`<span id="tileFuel100"><b class="${over ? 'over' : ''}">${num(s.fuelPer100, 1)}</b>L/100 km${s.fuelNorm ? `, norma ${num(s.fuelNorm, 1)}` : ''}</span>` : ''}`;
+  return html`${fig('calendar', 'blue', s.activeDays, 'kun', `Ishladi, ${s.utilization ?? '—'}%`, { title: "Kamida 1 reys yoki 5 km bo'lgan kunlar", id: 'tileUse' })}
+    ${s.fuelPer100 != null ? fig('fuel', over ? 'red' : 'violet', num(s.fuelPer100, 1), 'L/100 km', `O'rtacha sarf${s.fuelNorm ? `, norma ${num(s.fuelNorm, 1)}` : ''}`, { id: 'tileFuel100' }) : ''}`;
 }
 
 export default {
@@ -44,7 +44,7 @@ export default {
     setHtml(main, html`
       <div class="page tp">
         <section class="card tp-head" id="infoCard"></section>
-        <section class="card tp-day"><div class="tp-day-top"><div id="dayBox"></div><div class="tp-nums" id="dayNums"></div></div>
+        <section class="card tp-day"><div class="tp-day-top"><div id="dayBox"></div><div class="figs" id="dayNums"></div></div>
           <div class="tp-strip" id="stripCard" hidden></div></section>
         <div class="tp-main">
           <section class="card map-card tp-map" id="vmapCard"><div class="vmap" id="vmap"></div></section>
@@ -53,7 +53,7 @@ export default {
         <div class="tp-main">
           <section class="card" id="chCard"><div class="card-head"><h2>Oxirgi 14 kun</h2><span class="spacer"></span><a class="small" href="#/reyslar?vehicle=${id}" id="vTrips">Reyslar ro'yxati</a>
             <div class="seg" id="chWhat"><button type="button" data-v="km" aria-pressed="true">Km</button><button type="button" data-v="trips" aria-pressed="false">Reys</button></div></div>
-            <div class="card-body"><div id="ch14"></div><div class="sum" id="avgTiles"></div></div></section>
+            <div class="card-body"><div id="ch14"></div><div class="figs" id="avgTiles"></div></div></section>
           <section class="card" id="placesCard" hidden></section>
         </div>
       </div>`);
@@ -101,13 +101,12 @@ export default {
 
     function renderNums() {
       const d = data.days.find((x) => x.day === day) || {};
-      const f = (name, tone, value, unit, label, title = '') => html`<div class="tp-num" title="${title}">${patch(name, tone)}<span><b>${value}${unit ? html`<small>${unit}</small>` : ''}</b><span>${label}</span></span></div>`;
       const idle = d.engineHours && d.idleHours ? Math.min(100, Math.round((d.idleHours / d.engineHours) * 100)) : null;
-      setHtml($('#dayNums', main), html`${f('pin', 'green', d.trips ?? 0, '', 'Reys', d.firstOut ? `Birinchi chiqish ${hm(d.firstOut)}` : '')}
-        ${f('route', 'blue', num(d.km, 1), 'km', 'Yurgan masofa', [d.maxSpeed ? `Eng yuqori tezlik ${Math.round(d.maxSpeed)} km/soat` : '', d.odometer ? `Probeg ${num(d.odometer)} km` : ''].filter(Boolean).join(', '))}
-        ${d.engineHours ? f('truck', 'blue', num(d.engineHours, 1), 'soat', 'Motor ishladi') : ''}
-        ${idle != null ? f('clock', 'amber', num(d.idleHours, 1), 'soat', `Salt ishladi, ${idle}%`, "Motor yoniq, mashina joyida turgan vaqt") : ''}
-        ${d.fuelUsed != null ? f('fuel', 'violet', num(d.fuelUsed, 1), 'L', "Yoqilg'i sarfi", d.refuelL ? `Quyildi ${num(d.refuelL)} L` : '') : ''}`);
+      setHtml($('#dayNums', main), html`${fig('pin', 'green', d.trips ?? 0, '', 'Reys', { title: d.firstOut && `Birinchi chiqish ${hm(d.firstOut)}` })}
+        ${fig('route', 'blue', num(d.km, 1), 'km', 'Yurgan masofa', { title: [d.maxSpeed ? `Eng yuqori tezlik ${Math.round(d.maxSpeed)} km/soat` : '', d.odometer ? `Probeg ${num(d.odometer)} km` : ''].filter(Boolean).join(', ') })}
+        ${d.engineHours ? fig('truck', 'blue', num(d.engineHours, 1), 'soat', 'Motor ishladi') : ''}
+        ${idle != null ? fig('clock', 'amber', num(d.idleHours, 1), 'soat', `Salt ishladi, ${idle}%`, { title: 'Motor yoniq, mashina joyida turgan vaqt' }) : ''}
+        ${d.fuelUsed != null ? fig('fuel', 'violet', num(d.fuelUsed, 1), 'L', "Yoqilg'i sarfi", { title: d.refuelL && `Quyildi ${num(d.refuelL)} L` }) : ''}`);
     }
 
     /** The day on one line. From 6 to 20 o'clock, or as much longer as the truck worked. */

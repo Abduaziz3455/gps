@@ -1,7 +1,7 @@
 // The pictures of the site and the mini app: the trucks from the side, coloured by their status, a number plate as it is
 // on the truck, an icon on a patch of its colour. The trucks are one SVG sheet put in the page once, so they cost no
 // request and take the theme's colours (css/app.css).
-import { html, icon, raw } from './ui.js';
+import { dur, html, icon, raw } from './ui.js';
 
 const wheel = (x) => `<circle cx="${x}" cy="33" r="5" fill="var(--art-dark)"/><circle cx="${x}" cy="33" r="2" fill="var(--art-light)"/>`;
 const cab = `<path d="M43 29V13.5A2.5 2.5 0 0 1 45.500 11H52a4 4 0 0 1 3.400 1.900l4.700 7.700a4 4 0 0 1 .6 2.100V29Z" fill="var(--art)"/>
@@ -39,3 +39,8 @@ export function plate(label, cls = '') {
 
 /** An icon on a soft patch of its colour: blue, green, red, amber, violet, grey. */
 export const patch = (name, tone = 'blue') => html`<span class="patch ${tone}">${icon(name)}</span>`;
+
+/** One figure: a coloured icon, the number with its unit, what it is under it. They stand in a `.figs`. */
+export const fig = (name, tone, value, unit, label, { title, id } = {}) => html`<div class="fig"${title ? html` title="${title}"` : ''}>${patch(name, tone)}<span><b${id ? html` id="${id}"` : ''}>${value}${unit ? html`<small>${unit}</small>` : ''}</b><span>${label}</span></span></div>`;
+/** "1 soat 11 daq" as a figure's value, its words small. */
+export const figTime = (seconds) => dur(seconds).split(' ').map((x) => (/\d/.test(x) ? x : html`<small>${x}</small> `));

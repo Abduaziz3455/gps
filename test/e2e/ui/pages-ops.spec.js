@@ -801,9 +801,9 @@ test.describe('vehicle page', () => {
       WHERE p.t >= ? AND p.t < ? AND p.status = 'moving' GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1`, dayStart(y), dayStart(today()));
     await signIn('dispatcher', `transport/${truck.id}?day=${y}`);
     await expect(page.locator('#vDay')).toHaveValue(y);
-    await expect(page.locator('#dayNums .tp-num', { hasText: 'Reys' }).locator('b')).toHaveText(/^\d+$/);
+    await expect(page.locator('#dayNums .fig', { hasText: 'Reys' }).locator('b')).toHaveText(/^\d+$/);
     await expect(page.locator('#dayNums')).toContainText('km');
-    await expect(page.locator('#dayNums .tp-num', { hasText: /Salt ishladi, \d+%/ }), 'idle hours are a figure of their own').toBeVisible();
+    await expect(page.locator('#dayNums .fig', { hasText: /Salt ishladi, \d+%/ }), 'idle hours are a figure of their own').toBeVisible();
     await expect(page.locator('#stripCard .strip-key .go b'), 'how long it was on the road').toHaveText(/daq|soat/);
     await expect(page.locator('#ch14 svg')).toBeVisible();
     await expect(page.locator('#timeline .day-log li').first()).toBeVisible();
@@ -843,7 +843,7 @@ test.describe('vehicle page', () => {
     await page.route('**/api/vehicles/*/stops*', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"moves":[],"stops":[]}' }));
     await signIn('dispatcher', `transport/${FLEET.fuel}?day=2019-05-05`);
     await expect(page.locator('#timeline .empty')).toHaveText("5-may: ma'lumot yo'q");
-    await expect(page.locator('#dayNums .tp-num').first()).toHaveText('0Reys');
+    await expect(page.locator('#dayNums .fig').first()).toHaveText('0Reys');
     await expect(page.locator('#stripCard')).toBeHidden();
   });
 

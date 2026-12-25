@@ -1,6 +1,7 @@
 // Reyslar: one row per reys (src/reys.js), and the trucks on their way. Left the yard, where it went, when it came back, km, fuel. A row opens its photos and stops.
 import { get, qs, state } from '../api.js';
 import { $, $$, html, setHtml, icon, num, dur, hm, hms, when, dayLabel, modal, lightbox, toastError, downloadCsv, debounce } from '../ui.js';
+import { fig, figTime } from '../art.js';
 import { shortAddress } from '../places.js';
 import { PRESETS, rangeControl, rangeFromQuery, rangeText, replaceQuery, reportBar, truckCell } from './reports.js';
 
@@ -24,8 +25,8 @@ export default {
     setHtml(main, html`<div class="page">
       ${reportBar('reyslar', ['trRange', 'trCsv', 'trPrint'])}
       <div class="print-only"><h2 id="trTitle"></h2><div class="small muted" id="trMade"></div></div>
-      <div class="bar"><div class="sum" id="trSum"></div><span class="spacer"></span>
-        <div class="chips no-print"><button class="chip" type="button" id="trNameless" title="Nomi berilmagan joyga borgan reyslar"></button>${pick('trVehicle', 'truck', 'Mashina')}${pick('trPlace', 'pin', 'Joy')}<button class="chip" type="button" id="trOther" title="Hovli yonida qolgan, hovlidan hovliga o'tgan, faqat zapravkaga borgan yoki to'xtamaganlar ham"></button></div></div>
+      <section class="card figs-card"><div class="figs" id="trSum"></div></section>
+      <div class="bar no-print"><div class="chips"><button class="chip" type="button" id="trNameless" title="Nomi berilmagan joyga borgan reyslar"></button>${pick('trVehicle', 'truck', 'Mashina')}${pick('trPlace', 'pin', 'Joy')}<button class="chip" type="button" id="trOther" title="Hovli yonida qolgan, hovlidan hovliga o'tgan, faqat zapravkaga borgan yoki to'xtamaganlar ham"></button></div></div>
       <section class="card"><div id="trTable"><div class="empty">Yuklanmoqda…</div></div></section>
       <section class="card no-print" id="trDest" hidden></section>
       <p class="small muted no-print" style="margin:0">Reys: hovlidan chiqib, obyektda to'xtash (nomsiz joyda kamida 15 daqiqa). Faqat zapravkaga borish reys emas. ≈ taxminiy masofa: GPS hisoboti hali kelmagan.</p>
@@ -69,7 +70,10 @@ export default {
     const draw = () => {
       const { totals: x, destinations } = data;
       const trips = shown();
-      setHtml($('#trSum', main), html`<span><b id="trCount">${x.trips ?? 0}</b>reys</span>${data.onRoad ? html`<span title="Hali obyektga yetib bormagan"><b>${data.onRoad}</b>yo'lda</span>` : ''}<span><b>${x.vehicles ?? 0}</b>mashina</span><span><b>${num(x.km ?? 0)}</b>km</span>${x.avgDurationS != null ? html`<span title="${x.complete} ta to'liq reys bo'yicha"><b>${dur(x.avgDurationS)}</b>o'rtacha reys</span>` : ''}${x.fuelUsed ? html`<span title="Yoqilg'i datchigi bor mashinalar"><b>${num(x.fuelUsed)}</b>L yoqilg'i</span>` : ''}`);
+      setHtml($('#trSum', main), html`${fig('pin', 'green', num(x.trips ?? 0), '', 'Reys', { id: 'trCount' })}${data.onRoad ? fig('out', 'blue', num(data.onRoad), '', "Hozir yo'lda", { title: 'Hali obyektga yetib bormagan' }) : ''}
+        ${fig('truck', 'blue', num(x.vehicles ?? 0), '', 'Mashina')}${fig('route', 'blue', num(x.km ?? 0), 'km', 'Yurgan masofa')}
+        ${x.avgDurationS != null ? fig('clock', 'green', figTime(x.avgDurationS), '', "O'rtacha reys", { title: `${x.complete} ta to'liq reys bo'yicha` }) : ''}
+        ${x.fuelUsed ? fig('fuel', 'violet', num(x.fuelUsed), 'L', "Yoqilg'i sarfi", { title: "Yoqilg'i datchigi bor mashinalar" }) : ''}`);
       setHtml($('#trNameless', main), html`Nomsiz joyga<b>${x.unnamed ?? 0}</b>`);
       $('#trNameless', main).hidden = !x.unnamed && !nameless;
       setHtml($('#trOther', main), html`Reys emas<b>${data.others}</b>`);

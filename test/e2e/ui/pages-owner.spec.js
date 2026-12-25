@@ -259,7 +259,7 @@ test.describe('reports', () => {
     await expect(cell(page, FLEET.fuel, 'activeDays')).toHaveText('2/2');
     await expect(cell(page, FLEET.fuel2, 'fuelUsed'), 'no fuel sensor').toHaveText('');
     await expect(cell(page, FLEET.fuel2, 'drainL'), 'nothing drained').toHaveText('');
-    await expect(page.locator('#repSum')).toContainText('7reys');
+    await expect(page.locator('#repSum')).toContainText('7Reys');
   });
 
   test('totals: summed figures add up; shares are weighted, not summed', async ({ page, signIn, server }) => {
