@@ -84,6 +84,14 @@ const stillText = (r) => (r.still.length ? `Yurmadi: ${r.still.map((c) => link(c
 const silentText = (r) => (r.silent.length
   ? `📵 Signal yo'q: ${r.silent.map((c) => `${link(c.href, escape(c.label))}${c.since ? ` (${dayName(c.since)}dan beri)` : ''}`).join(', ')}` : null);
 
+/**
+ * No truck made a reys (and none lost fuel): one sentence instead of "0 ta reys · 19 mashinadan 0 tasi yurdi", the
+ * kinds at "0 tasi" and every plate on the Yurmadi line (the owner asked, 28 Dec 2026). Silent trackers keep their
+ * line: that is a different problem, and it needs fixing.
+ */
+const NONE = "<b>Hech bir mashina ishlamadi</b> — birorta ham reys yo'q.";
+const noneWorked = (r) => !r.cars.length;
+
 const unnamedText = (r) => (r.unnamed ? `❔ ${r.unnamed} ta reys nomsiz joyga${r.namePlacesHref ? ` · ${link(r.namePlacesHref, 'nom berish')}` : ''}` : null);
 
 /**
@@ -93,6 +101,7 @@ const unnamedText = (r) => (r.unnamed ? `❔ ${r.unnamed} ta reys nomsiz joyga${
 function richReport(r) {
   const out = [`<h3>${escape(r.heading)}</h3>`];
   if (!r.cars.length && !r.still.length && !r.silent.length) return [...out, '<p>Harakat qayd etilmagan.</p>'].join('\n');
+  if (noneWorked(r)) return [...out, `<p>${NONE}</p>`, ...(silentText(r) ? [`<p>${silentText(r)}</p>`] : [])].join('\n');
   const fleet = kindsText(r);
   out.push(`<p>${totalsText(r)}${fleet ? `<br>${fleet}` : ''}</p>`);
   const drain = r.drain > 0, drivers = r.cars.some((c) => c.driver), kinds = r.cars.some((c) => KIND[c.type]);
@@ -115,6 +124,7 @@ function richReport(r) {
 function plainReport(r) {
   const out = [`<b>${escape(r.heading)}</b>`];
   if (!r.cars.length && !r.still.length && !r.silent.length) return [...out, 'Harakat qayd etilmagan.'].join('\n');
+  if (noneWorked(r)) return [...out, NONE, ...(silentText(r) ? [silentText(r)] : [])].join('\n');
   out.push(totalsText(r));
   const kinds = kindsText(r);
   if (kinds) out.push(kinds);

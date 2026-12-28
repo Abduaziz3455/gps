@@ -1099,16 +1099,17 @@ test('daily report: the totals and kinds, then one table, a truck per row with i
   assert.match(text, /\n⚠️ To'kildi: 21\.5 L\n/);
 });
 
-test('a day with no reys: no table, every truck on the Yurmadi line, km or not; a fuel drain keeps its row', async (t) => {
+test('a day with no reys: one sentence, no table, no plates; a fuel drain keeps its row and the Yurmadi line comes back', async (t) => {
   const api = await fakeTelegram(t);
   const r = rig(t, api, { places: { ...fakePlaces(), tripsByVehicle: () => [] } });
   const day = T.addDays(T.today(), -1);
+  r.h.run("UPDATE vehicles SET type = 'mixer'");
   let { rich, text } = await r.telegram.reports.daily(day);
-  for (const s of [rich, text]) {
-    assert.match(s, /<b>0 ta reys<\/b> · 2 mashinadan 0 tasi yurdi/);
-    assert.match(s, /Yurmadi: 10 964 DDA, 85 450 KBA/);
-  }
+  assert.match(rich, /<\/h3>\n<p><b>Hech bir mashina ishlamadi<\/b> — birorta ham reys yo'q\.<\/p>$/);
+  assert.match(text, /<\/b>\n<b>Hech bir mashina ishlamadi<\/b> — birorta ham reys yo'q\.$/);
+  for (const s of [rich, text]) assert.doesNotMatch(s, /Yurmadi|ta reys|tadan|85 450 KBA/, 'no counts, no kinds, no plates');
   assert.doesNotMatch(rich, /<table/);
+  r.h.run("UPDATE vehicles SET type = 'auto'");
   r.h.run('INSERT INTO daily_stats (day, vehicle_id, km, fuel_used, drain_l, updated_at) VALUES (?, 1, 12, NULL, 0, 0), (?, 2, 0.8, 30.5, 15, 0)', day, day);
   r.h.run("UPDATE vehicles SET driver = 'Каримов Шавкат' WHERE id = 2");
   ({ rich, text } = await r.telegram.reports.daily(day));
