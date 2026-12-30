@@ -17,6 +17,7 @@ const { gateCaption, systemText, escape } = require('./format');
 const { GateDetails } = require('../gatedetails');
 const { Reports } = require('../reports');
 const { StopAlerts } = require('./stops');
+const { Holidays } = require('../holidays');
 
 const CHANNEL = 'telegram';
 const LATE_AFTER_MS = 6 * 60e3; // the normal way takes up to about 5.5 min (an exit waiting for GPS); later than that is news
@@ -47,13 +48,14 @@ class Telegram {
       places: (from, to, placeId = null) => (site ? `${site}/#/joylar?from=${from}&to=${to}${placeId ? `&place=${placeId}` : ''}` : null),
       unnamed: (from, to) => (site ? `${site}/#/reyslar?from=${from}&to=${to}&nomsiz=1` : null), // each with its street and a button to name it
     };
+    this.holidays = new Holidays(h);
     this.reports = new Reports({ h, analytics, poller, gate, config, places, links, log });
     // The mini app (docs/telegram-mini-app-plan.md): advertised by the bot only once it is set up in BotFather.
     this.miniAppUrl = this.cfg.miniApp && config.publicOrigin ? `${config.publicOrigin}/tg/` : null;
     if (this.cfg.miniApp && !config.publicOrigin) log.warn?.('TELEGRAM_MINI_APP is on but PUBLIC_ORIGIN is empty: the mini app is not offered');
     this.bot = new Bot({ tg: this.tg, h, recipients: this.recipients, mapGroups: this.mapGroups, adminIds: this.cfg.adminIds, miniAppUrl: this.miniAppUrl, log });
     const miniApp = this.miniAppUrl ? { url: this.miniAppUrl, link: (p) => this.appLink(p) } : null;
-    registerCommands(this.bot, { ...ctx, tg: this.tg, recipients: this.recipients, mapGroups: this.mapGroups, reports: this.reports, miniApp });
+    registerCommands(this.bot, { ...ctx, tg: this.tg, recipients: this.recipients, mapGroups: this.mapGroups, reports: this.reports, holidays: this.holidays, miniApp });
     // "Notanish joyda turibdi" (src/unknownstops.js): its message, its correction, and the live location button.
     this.stops = new StopAlerts({ h, tg: this.tg, config, places, poller, recipients: this.recipients, outbox, channel: CHANNEL, appLink: (p) => this.appLink(p), tile: ctx.tile, log });
     this.bot.action('live', (c) => this.stops.live(c));
@@ -253,8 +255,12 @@ class Telegram {
    * down at 20:00): its reys and km stop there. The month's report and the camera check go with the whole day's (the
    * evening's when no time is before noon), so they come once a day. The mark and the queueing are one transaction:
    * never twice, never lost.
+   *
+   * On a day off (/dam, src/holidays.js) nothing goes. The first morning after it doesn't send the day off either, only
+   * the month's report if that was due meanwhile.
    */
   async schedule(now = Date.now()) {
+    if (this.holidays.isOff(T.today(now))) return;
     const NOON = 12 * 60, minute = T.minuteOfDay(now);
     const times = this.cfg.reportTimes.map(T.parseHm).sort((a, b) => a - b);
     const morning = times.some((at) => at < NOON);
@@ -274,7 +280,7 @@ class Telegram {
     const whole = at == null;
     // A mark of each kind: the first morning after the evening ones sends the last evening's day again, whole.
     const mark = whole ? 'tg_day_report' : 'tg_daily_report';
-    if (this.h.kvGet(mark) !== day) {
+    if (this.h.kvGet(mark) !== day && !this.holidays.isOff(day)) {
       const report = await this.reports.daily(day, now, whole ? null : T.dayStart(day) + at * 60e3);
       // The camera check is for whoever looks after the system, not part of the report.
       let warn = null;
@@ -287,8 +293,8 @@ class Telegram {
       this.log.info?.(`daily report queued (${whole ? 'the day before' : `to ${T.hm(T.dayStart(day) + at * 60e3)}`})`);
     }
     if (!main) return;
-    const month = day.slice(0, 7);
-    if (T.addDays(day, 1).slice(0, 7) !== month && this.h.kvGet('tg_monthly_report') !== month) {
+    const month = this.monthDue(day, now);
+    if (month && this.h.kvGet('tg_monthly_report') !== month) {
       const [y, m] = month.split('-').map(Number);
       const text = await this.reports.monthly(y, m, now);
       this.h.tx(() => {
@@ -296,6 +302,18 @@ class Telegram {
         this.h.kvSet('tg_monthly_report', month);
       });
       this.log.info?.('monthly report queued');
+    }
+  }
+
+  /**
+   * The month ('YYYY-MM') whose last day is `day`, the day today's report is about, or a day whose report was not sent
+   * because of the days off just before today; null when none ended.
+   */
+  monthDue(day, now) {
+    for (let sentOn = T.today(now); ; day = T.addDays(day, -1)) {
+      if (T.addDays(day, 1).slice(0, 7) !== day.slice(0, 7)) return day.slice(0, 7);
+      sentOn = T.addDays(sentOn, -1);
+      if (!this.holidays.isOff(sentOn)) return null;
     }
   }
 

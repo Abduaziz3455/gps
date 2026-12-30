@@ -84,7 +84,9 @@ With `TELEGRAM_BOT_TOKEN` and `ADMIN_IDS` in `.env`, every entry and exit goes t
 | Users | they press Start, an admin sends `/qoshish <id>` (`/uzish <id>`), or `TELEGRAM_CHAT_IDS` | alerts |
 | Admins | `ADMIN_IDS` | all commands, reports and every health message (outages go to nobody else) |
 
-Commands: `/bugun` `/kecha` `/oy` `/hovli` `/tekshir` `/holat` `/oluvchilar` `/ulash` `/uzish` `/qoshish` `/yordam` `/id`.
+Commands: `/bugun` `/kecha` `/oy` `/hovli` `/tekshir` `/dam` `/holat` `/oluvchilar` `/ulash` `/uzish` `/qoshish` `/yordam` `/id`.
+
+Days off: `/dam 31.12-04.01` stops the scheduled reports on those days (alerts still come), `/dam` shows them, `/dam bekor` cancels.
 
 Only one program may use a bot token at a time; the app reports it in system health if another one does. ffmpeg must be installed
 for the top view (the Docker image has it). Without it, alerts go with the other photos.

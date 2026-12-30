@@ -3,6 +3,7 @@
 const T = require('../time');
 const { hm } = T;
 const { escape } = require('./format');
+const { parseRange, rangeText, MAX_DAYS } = require('../holidays');
 
 const HELP = `🚛 <b>TBB mashina nazorati</b> (administrator)
 
@@ -13,6 +14,7 @@ Mashina darvozadan kirsa yoki chiqsa, bot rasm bilan xabar yuboradi.
 📅 /oy — shu oy hisoboti
 🅿️ /hovli — hozir hovlida qaysi mashinalar bor
 🔍 /tekshir — kamera raqamlari GPS bilan mosmi
+🎉 /dam — dam olish kunlari: hisobot kelmaydi
 ℹ️ /holat — tizim holati
 
 👥 <b>Xabar oluvchilar</b>
@@ -112,6 +114,23 @@ function manage({ recipients, mapGroups, tg, miniApp }) {
   };
 }
 
+/** /dam: the days off, on which no scheduled report goes out (src/holidays.js). */
+function daysOff({ holidays }, args, today = T.today()) {
+  const usage = "Belgilash: /dam 31.12-04.01 (bir kun bo'lsa: /dam 21.03)\nBekor qilish: /dam bekor";
+  const text = args.join(' ');
+  if (!text) {
+    const list = holidays.coming(today);
+    return `${list.length ? `🎉 <b>Dam olish kunlari</b>\n${list.map((p) => `• ${rangeText(p)}`).join('\n')}\nBu kunlarda avtomatik hisobot kelmaydi.` : "Dam olish kunlari belgilanmagan."}\n\n${usage}`;
+  }
+  if (/^bekor$/i.test(text)) {
+    const gone = holidays.cancel(today);
+    return gone.length ? `✅ Bekor qilindi: ${gone.map(rangeText).join(', ')}. Hisobotlar odatdagidek keladi.` : "Bekor qilinadigan dam olish kunlari yo'q.";
+  }
+  const range = parseRange(text, today);
+  if (!range) return `Sanani tushunmadim yoki u o'tib ketgan (ko'pi bilan ${MAX_DAYS} kun).\n${usage}`;
+  return `🎉 Dam olish kunlari: <b>${rangeText(holidays.add(range))}</b>\nBu kunlarda avtomatik hisobot kelmaydi. Ogohlantirishlar va /bugun, /kecha ishlayveradi.\nBekor qilish: /dam bekor`;
+}
+
 /** /app: a button that opens the mini app. Telegram allows the in-chat kind only in private chats; groups get a link. */
 function appAnswer(miniApp, isPrivate) {
   const button = isPrivate ? { text: '📱 Ochish', web_app: { url: miniApp.url } } : { text: '📱 Ochish', url: miniApp.link('') };
@@ -131,6 +150,7 @@ function registerCommands(bot, ctx) {
     .command({ name: 'oy', slow: true, aliases: ['month'], description: '📅 Shu oy hisoboti', run: () => { const [y, mo] = today().split('-').map(Number); return reports.monthly(y, mo); } })
     .command({ name: 'hovli', access: 'group', aliases: ['yard'], description: '🅿️ Hozir hovlida qaysi mashinalar bor', run: () => reports.yard() })
     .command({ name: 'tekshir', slow: true, description: '🔍 Kamera raqamlari GPS bilan mosmi', run: () => reports.auditText(3) })
+    .command({ name: 'dam', aliases: ['bayram'], description: '🎉 Dam olish kunlari: hisobot kelmaydi', run: ({ args }) => daysOff(ctx, args) })
     .command({ name: 'oluvchilar', description: "👥 Xabar oluvchilar ro'yxati", run: () => recipientsText(recipients, ctx.mapGroups) })
     .command({ name: 'qoshish', description: "➕ Foydalanuvchini qo'shish: /qoshish ID", run: m.qoshish })
     .command({ name: 'ulash', run: m.ulash })

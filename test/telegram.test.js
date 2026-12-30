@@ -645,6 +645,60 @@ test('07:00 and 20:00: the day before 00:00 to 00:00, and the day 00:00 to 20:00
   assert.equal(audits, 1, 'one camera check a day');
 });
 
+test('days off: no scheduled report on them or about them; the month waits for the first working day; alerts go', async (t) => {
+  const api = await fakeTelegram(t);
+  const r = rig(t, api, { reportTimes: ['07:00', '20:00'] });
+  const at = (s) => Date.parse(`${s}+05:00`);
+  const sent = () => r.h.all('SELECT dedupe FROM outbox ORDER BY id').map((x) => x.dedupe);
+  r.telegram.holidays.add({ from: '2026-12-31', to: '2027-01-04' });
+  await r.telegram.schedule(at('2026-12-30T20:00:00'));
+  assert.deepEqual(sent(), ['daily:2026-12-30'], 'the last working day as usual');
+  for (const day of ['2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03', '2027-01-04']) {
+    for (const hms of ['07:00:00', '11:00:00', '20:00:00', '23:59:00']) await r.telegram.schedule(at(`${day}T${hms}`));
+  }
+  assert.equal(sent().length, 1, 'nothing on the days off');
+  bus.emit('alert', { id: 7, type: 'system', severity: 'critical', title: 'NVR', body: '', data: { problem: 'nvr', since: 1 } });
+  assert.deepEqual(sent().slice(1), ['alert:7'], 'alerts still go');
+  await r.telegram.schedule(at('2027-01-05T07:00:00'));
+  assert.deepEqual(sent().slice(2), ['monthly:2026-12'], 'December, but not 4 January');
+  await r.telegram.schedule(at('2027-01-05T08:00:00'));
+  await r.telegram.schedule(at('2027-01-05T20:00:00'));
+  await r.telegram.schedule(at('2027-01-06T07:00:00'));
+  assert.deepEqual(sent().slice(3), ['daily:2027-01-05', 'day:2027-01-05'], 'back to normal, the month once');
+});
+
+test('days off: an evening-only schedule sends the month late too', async (t) => {
+  const api = await fakeTelegram(t);
+  const r = rig(t, api, { reportTimes: ['22:00'] });
+  r.telegram.holidays.add({ from: '2026-12-31', to: '2027-01-04' });
+  await r.telegram.schedule(Date.parse('2027-01-04T22:00:00+05:00'));
+  assert.equal(r.h.get('SELECT COUNT(*) n FROM outbox').n, 0);
+  await r.telegram.schedule(Date.parse('2027-01-05T22:00:00+05:00'));
+  assert.deepEqual(r.h.all('SELECT dedupe FROM outbox ORDER BY id').map((x) => x.dedupe), ['daily:2027-01-05', 'monthly:2026-12']);
+});
+
+test('/dam: admins set, see and cancel the days off', async (t) => {
+  const api = await fakeTelegram(t);
+  const r = rig(t, api);
+  const { bot, holidays } = r.telegram;
+  r.telegram.recipients.add('-500', 'group', 'TBB');
+  const say = async (text) => {
+    await bot.handle({ text, from: { id: 100 }, chat: { id: 100, type: 'private' } });
+    return api.sent('sendMessage').at(-1).fields.text;
+  };
+  const day = T.addDays(T.today(), 3), next = T.addDays(day, 1);
+  const dm = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
+  await bot.handle({ text: `/dam ${dm(day)}`, from: { id: 5 }, chat: { id: -500, type: 'group' } });
+  assert.deepEqual(holidays.list(), [], 'not for the group');
+  assert.match(await say('/dam'), /belgilanmagan/);
+  assert.match(await say(`/dam ${dm(day)} - ${dm(next)}`), /\(2 kun\)/);
+  assert.deepEqual(holidays.list(), [{ from: day, to: next }]);
+  assert.match(await say('/dam'), /\(2 kun\)/);
+  assert.match(await say('/dam ertaga'), /tushunmadim/);
+  assert.match(await say('/dam bekor'), /Bekor qilindi/);
+  assert.deepEqual(holidays.list(), []);
+});
+
 test('REPORT_TIME: a list of HH:MM; a wrong one stops the app; empty sends none', () => {
   const load = (v) => {
     const keep = process.env.REPORT_TIME;

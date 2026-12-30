@@ -134,6 +134,7 @@ recordings at once. Each event's state is in `gate_events.top_view`, so a restar
 | `src/cameras/topview.js` | The photo with the load, from the recording (section 2a) |
 | `src/notify/outbox.js` | Durable delivery queue, per recipient. A new channel is one `register()` |
 | `src/telegram/*` | The bot: API client, commands, recipients, alert format, scheduled reports (section 7b); `webapp.js` checks the mini app's login (7c) |
+| `src/holidays.js` | Days off, set with `/dam`: no scheduled reports on them (section 7b) |
 | `src/reports.js` | Daily and monthly report, the yard and the camera-vs-GPS check as text |
 | `src/gatedetails.js` | What GPS adds to a gate event: crossing, trip, fuel, today's km, odometer |
 | `src/sse.js` | Live stream to browsers: positions, gate events, alerts, system health |
@@ -595,6 +596,11 @@ there 5 minutes yet (15 where there is no name) is no reys at 20:00: it is in th
 noon, so an app started in the evening doesn't send a day the group already has; `/kecha` gives it any time. The
 month's report goes on the 1st with the morning one, whole, and the camera check for the admins with it too (once a
 day). Gate alerts are unchanged: photos with an HTML caption.
+
+**Days off** (`src/holidays.js`, kv `holidays`, the owner's wish, 30 Dec 2026): an admin sends `/dam 31.12-04.01`. On those days
+no scheduled report goes out, and the morning after doesn't report the last day off. So the working day just before them has
+only its evening report; `/kecha` still gives it whole. A month that ended meanwhile is reported on the first working
+day. Alerts, health messages and the commands don't change.
 
 **Moving from the old bot:** `scripts/import-notifier.js` and START_PROJECT.md. Its learned aliases are not imported, on purpose: the
 evidence is noisy (it maps 10834HDA to the GPS vehicle named 10 870 HAD). Mixers are matched by the app's own "same digits and
